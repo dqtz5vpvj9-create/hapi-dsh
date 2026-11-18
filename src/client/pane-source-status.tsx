@@ -1,3 +1,4 @@
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { WorkspaceTranslate } from './locales.ts'
@@ -29,7 +30,7 @@ export function PaneSourceStatus({ target, children, t }: {
         </summary>
         <div className="hapi-pane-source-details">
             {children}
-            <button type="button" onClick={openDiagnostics}>{translate(t, 'Open diagnostics', '打开诊断')}</button>
+            <Button size="sm" variant="ghost" type="button" onClick={openDiagnostics}>{translate(t, 'Open diagnostics', '打开诊断')}</Button>
         </div>
     </details>, target)
 }

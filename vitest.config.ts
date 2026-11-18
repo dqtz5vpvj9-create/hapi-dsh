@@ -1,6 +1,7 @@
 import { defineConfig } from 'vitest/config'
 import { faults } from './tests/experience/faults.ts'
 import { build } from 'esbuild'
+import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { resolve } from 'node:path'
 
@@ -16,7 +17,8 @@ const officialUiPlugin = {
   load(id: string) {
     if (id !== officialUiId) return
     return officialUi ??= (async () => {
-      const source = process.env.HHPI_DSH_SOURCE
+      const source = process.env.HHPI_DSH_SOURCE || ['/mnt/cache/data-cache/hhpi-agy-win-20261117/ui-graph', '/mnt/cache/src/dsh-ext']
+        .find(candidate => existsSync(resolve(candidate, 'node_modules/micromark-util-decode-string')))
       if (!source) throw new Error('Official UI contracts need HHPI_DSH_SOURCE with the pinned dependency graph.')
       const result = await build({
         entryPoints: [require.resolve('@deepseek-ai/dsh-client-ui-primitives')],

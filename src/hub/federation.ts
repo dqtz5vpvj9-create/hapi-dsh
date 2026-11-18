@@ -25,7 +25,14 @@ export interface FederationMount {
 }
 
 interface RunnerState { machine: FederatedMachine; tunnel: WebTransport; credentialHash: string; remote?: true }
-interface HttpChannel { owner: WebTransport; request: IncomingMessage; response: ServerResponse; writer: ResponseWriter; timer: ReturnType<typeof setTimeout>; done: boolean }
+interface CachedPluginArtifact { headers: string[]; body: Buffer }
+interface HttpChannel {
+    owner: WebTransport; request: IncomingMessage; response: ServerResponse; writer: ResponseWriter; timer: ReturnType<typeof setTimeout>; done: boolean;
+    cacheKey?: string; cacheStatus?: number; cacheHeaders?: string[]; cacheChunks?: Buffer[]; cacheBytes?: number;
+}
+const PLUGIN_CACHE_MAX_ENTRY_BYTES = 4 * 1024 * 1024;
+const PLUGIN_CACHE_MAX_TOTAL_BYTES = 32 * 1024 * 1024;
+const PLUGIN_CACHE_MAX_ENTRIES = 96;
 export interface ApplicationReadResponse { status: number; body: Uint8Array<ArrayBuffer> }
 interface ApplicationChannel {
     owner: WebTransport; machineId: string; status?: number; chunks: Buffer[]; bytes: number;
@@ -96,6 +103,8 @@ export class FederationHub {
     private readonly runners = new Map<string, RunnerState>();
     private readonly previous = new Map<string, FederatedMachine>();
     private readonly http = new Map<string, HttpChannel>();
+    private readonly pluginCache = new Map<string, CachedPluginArtifact>();
+    private pluginCacheBytes = 0;
     private readonly application = new Map<string, ApplicationChannel>();
     private readonly sockets = new Map<string, SocketChannel>();
     private readonly listeners = new Set<() => void>();
@@ -332,11 +341,24 @@ export class FederationHub {
         catch { response.writeHead(400); response.end(); return; }
         const state = this.runners.get(id);
         if (!state) { response.writeHead(this.paired.has(id) ? 503 : 404, { 'cache-control': 'no-store' }); response.end('Runner is offline'); return; }
-        if (this.channels(state.tunnel) >= MAX_CHANNELS) { response.writeHead(429); response.end(); return; }
         const path = validateUpstreamPath(`${slash < 0 ? '/' : relative.slice(slash)}${url.search}`);
+        const cacheable = (request.method ?? 'GET') === 'GET' && path.startsWith('/plugins/') && !path.startsWith('/plugins/events') && /[?&]rev=[0-9a-f]{8,}\b/i.test(path);
+        const cacheKey = cacheable ? `${id}:${path}` : undefined;
+        if (cacheKey) {
+            const hit = this.pluginCache.get(cacheKey);
+            if (hit) {
+                this.pluginCache.delete(cacheKey); this.pluginCache.set(cacheKey, hit);
+                response.writeHead(200, hit.headers);
+                response.end(hit.body);
+                return;
+            }
+        }
+        if (this.channels(state.tunnel) >= MAX_CHANNELS) { response.writeHead(429); response.end(); return; }
         const channelId = randomUUID();
         response.on('error', () => {});
-        const channel: HttpChannel = { owner: state.tunnel, request, response, writer: new ResponseWriter(response), done: false, timer: setTimeout(() => {
+        const channel: HttpChannel = { owner: state.tunnel, request, response, writer: new ResponseWriter(response), done: false,
+            ...(cacheKey ? { cacheKey, cacheChunks: [], cacheBytes: 0 } : {}),
+            timer: setTimeout(() => {
             this.failHttp(channelId, 504);
             void state.tunnel.send({ type: 'http-cancel', id: channelId }).catch(() => {});
         }, this.options.httpIdleTimeoutMs ?? 300_000) };
@@ -348,7 +370,10 @@ export class FederationHub {
             void state.tunnel.send({ type: 'http-cancel', id: channelId }).catch(() => {});
         });
         try {
-            await state.tunnel.send({ type: 'http-open', id: channelId, method: request.method ?? 'GET', path, headers: rawHeaders(request) });
+            const upstreamHeaders = cacheKey
+                ? rawHeaders(request).filter(([name]) => !['accept-encoding', 'if-none-match', 'if-modified-since'].includes(name.toLowerCase()))
+                : rawHeaders(request);
+            await state.tunnel.send({ type: 'http-open', id: channelId, method: request.method ?? 'GET', path, headers: upstreamHeaders });
             for await (const raw of request) {
                 channel.timer.refresh();
                 const data = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
@@ -483,12 +508,36 @@ export class FederationHub {
                 }
                 return [name, value];
             });
+            if (http.cacheKey && frame.status === 200 && !headers.some(([n]) => n.toLowerCase() === 'content-encoding')) {
+                http.cacheStatus = 200;
+                http.cacheHeaders = headers.filter(([n]) => n.toLowerCase() !== 'content-length').flat();
+            } else delete http.cacheKey;
             http.response.writeHead(frame.status, headers.flat());
         } else if (frame.type === 'data' && frame.lane === 'response' && http) {
             http.timer.refresh();
             if (!http.response.headersSent) throw new Error('Runner sent body before response headers');
-            await http.writer.write(Buffer.from(frame.data, 'base64'));
+            const chunk = Buffer.from(frame.data, 'base64');
+            if (http.cacheKey && http.cacheChunks) {
+                const nextBytes = (http.cacheBytes ?? 0) + chunk.length;
+                if (nextBytes <= PLUGIN_CACHE_MAX_ENTRY_BYTES) { http.cacheChunks.push(chunk); http.cacheBytes = nextBytes; }
+                else { delete http.cacheKey; delete http.cacheChunks; }
+            }
+            await http.writer.write(chunk);
         } else if (frame.type === 'http-end' && frame.lane === 'response' && http) {
+            if (http.cacheKey && http.cacheStatus === 200 && http.cacheHeaders && http.cacheChunks) {
+                const body = Buffer.concat(http.cacheChunks, http.cacheBytes ?? 0);
+                const prev = this.pluginCache.get(http.cacheKey);
+                if (prev) { this.pluginCacheBytes -= prev.body.length; this.pluginCache.delete(http.cacheKey); }
+                while ((this.pluginCache.size >= PLUGIN_CACHE_MAX_ENTRIES || this.pluginCacheBytes + body.length > PLUGIN_CACHE_MAX_TOTAL_BYTES) && this.pluginCache.size > 0) {
+                    const oldestKey = this.pluginCache.keys().next().value!;
+                    this.pluginCacheBytes -= this.pluginCache.get(oldestKey)!.body.length;
+                    this.pluginCache.delete(oldestKey);
+                }
+                if (body.length <= PLUGIN_CACHE_MAX_TOTAL_BYTES) {
+                    this.pluginCache.set(http.cacheKey, { headers: http.cacheHeaders, body });
+                    this.pluginCacheBytes += body.length;
+                }
+            }
             this.removeHttp(frame.id);
             http.response.end();
         } else if (frame.type === 'http-error' && http) {

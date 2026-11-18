@@ -1,3 +1,4 @@
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 /** Native search/history use the actual Conversation binding and official retained sidebar tabs. */
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -102,9 +103,9 @@ export function installSourceNativeNavigation(ctx: Context, options: SourceNativ
                 entry.onClose()
             } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
         }
-        return <div className="hapi-native-actions hhpi-native-navigation-entry"><button type="button" onClick={() => open('search', 'conversation')}>{zh ? '搜索当前会话' : 'Search this conversation'}</button>
-            <button type="button" onClick={() => open('search')}>{zh ? '搜索来源正文' : 'Search source history'}</button>
-            <button type="button" onClick={() => open('tasks')}>{zh ? '父子任务' : 'Related tasks'}</button>{error && <span role="alert">{error}</span>}</div>
+        return <div className="hapi-native-actions hhpi-native-navigation-entry"><Button size="sm" variant="ghost" type="button" onClick={() => open('search', 'conversation')}>{zh ? '搜索当前会话' : 'Search this conversation'}</Button>
+            <Button size="sm" variant="ghost" type="button" onClick={() => open('search')}>{zh ? '搜索来源正文' : 'Search source history'}</Button>
+            <Button size="sm" variant="ghost" type="button" onClick={() => open('tasks')}>{zh ? '父子任务' : 'Related tasks'}</Button>{error && <span role="alert">{error}</span>}</div>
     }
     const ActiveBody = ({ owner, access, props }: { owner: Owner; access: Access; props: PropsRuntime<'sidebar.right.pane.tab'> }) => {
         const { tab } = props.useTabInfo(), lang = useLanguage(), zh = lang.startsWith('zh')
@@ -130,8 +131,8 @@ export function installSourceNativeNavigation(ctx: Context, options: SourceNativ
         }
         if (!active) return <p role="alert">{zh ? '来源账号或权限已变化。请从当前会话重新打开历史入口。' : 'The source account or permission changed. Open history again from its current conversation.'}</p>
         return <div className="hhpi-native-navigation"><nav aria-label={zh ? '来源历史视图' : 'Source history views'}>
-            <button type="button" aria-pressed={mode === 'search'} onClick={() => setMode('search')}>{zh ? '正文搜索' : 'Message search'}</button>
-            <button type="button" aria-pressed={mode === 'tasks'} onClick={() => setMode('tasks')}>{zh ? '父子任务' : 'Related tasks'}</button>
+            <Button size="sm" variant="ghost" type="button" aria-pressed={mode === 'search'} onClick={() => setMode('search')}>{zh ? '正文搜索' : 'Message search'}</Button>
+            <Button size="sm" variant="ghost" type="button" aria-pressed={mode === 'tasks'} onClick={() => setMode('tasks')}>{zh ? '父子任务' : 'Related tasks'}</Button>
         </nav><div hidden={mode !== 'search'}><NativeSourceSearchPanel controller={owner.search} open={open} origin={owner.origin} conversationSessionId={owner.sessionId} language={lang}/></div>
             <div hidden={mode !== 'tasks'}><RemoteNativeHistoryPanel controller={owner.history} threadId={parseSourceSessionId(owner.sessionId).nativeId}
                 open={open} origin={owner.origin} language={lang} active={mode === 'tasks' && tab.visible}/></div></div>

@@ -6,7 +6,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CodexCallResult } from '../remote/codex-access.ts'
 import type { SourceSession } from '../remote/protocol.ts'
 import type { RemoteSourceSession } from './remote-sessions.ts'
-import type { NativeActionRecord } from './remote-operation-contracts.ts'
+import { projectNativeAction, type NativeActionRecord } from './remote-operation-contracts.ts'
 import { sourceIsOffline } from '../shared/source-connectivity.ts'
 import { randomId } from './random-id.ts'
 
@@ -69,7 +69,7 @@ export function SourcePlanActions({ ctx, sessionId, planId, text, session: suppl
   const operation = useMemo(() => session ? new SourcePlanOperation(session, planId) : undefined, [session, planId])
   const actions = useMemo(() => session?.nativeActions?.view(sessionId) ?? noActions, [session, sessionId])
   const records = useSyncExternalStore(actions.subscribe, actions.getSnapshot)
-  const original = records.find(record => record.intent === operation?.intent)
+  const { pending, applied, resumable, errorMessage } = projectNativeAction(records, `plan:${planId}`)
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [reason, setReason] = useState<string | null>(null)
   const generation = useRef(0)
   useEffect(() => {
@@ -92,12 +92,11 @@ export function SourcePlanActions({ ctx, sessionId, planId, text, session: suppl
     finally { if (current === generation.current) setBusy(false) }
   }
   const disabled = busy || !session?.nativeActions || !metadata?.codex?.model || metadata.status !== 'idle' || sourceIsOffline(metadata) || reason !== null
-    || Boolean(original && original.phase !== 'rejected')
+    || Boolean(pending || applied)
   return <section className="hhpi-plan-actions" aria-label={zh ? '计划操作' : 'Plan actions'}>
     <div><Button size="sm" variant="primary" type="button" disabled={disabled} onClick={() => { void run('default') }}>{zh ? '实施计划' : 'Implement plan'}</Button>
       <Button size="sm" variant="outline" type="button" disabled={disabled} onClick={() => { void run('plan') }}>{zh ? '继续规划' : 'Continue planning'}</Button></div>
-    {original && <p role="status">{original.phase === 'accepted' ? zh ? '源端已接收，执行进度见正文。' : 'Accepted by the source. Progress appears in this conversation.' : original.outcome?.message ?? (zh ? '原操作等待确认，不会重复发送。' : 'The original action is awaiting confirmation; it will not be resent.')}</p>}
-    {original && !['accepted', 'rejected'].includes(original.phase) && <div><Button size="sm" variant="ghost" type="button" disabled={busy} onClick={() => { void run() }}>{original.phase === 'prepared' ? zh ? '继续原请求' : 'Continue original request' : zh ? '检查原请求结果' : 'Check original request'}</Button></div>}
-    {(error || reason) && <p role="alert">{error || reason}</p>}
+    {pending && <div><Button size="sm" variant="ghost" type="button" disabled={busy} onClick={() => { void run() }}>{resumable ? zh ? '继续原请求' : 'Continue original request' : zh ? '检查原请求结果' : 'Check original request'}</Button></div>}
+    {(error || errorMessage || reason) && <p role="alert">{error || errorMessage || reason}</p>}
   </section>
 }

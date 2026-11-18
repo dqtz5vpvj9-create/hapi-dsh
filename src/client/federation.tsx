@@ -129,11 +129,26 @@ function transport(host: FederationHost, signal: AbortSignal): typeof fetch {
     }
 }
 
-async function loadHostResources(root: Context, host: FederationHost, signal: AbortSignal): Promise<HostResources> {
+let localBundles = new Set<string>()
+const localHostRef: FederationHost = { id: 'local', label: 'DSH', basePath: '/', online: true }
+function immutableBundlePath(host: FederationHost, input: string): string | undefined {
+    const url = new URL(hostRequestUrl(host.basePath, input, window.location.origin))
+    const path = url.origin === window.location.origin && url.pathname.startsWith(host.basePath) && url.searchParams.get('rev') ? '/' + url.pathname.slice(host.basePath.length) : ''
+    return path.startsWith('/plugins/') ? path + url.search : undefined
+}
+function recordLocalGraph(graph: Pick<WebBootGraph, 'entries' | 'batches'>): void { localBundles = new Set([...graph.entries, ...graph.batches].flatMap(row => immutableBundlePath(localHostRef, row.url) ?? [])) }
+function hasLocalBundle(path: string): boolean { const boot = (window as { __DSH_BOOT__?: WebBootGraph }).__DSH_BOOT__; if (!localBundles.size && boot?.entries?.length) recordLocalGraph(boot); return localBundles.has(path) }
+async function readBootstrap(host: FederationHost, signal: AbortSignal): Promise<Bootstrap> {
     const response = await transport(host, signal)('hapi-dsh/bootstrap', { cache: 'no-store' })
     if (!response.ok) throw new Error(`${host.label}: DSH bootstrap returned HTTP ${response.status}`)
     const payload = bootstrapSchema.parse(await response.json())
-    if (host.id !== 'local' && payload.graph.entries.some(row => row.id === 'hapi-dsh')) throw new Error('A Runner must use the Host-only hapi-dsh-runner bundle')
+    if (host.id === 'local') recordLocalGraph(payload.graph)
+    else if (payload.graph.entries.some(row => row.id === 'hapi-dsh')) throw new Error('A Runner must use the Host-only hapi-dsh-runner bundle')
+    return payload
+}
+
+async function loadHostResources(root: Context, host: FederationHost, signal: AbortSignal): Promise<HostResources> {
+    const payload = await readBootstrap(host, signal)
     const staticModules = Object.fromEntries(await Promise.all(PLATFORM_MODULES.map(async id => [id, await root.modules.import(id, '', {})])))
     staticModules[GRAPH_SLOTS_MODULE] = createGraphSlots()
     const eventsUrl = new URL('/hapi-dsh/plugin-events', window.location.origin)
@@ -152,11 +167,7 @@ async function loadHostResources(root: Context, host: FederationHost, signal: Ab
  */
 async function refreshBootstrap(host: FederationHost, resources: HostResources, signal: AbortSignal): Promise<void> {
     try {
-        const response = await transport(host, signal)('hapi-dsh/bootstrap', { cache: 'no-store' })
-        if (!response.ok) return
-        const payload = bootstrapSchema.parse(await response.json())
-        if (host.id !== 'local' && payload.graph.entries.some(row => row.id === 'hapi-dsh')) return
-        resources.payload = payload
+        resources.payload = await readBootstrap(host, signal)
     } catch { /* Keep the last known graph; a failing Host surfaces on the pane itself. */ }
 }
 
@@ -291,10 +302,10 @@ async function bootGraph(root: Context, host: FederationHost, resources: HostRes
     })
     const fetchBundle = async (url: string): Promise<string> => {
         const started = performance.now()
-        // Official artifact URLs carry their revision and the Host serves them
-        // immutable. Revalidation here redownloads every remote bundle because
-        // those responses have no ETag, even on an otherwise cached reload.
-        const result = await hostFetch(url)
+        const path = host.id !== 'local' && immutableBundlePath(host, url)
+        const local = path && hasLocalBundle(path) ? await window.fetch(origin + path, { signal, redirect: 'error' }).catch(() => null) : null
+        signal.throwIfAborted()
+        const result = local?.ok ? local : await hostFetch(url)
         if (!result.ok) throw new Error(`${host.label}: plugin artifact returned HTTP ${result.status}`)
         const source = await result.text()
         recordDiagnostic({ source: 'performance', event: 'pane.opening', method: 'host.bundle.loaded',
@@ -309,15 +320,12 @@ async function bootGraph(root: Context, host: FederationHost, resources: HostRes
             resources.artifacts.set(key, bytes)
             void bytes.catch(() => { if (resources.artifacts.get(key) === bytes) resources.artifacts.delete(key) })
         }
+        const source = await bytes
+        signal.throwIfAborted()
         let execute = resources.compiled.get(key)
         if (execute === undefined) {
-            const source = await bytes
-            signal.throwIfAborted()
             execute = new Function('window', 'globalThis', 'self', 'fetch', 'location', 'localStorage', 'document', `${source}\n//# sourceURL=${key}`) as (...args: unknown[]) => unknown
             resources.compiled.set(key, execute)
-        } else {
-            await bytes
-            signal.throwIfAborted()
         }
         execute(facade, facade, facade, hostFetch, window.location, localStorageFacade, documentFacade)
     }
@@ -394,9 +402,7 @@ async function bootGraph(root: Context, host: FederationHost, resources: HostRes
         if (sharedHost) stopDeferred = installDeferredPlugins(ctx, {
             signal,
             async loadGraph(requestSignal) {
-                const response = await hostFetch('hapi-dsh/bootstrap', { cache: 'no-store', signal: requestSignal })
-                if (!response.ok) throw new Error(`${host.label}: plugin graph HTTP ${response.status}`)
-                const payload = bootstrapSchema.parse(await response.json())
+                const payload = await readBootstrap(host, AbortSignal.any([signal, requestSignal]))
                 resources.payload = payload
                 return payload.graph as WebBootGraph
             },
@@ -1252,7 +1258,7 @@ export function installFederation(ctx: Context, workspace: WorkspaceController, 
     }
     document.addEventListener('keydown', containShortcuts)
     const local: { abort: AbortController; runtime?: HostRuntime } = { abort: new AbortController() }
-    void bootHost(ctx, workspace, { id: 'local', label: 'DSH', online: true, basePath: '/' }, AbortSignal.any([lifetime.signal, local.abort.signal]), sharedUi, shared).then(async runtime => {
+    void bootHost(ctx, workspace, localHostRef, AbortSignal.any([lifetime.signal, local.abort.signal]), sharedUi, shared).then(async runtime => {
         if (lifetime.signal.aborted) await runtime.stop()
         else local.runtime = runtime
     }).catch(error => { if (!lifetime.signal.aborted) workspace.report(error) })

@@ -3,7 +3,7 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import { Button, Input, Menu, Modal, IconCheckOutlineRegular, IconChevronDownOutlineRegular, IconChevronUpOutlineRegular, IconCloseOutlineRegular, IconEditOutlineRegular, IconEllipsisOutlineRegular, IconGoalOutlineRegular, IconPauseOutlineRegular, IconPlayOutlineRegular, IconQueueOutlineRegular, IconRefreshOutlineRegular, IconTrashOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { HhpiRemoteApi } from '../hhpi-api.ts'
 import type { RemoteSourceSession } from './remote-sessions.ts'
-import type { NativeActionRecord } from './remote-operation-contracts.ts'
+import { projectNativeAction, type NativeActionRecord } from './remote-operation-contracts.ts'
 import { queueIntent, queueTextBlocks, queueInputSummary, remoteNativeTasks, nativeQueueItem, type NativeQueueItem, type RemoteNativeTasks } from './remote-native-task-state.ts'
 import { randomId } from './random-id.ts'
 import { sourceIsOffline } from '../shared/source-connectivity.ts'
@@ -43,7 +43,7 @@ function TaskBody({ controller, language, close }: { controller: RemoteNativeTas
   const goalInput = useRef<HTMLTextAreaElement>(null)
   const generation = useRef(0)
   useEffect(() => { ++generation.current; void controller.refresh(); void owner?.restore().catch(() => {}); return () => { ++generation.current } }, [controller, owner])
-  const originalGoal = actions.find(action => action.intent === 'goal' && !['accepted', 'rejected'].includes(action.phase))
+  const originalGoal = projectNativeAction(actions, 'goal').pending ?? undefined
   useEffect(() => { if (goalEditing && !originalGoal) goalInput.current?.focus() }, [goalEditing, originalGoal])
   useEffect(() => {
     if (goalDirty) return
@@ -66,9 +66,9 @@ function TaskBody({ controller, language, close }: { controller: RemoteNativeTas
     })
   }, [actions, state.queue])
   if (!state.current) return <div className="hhpi-native-task-panel"><TaskHeader language={language} close={close}/><div className="hhpi-task-content"><p role="status">{tr('This account or source changed. Close this panel and reopen it from the current conversation.', '账号或来源已改变，请关闭此页后从当前会话重新打开。')}</p></div></div>
-  const pending = actions.filter(action => !['accepted', 'rejected'].includes(action.phase) && (action.kind === 'queue' || action.kind === 'goal'))
+  const pending = actions.filter(action => (action.kind === 'queue' || action.kind === 'goal') && projectNativeAction([action], action.intent).pending)
   const unavailable = busy || sourceIsOffline(metadata)
-  const blocked = (intent: string, method: string) => unavailable || state.capabilities?.methods[method] !== 'write' || pending.some(action => action.intent === intent)
+  const blocked = (intent: string, method: string) => unavailable || state.capabilities?.methods[method] !== 'write' || Boolean(projectNativeAction(actions, intent).pending)
   const run = async (work: () => Promise<NativeActionRecord | undefined>, accepted?: () => void) => {
     if (busy) return
     const current = generation.current

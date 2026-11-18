@@ -1,5 +1,5 @@
 export const en = {
-    timelineLabel: 'Turn timeline', timelineTurn: 'Turn {n}', timelinePosition: 'Turn {n}/{total}',
+    timelineLabel: 'Turn timeline', timelineTurn: 'Turn {n}', timelinePosition: 'Turn {current}/{total}',
     timelineTools: '✦ {n} tool calls', timelineLatest: 'Latest', timelineSeekError: 'Could not reach this position. Select a turn to try again.',
     exportSavedReference: 'Export saved reference',
     completedResult: 'Completed', latestResult: 'Latest completed result',
@@ -102,7 +102,7 @@ export const en = {
 } as const
 
 export const zh: Record<keyof typeof en, string> = {
-    timelineLabel: '回合时间轴', timelineTurn: '回合 {n}', timelinePosition: '回合 {n}/{total}',
+    timelineLabel: '回合时间轴', timelineTurn: '回合 {n}', timelinePosition: '回合 {current}/{total}',
     timelineTools: '✦ {n} 次工具调用', timelineLatest: '回到最新', timelineSeekError: '未能跳转到该位置，请重新选择回合。',
     exportSavedReference: '导出已保存的引用',
     completedResult: '已完成', latestResult: '最新完成的结果',
@@ -225,9 +225,10 @@ const INTERNAL_NAMES: Record<string, string> = {
 const INTERNAL_ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|(?:hapi|host|machine|session|native|dsh)-(?:observed|codex-native|runner|dsh-runner)(?:[-:][\w-]+)?|[0-9a-f]{24,})$/i
 
 /** A value that is a machine/engine/session identifier rather than a label. */
+const INTERNAL_ROUTE = /^(?:(?:hapi-remote|hhpi)(?::|%3a)|hapi-(?:\S*%3a|(?:[\w-]+-)?(?:[0-9a-f]{32}|[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})))/i
 export function isInternalIdentifier(value: string | null | undefined): boolean {
     const raw = value?.trim()
-    return Boolean(raw && (INTERNAL_ID.test(raw) || /^hapi-(?:observed|codex-native)$/i.test(raw)))
+    return Boolean(raw && (INTERNAL_ID.test(raw) || INTERNAL_ROUTE.test(raw)))
 }
 
 /**
@@ -248,7 +249,7 @@ export function readableEngine(value: string | null | undefined): string {
 /** Machine labels fall back to nothing instead of a raw host id. */
 export function readableHost(value: string | null | undefined): string {
     const raw = value?.trim()
-    if (!raw || INTERNAL_ID.test(raw)) return ''
+    if (!raw || isInternalIdentifier(raw)) return ''
     const known = INTERNAL_NAMES[raw.toLowerCase()]
     return known ?? raw
 }

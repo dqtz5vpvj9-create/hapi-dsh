@@ -20,9 +20,9 @@ type TimelinePane = Pick<RemotePaneSession, 'turnDirectory' | 'sourceEpoch' | 'r
 const TurnList = memo(function TurnList({ turns, t, preview, choose }: {
     turns: readonly SourceTurnSummary[]; t: WorkspaceTranslate; preview(turn: number): void; choose(turn: SourceTurnSummary): void
 }) {
-    return <ol className="hhpi-turn-list">{turns.map(item => <li key={item.turn}>
+    return <ol className="hhpi-turn-list">{turns.map((item, idx) => <li key={item.turn}>
         <button type="button" onPointerEnter={() => preview(item.turn)} onFocus={() => preview(item.turn)} onClick={() => choose(item)}>
-            <span>{t('timelineTurn', { n: item.turn })}</span> {item.title}
+            <span>{t('timelineTurn', { n: idx + 1 })}</span>{item.title && ` · ${item.title}`}
         </button>
     </li>)}</ol>
 })
@@ -95,12 +95,8 @@ export function TurnTimelineScrubber({ session, owner, t, language }: {
     if (turns.length < 2) return null
     const currentIndex = turns.findIndex(item => item.turn === current)
     const previewIndex = turns.findIndex(item => item.turn === preview)
-    const index = previewIndex >= 0 ? previewIndex : Math.max(0, currentIndex)
+    const index = open && previewIndex >= 0 ? previewIndex : Math.max(0, currentIndex)
     const item = turns[index]!
-    const currentTurn = turns[currentIndex]
-    const position = currentTurn && turns[0]!.turn === 1 && turns.at(-1)!.turn === turns.length
-        ? t('timelinePosition', { n: currentTurn.turn, total: turns.length })
-        : currentTurn ? t('timelineTurn', { n: currentTurn.turn }) : t('timelineLabel')
     return <nav className="hhpi-turn-timeline" ref={root} aria-label={t('timelineLabel')}
         onKeyDown={event => {
             if (event.key === 'Escape' && open) {
@@ -109,14 +105,14 @@ export function TurnTimelineScrubber({ session, owner, t, language }: {
         }}>
         <button type="button" ref={toggle} className="hhpi-turn-toggle" aria-expanded={open} aria-controls={popup}
             onClick={() => { setOpen(!open); setPreview(current); setError(false) }}>
-            {position} ▾
+            {t('timelinePosition', { current: index + 1, total: turns.length })} ▾
         </button>
         {open && <div className="hhpi-turn-popover" id={popup}>
-            <div className="hhpi-turn-heading"><strong>{t('timelineTurn', { n: item.turn })}</strong>
+            <div className="hhpi-turn-heading"><strong>{t('timelineTurn', { n: index + 1 })}</strong>
                 <time>{new Date(item.time).toLocaleString(language, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })}</time></div>
             <p>{item.title}</p><small>{t('timelineTools', { n: item.toolCount })}</small>
             <input type="range" min={0} max={turns.length - 1} value={index} aria-label={t('timelineLabel')}
-                aria-valuetext={t('timelineTurn', { n: item.turn })}
+                aria-valuetext={t('timelineTurn', { n: index + 1 })}
                 onChange={event => setPreview(turns[event.currentTarget.valueAsNumber]?.turn)}
                 onPointerUp={event => void choose(turns[event.currentTarget.valueAsNumber]!)}
                 onPointerCancel={() => setPreview(current)}

@@ -14,6 +14,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ReactNode } from 'react'
 import { initialWorkspace, panes, parseWorkspaceState, WorkspaceStore, type PaneResource, type SplitAxis, type WorkspaceNode, type WorkspaceState } from './model.ts'
 import { rebaseWorkspace, WorkspaceRebaseConflictError } from '../workspace/rebase.ts'
+import { KnownSessionTitles } from '../workspace/presentation.ts'
 import { SidebarState } from '../workspace/sidebar-state.ts'
 import { bindSourceAliases, legacyPaneReference, legacyReferenceKey, keepLocalView, sharedWorkspaceSignature, sharedWorkspaceState } from '../workspace/legacy.ts'
 import { bindingFailureState, invalidPaneAddressState, isSourceDisplaySessionId, paneOpenState, waitForCatalogSession, type PaneOpenContext, type PaneOpenFailure, type PaneOpenState } from './catalog-readiness.ts'
@@ -220,6 +221,7 @@ export interface SessionLocation {
     engine: string
     machineId?: string
     machineName?: string
+    sourceId?: string
     hubId?: string
     nativeId?: string
 }
@@ -237,7 +239,7 @@ export function sessionLocation(summary: Pick<SessionSummary, 'projectionValues'
     if (typeof id !== 'string' || !isSourceSessionId(id)) return fallback
     try {
         const source = parseSourceSessionId(id)
-        return { ...fallback, engine: source.engine, machineId: source.machineId, nativeId: source.nativeId }
+        return { ...fallback, engine: source.engine, machineId: source.machineId, sourceId: source.sourceId, nativeId: source.nativeId }
     } catch { return fallback }
 
 }
@@ -325,9 +327,8 @@ export class WorkspaceController {
     private readonly hostCatalogs = new Map<string, { label: string; catalog: SessionListState }>()
     private readonly hostUnsubscribers = new Map<string, Array<() => void>>()
     private readonly hostMainIds = new Map<string, string | undefined>()
-    private readonly sourcePaneTitles = new Map<string, { sourceKey: string; title: string }>()
-    /** Last known source titles, so restored window tabs never show "Untitled". */
-    private readonly titleCache = new Map<string, string>()
+    private legacyTitles: Record<string, string> = {}
+    private knownTitles: KnownSessionTitles
     private readonly aggregatedHosts = new Map<string, { inputs: readonly unknown[]; ids: SessionId[]; rows: WorkspaceCatalog['byId'] }>()
     private aggregateParts: readonly object[] = []
     private aggregateValue?: WorkspaceCatalog
@@ -369,6 +370,7 @@ export class WorkspaceController {
     private compactViewport: boolean
 
     constructor(readonly options: WorkspaceOptions) {
+        this.knownTitles = new KnownSessionTitles(this.titleScope(), options.storage)
         this.compactViewport = options.viewport?.getSnapshot() ?? false
         this.catalogSettleMs = Math.max(0, options.catalogSettleMs ?? 30_000)
         // The restore itself starts the settle window; a slow constructor must
@@ -701,50 +703,30 @@ export class WorkspaceController {
                 : source === 'unavailable' || hosts.some(host => host.phase === 'unavailable') ? 'partial' : 'ready' }
     }
 
-    private titleCacheKey(): string { return `${this.options.storageKey}:pane-titles:v1` }
-
-    /** Seed restored panes with the last observed source titles before the catalog exists. */
+    private titleScope(): string | undefined {
+        return this.options.application ? this.options.application.getSnapshot()?.scope : this.options.storageKey
+    }
     private restoreCachedTitles(): void {
         try {
-            const raw = this.options.storage?.getItem(this.titleCacheKey())
-            if (!raw) return
-            const saved = JSON.parse(raw) as { version?: unknown; titles?: unknown }
-            if (saved.version !== 1 || !saved.titles || typeof saved.titles !== 'object') return
-            for (const [sourceKey, title] of Object.entries(saved.titles as Record<string, unknown>)) {
-                if (typeof title === 'string' && title.trim()) this.titleCache.set(sourceKey, title.trim())
-            }
-        } catch { /* a corrupted cache simply falls back to the catalog */ }
-        const restored: Record<string, string> = {}
-        for (const pane of this.snapshot.layout.windows.flatMap(window => panes(window.root))) {
+            const saved = JSON.parse(this.options.storage?.getItem(`${this.options.storageKey}:pane-titles:v1`) ?? 'null')
+            if (saved?.version === 1 && saved.titles) this.legacyTitles = saved.titles
+        } catch { /* Legacy titles are optional. */ }
+        this.rememberSourcePaneTitles()
+    }
+    private rememberSourcePaneTitles(): void {
+        const titles: Record<string, string> = {}
+        const visible = this.snapshot.layout.windows.flatMap(window => panes(window.root))
+        const opened = new Set(visible.flatMap(pane => pane.resource.kind === 'empty' ? [] : [pane.resource.sessionId]))
+        for (const pane of visible) {
             const resource = pane.resource
             if (resource.kind === 'empty') continue
-            const hubId = resource.sourceHubId, sourceSessionId = resource.sourceSessionId
-            if (!hubId || !sourceSessionId) continue
-            const sourceKey = sourceTitleKey(hubId, sourceSessionId), title = this.titleCache.get(sourceKey)
-            if (!title) continue
-            this.sourcePaneTitles.set(pane.id, { sourceKey, title })
-            restored[pane.id] = title
+            this.knownTitles.remember(resource.sessionId, this.snapshot.catalog.byId[resource.sessionId]?.displayTitle, opened)
+            const title = resource.sourceHubId && resource.sourceSessionId
+                ? this.legacyTitles[sourceTitleKey(resource.sourceHubId, resource.sourceSessionId)]
+                : this.knownTitles.get(resource.sessionId) ?? this.knownTitles.get(resource.sourceSessionId)
+            if (typeof title === 'string') titles[pane.id] = title
         }
-        if (Object.keys(restored).length) this.snapshot = { ...this.snapshot, sourcePaneTitles: { ...restored } }
-    }
-
-    private rememberSourcePaneTitles(): void {
-        const titles: Record<string, string> = {}, present = new Set<string>()
-        for (const pane of this.snapshot.layout.windows.flatMap(window => panes(window.root))) {
-            present.add(pane.id)
-            const resource = pane.resource
-            if (resource.kind === 'empty') { this.sourcePaneTitles.delete(pane.id); continue }
-            const hubId = resource.sourceHubId, sourceSessionId = resource.sourceSessionId
-            if (!hubId || !sourceSessionId) { this.sourcePaneTitles.delete(pane.id); continue }
-            const sourceKey = sourceTitleKey(hubId, sourceSessionId), previous = this.sourcePaneTitles.get(pane.id)
-            // This cache belongs only to the saved reference. A live catalog
-            // row cannot rename it or imply that an offline reference resolved.
-            const title = (previous?.sourceKey === sourceKey ? previous.title : undefined) ?? this.titleCache.get(sourceKey)
-            if (title) {
-                this.sourcePaneTitles.set(pane.id, { sourceKey, title }); titles[pane.id] = title
-            } else this.sourcePaneTitles.delete(pane.id)
-        }
-        for (const paneId of this.sourcePaneTitles.keys()) if (!present.has(paneId)) this.sourcePaneTitles.delete(paneId)
+        this.knownTitles.save()
         this.snapshot = { ...this.snapshot, sourcePaneTitles: titles }
     }
 
@@ -834,6 +816,10 @@ export class WorkspaceController {
     }
 
     private aggregateCatalog(): WorkspaceCatalog {
+        if (this.knownTitles.scope !== this.titleScope()) {
+            this.knownTitles = new KnownSessionTitles(this.titleScope(), this.options.storage)
+            this.aggregatedHosts.clear()
+        }
         const opened = new Set(this.store.getSnapshot().windows.flatMap(window => panes(window.root)).flatMap(pane => pane.resource.kind === 'empty' ? [] : [pane.resource.sessionId]))
         for (const host of this.hosts.values()) this.hostCatalogs.set(host.id, { label: host.label, catalog: host.sessions.list.getSnapshot() })
         const parts: Array<{ ids: SessionId[]; rows: WorkspaceCatalog['byId'] }> = []
@@ -868,9 +854,10 @@ export class WorkspaceController {
                     hostRows[resourceId] = old
                     continue
                 }
+                this.knownTitles.remember(resourceId, row.displayTitle, opened)
+                if (resourceId !== sourceSessionId && isSourceSessionId(sourceSessionId)) this.knownTitles.remember(sourceSessionId, row.displayTitle, opened)
                 hostRows[resourceId] = { ...row, id: resourceId as SessionId, hostId, hostLabel: cached.label, hostOnline,
                     sourceSessionId, archived: isArchived, pinned: isPinned }
-
             }
             const hostIds = !kept.length && previous && previousCatalog?.ids.length === cached.catalog.ids.length
                 && cached.catalog.ids.every((id, index) => id === previousCatalog.ids[index])
@@ -1930,7 +1917,6 @@ export class WorkspaceController {
         this.leases.clear()
         for (const paneId of this.previousLeases.keys()) this.releasePreviousLease(paneId)
         this.paneCloseGuards.clear()
-        this.sourcePaneTitles.clear()
         this.listeners.clear()
         this.createdListeners.clear()
         this.successorHandler = undefined

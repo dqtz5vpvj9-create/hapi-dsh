@@ -5,7 +5,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-file-drag/client'
 /** DSH's Markdown renderer, with paths resolved by the exact source workspace owner. */
 import { createElement, useEffect, useMemo, useState, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import { MarkdownDelegateProvider, MarkdownText, type MarkdownLabels, type FileDragActions } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, MarkdownDelegateProvider, MarkdownText, type MarkdownLabels, type FileDragActions } from '@deepseek-ai/dsh-client-ui-primitives'
 import { parseFileAddress, sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import type { DocumentPreviewProps } from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client'
 import type { LocaleNamespaceMap, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
@@ -58,7 +58,7 @@ export function SourceMarkdown({ text, complete, context, documentPath, language
         resourceAddress: path => sessionFileAddress(context.owner.binding.target.sessionId, sourceDocumentPath(path, documentPath) ?? path),
         labels: { dialog: zh ? '源图片' : 'Source image', close: zh ? '关闭' : 'Close', open: zh ? '打开源图片' : 'Open source image', loading: zh ? '正在读取源图片…' : 'Loading source image…', failed: zh ? '源图片读取失败' : 'Source image could not be loaded' },
     }}><MarkdownText text={text} streaming={!complete} labels={labels} pathImages={pathImages}/></MarkdownDelegateProvider>
-        {!!images.failures.size && <p role="alert">{[...images.failures].map(([path, error]) => `${path}: ${error}`).join('\n')} <button type="button" onClick={() => { images.failures.clear(); changed(value => value + 1) }}>{zh ? '重试源图片' : 'Retry source images'}</button></p>}</>
+        {!!images.failures.size && <p role="alert">{[...images.failures].map(([path, error]) => `${path}: ${error}`).join('\n')} <Button size="sm" variant="ghost" type="button" onClick={() => { images.failures.clear(); changed(value => value + 1) }}>{zh ? '重试源图片' : 'Retry source images'}</Button></p>}</>
 }
 
 export function installSourceMarkdown(ctx: Context, client: SourceFileClient = ctx.sourceFiles): () => void {

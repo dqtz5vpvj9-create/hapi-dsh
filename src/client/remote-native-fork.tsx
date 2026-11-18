@@ -3,8 +3,9 @@ import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'reac
 import type { Context } from '@deepseek-ai/cordis'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import { isSourceSessionId, sourceSessionId } from '../remote/protocol.ts'
-import type { NativeActionRecord } from './remote-operation-contracts.ts'
+import { projectNativeAction, type NativeActionRecord } from './remote-operation-contracts.ts'
 import type { RemoteSourceSession } from './remote-sessions.ts'
 import { sourceIsOffline } from '../shared/source-connectivity.ts'
 import { boundedSourceRead } from './remote-read-recovery.ts'
@@ -27,7 +28,7 @@ export function RemoteNativeForkAction({ session, messageId, finished, chinese, 
   const metadata = useSyncExternalStore(session.metadata.subscribe, session.metadata.getSnapshot)
   const owner = session.nativeActions, intent = `fork:${messageId}`, turn = nativeForkTurn(messageId, metadata.nativeId)
   const store = useMemo(() => owner?.view(session.sessionId) ?? emptyStore, [owner, session])
-  const records = useSyncExternalStore(store.subscribe, store.getSnapshot), original = records.find(record => record.intent === intent)
+  const { active: original, pending, applied, resumable } = projectNativeAction(useSyncExternalStore(store.subscribe, store.getSnapshot), intent)
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   const generation = useRef(0), gate = useRef(false)
   const lifetime = useRef<AbortController | null>(null)
@@ -68,14 +69,14 @@ export function RemoteNativeForkAction({ session, messageId, finished, chinese, 
     } catch (cause) { if (revision === generation.current && !active.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)) }
     finally { if (revision === generation.current) { gate.current = false; setBusy(false) } }
   }
-  const label = original?.phase === 'accepted' ? tr('Open message branch', '打开消息分支')
-    : original && !['prepared', 'rejected'].includes(original.phase) ? tr('Check original message branch', '检查原消息分支')
-      : original?.phase === 'prepared' ? tr('Continue original message branch', '继续原消息分支') : tr('Branch from this message', '从此消息分支')
+  const label = applied ? tr('Open message branch', '打开消息分支')
+    : resumable ? tr('Continue original message branch', '继续原消息分支')
+    : pending ? tr('Check original message branch', '检查原消息分支') : tr('Branch from this message', '从此消息分支')
   return <span data-hhpi-message-fork>
-    <button className="hapi-native-fork-action" type="button" aria-label={label} title={label} disabled={busy || sourceIsOffline(metadata)} onClick={() => { void run() }}>
+    <Button variant="ghost" size="sm" className="hapi-native-fork-action" type="button" aria-label={label} title={label} disabled={busy || sourceIsOffline(metadata)} onClick={() => { void run() }}>
       <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M6 7v10M18 7v2a4 4 0 0 1-4 4H6"/></svg>
-    </button>
-    {original && !['accepted', 'rejected'].includes(original.phase) && <span role="status">{tr('The original branch is awaiting source confirmation.', '原分支正在等待来源确认。')}</span>}
+    </Button>
+    {pending && <span role="status">{tr('The original branch is awaiting source confirmation.', '原分支正在等待来源确认。')}</span>}
     {error && <span role="alert">{error}</span>}
   </span>
 }

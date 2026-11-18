@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { HhpiRemoteApi } from '../hhpi-api.ts'
 import type { SourceSession } from '../remote/protocol.ts'
 import type { NativeActionOwner } from './remote-native-actions.ts'
-import type { NativeActionRecord } from './remote-operation-contracts.ts'
+import { projectNativeAction, type NativeActionRecord } from './remote-operation-contracts.ts'
 import type { SourceDirectory } from './source-capabilities.ts'
 import type { CodexCall } from '../remote/codex-access.ts'
 import type { RemoteSourceSession } from './remote-sessions.ts'
@@ -66,12 +66,10 @@ export class CodexSettingsController {
     if (this.models.length) this.publish({ data: this.data() })
   }
   private reconcile(): void {
-    const action = this.services?.actions.get(this.metadata.id, 'settings')
-    const change = action && settingChange(action)
-    const unresolved = action && !['accepted', 'rejected'].includes(action.phase)
-    this.publish({ pending: unresolved && change ? { operationId: action.request.operationId, change } : null,
-      applied: action?.phase === 'accepted' && change ? { operationId: action.request.operationId, change } : null,
-      error: action?.outcome?.status === 'rejected' || action?.outcome?.status === 'indeterminate' ? action.outcome.message : this.mutationError })
+    const { active, pending, applied, errorMessage } = projectNativeAction(this.services?.actions.view(this.metadata.id).getSnapshot() ?? [], 'settings')
+    const change = active && settingChange(active)
+    const target = active && change ? { operationId: active.request.operationId, change } : null
+    this.publish({ pending: pending ? target : null, applied: applied ? target : null, error: errorMessage ?? this.mutationError })
   }
   private fastTier(): string | undefined {
     const tiers = this.models.find(model => model.model === this.metadata.codex?.model)?.serviceTiers ?? []
@@ -179,7 +177,7 @@ export function DirectSourceControls(entry: EntryProps) {
   }, [directory, visible])
   if (!session || !metadata || !api.nativeCall) return null
   if (metadata.codex) return <CodexControls key={metadata.id} {...entry} session={session} metadata={metadata} codex={metadata.codex}/>
-  return session.nativeActions && (metadata.agent || (directory && directory === modelDirectory)) ? <AcpControls key={metadata.id} {...entry} metadata={metadata} actions={session.nativeActions}/> : null
+  return session.nativeActions && (metadata.agent || (directory && directory === modelDirectory)) ? <AcpControls key={metadata.id} {...entry} metadata={metadata} visible={visible} actions={session.nativeActions}/> : null
 }
 function CodexControls({ ctx, api, props, session, metadata, codex }: EntryProps & { session: RemoteSourceSession; metadata: SourceSession; codex: NonNullable<SourceSession['codex']> }) {
   const settings = useMemo(() => new CodexSettingsController(api, metadata, session.nativeActions ? { actions: session.nativeActions, directory: () => session.sourceDirectory() } : undefined), [api, session])
@@ -197,9 +195,9 @@ interface Catalog { current: NonNullable<SourceSession['agent']>; routable: bool
   id: string; name: string; reasoning?: { defaultEffort?: string; efforts: Array<{ id: string; name?: string }> }
 }> }>; failures: Array<{ message?: string }> }
 
-function AcpControls({ ctx, api, props, metadata, actions }: EntryProps & { metadata: SourceSession; actions: NativeActionOwner }) {
+function AcpControls({ ctx, api, props, metadata, actions, visible }: EntryProps & { metadata: SourceSession; visible: boolean; actions: NativeActionOwner }) {
   const actionView = actions.view(metadata.id)
-  const pendingAction = useSyncExternalStore(actionView.subscribe, actionView.getSnapshot).find(action => action.intent === 'settings' && !['accepted', 'rejected'].includes(action.phase))
+  const { pending: pendingAction, resumable, errorMessage } = projectNativeAction(useSyncExternalStore(actionView.subscribe, actionView.getSnapshot), 'settings')
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -218,6 +216,7 @@ function AcpControls({ ctx, api, props, metadata, actions }: EntryProps & { meta
     } catch (failure) { if (alive.current && version === revision.current) setError(failure instanceof Error ? failure.message : String(failure)) }
     finally { if (alive.current && version === revision.current) setLoading(false) }
   }, [api, actions, metadata.id, metadata.sourceId, metadata.nativeId, metadata.engine])
+  useEffect(() => { if (visible && !revision.current && !catalog && !loading) void refresh() }, [visible, catalog, loading, refresh])
   const current = catalog?.current ?? metadata.agent
   const rawModel = current?.model === 'host-settings' ? null : (current?.model ?? null)
   const models = catalog?.groups.filter(group => group.id === metadata.engine).flatMap(group => group.models) ?? []
@@ -253,10 +252,9 @@ function AcpControls({ ctx, api, props, metadata, actions }: EntryProps & { meta
     finally { if (alive.current) setBusy(false) }
   }
   const resume = async () => {
-    const original = actions.get(metadata.id, 'settings')
-    if (busy || original?.phase !== 'prepared' || locked) return
+    if (busy || !resumable || locked) return
     setBusy(true); setError(null)
-    try { await actions.submit({ sessionId: original.sessionId, intent: original.intent, kind: original.kind, request: original.request }) }
+    try { await actions.submit({ sessionId: resumable.sessionId, intent: resumable.intent, kind: resumable.kind, request: resumable.request }) }
     catch (failure) { if (alive.current) setError(failure instanceof Error ? failure.message : String(failure)) }
     finally { if (alive.current) setBusy(false); await refresh() }
   }
@@ -267,6 +265,6 @@ function AcpControls({ ctx, api, props, metadata, actions }: EntryProps & { meta
         : pendingAction.request.params?.model === effectiveModelId && typeof pendingAction.request.params.reasoningEffort === 'string'
         ? { kind: 'effort', value: pendingAction.request.params.reasoningEffort }
         : { kind: 'model', value: typeof pendingAction.request.params?.model === 'string' ? pendingAction.request.params.model : null },
-    } : null} error={error} sourceLocked={locked} refresh={refresh} apply={apply}
-    {...(pendingAction?.phase === 'prepared' ? { resume } : {})}/>
+    } : null} error={errorMessage ?? error} sourceLocked={locked} refresh={refresh} apply={apply}
+    {...(resumable ? { resume } : {})}/>
 }

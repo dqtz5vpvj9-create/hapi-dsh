@@ -9,8 +9,8 @@ export type SidebarSearchRow = Pick<SessionSummary, 'id' | 'displayTitle' | 'upd
     readonly hostLabel?: string
     readonly sourceSessionId?: string
 }
-export type SidebarSearchLocation = { engine: string; machineName?: string; machineId?: string; nativeId?: string }
-export const SIDEBAR_SEARCH_WEIGHTS = { title: 10, flavor: 2, machine: 2, path: 1, id: .5 } as const
+export type SidebarSearchLocation = { engine: string; machineName?: string; machineId?: string; sourceId?: string; nativeId?: string }
+export const SIDEBAR_SEARCH_WEIGHTS = { title: 10, flavor: 6, machine: 12, path: 1, id: .5 } as const
 export type SidebarSearchFields = Record<keyof typeof SIDEBAR_SEARCH_WEIGHTS, string[]>
 export type SidebarSearchIndex = { scores: Map<string, number>; matchedIds: Set<string> }
 const strings = (values: readonly (string | null | undefined)[]): string[] => values.filter((value): value is string => typeof value === 'string' && value.length > 0)
@@ -19,7 +19,7 @@ export function collectSidebarSearchFields(row: SidebarSearchRow, location: Side
     return {
         title: strings([row.displayTitle, row.title]),
         flavor: strings([location.engine]),
-        machine: strings([location.machineName ?? row.hostLabel, location.machineId]),
+        machine: strings([location.machineName, row.hostLabel, location.sourceId, location.machineId]),
         path: strings([row.cwd]),
         id: strings([row.id, row.sourceSessionId, location.nativeId]),
     }
@@ -58,7 +58,7 @@ export function scoreSidebarSearch(fields: Readonly<{ [K in keyof SidebarSearchF
         for (const [field, weight] of Object.entries(SIDEBAR_SEARCH_WEIGHTS) as Array<[keyof SidebarSearchFields, number]>) {
             const values = fields[field]
             if (!values.some(value => matchesSidebarSearch(value, term))) continue
-            const boundary = wildcard || values.some(value => hasSidebarSearchBoundary(value, term))
+            const boundary = wildcard || values.some(value => hasSidebarSearchBoundary(value, term) || (field === 'machine' && value.toLowerCase().startsWith(term)))
             best = Math.max(best, weight * (boundary ? 1.75 : 1))
         }
         if (!best) return { matched: false, score: 0 }

@@ -84,9 +84,8 @@ export class AppNotificationHost {
                 resources: [{ kind: 'session', id: source.sessionId as SessionId }] }).kind !== 'allow') throw new SourceAccessDenied();
             if (source.hostId !== 'local') {
                 if (!this.options.authorizeForeign) throw new Error('The original remote Host is unavailable.');
-                await this.options.authorizeForeign(principal, source); this.lifetime.signal.throwIfAborted(); return;
-            }
-            if (source.kind === 'hhpi') await this.options.gateway.resolve(source.sessionId, this.access(principal), this.lifetime.signal);
+                await this.options.authorizeForeign(principal, source);
+            } else if (source.kind === 'hhpi') await this.options.gateway.resolve(source.sessionId, this.access(principal), this.lifetime.signal);
             else if (source.kind !== 'local-dsh') throw new SourceAccessDenied();
             this.lifetime.signal.throwIfAborted();
         } };

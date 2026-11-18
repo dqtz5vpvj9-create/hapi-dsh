@@ -96,8 +96,9 @@ test('resident summaries prefer the first body user message, and a supplied dire
     expect(owner.turnDirectory.getSnapshot().at(-1)).toEqual(supplied)
 })
 
-test('dragging and hovering preview locally; only the last committed turn reaches the mounted Chat', async () => {
-    const owner = history(async () => initial)
+test('sparse turns preview as 1/2 and 2/2; only the last committed turn reaches the mounted Chat', async () => {
+    const owner = history(async () => page([start(1, 11775), user(3, '第一问'), start(4, 11777), user(5, '第二问'),
+        row(6, 'tool/call', { turn: 11777, name: 'read_file', callId: 'r' })], [1, 4], 3, 6))
     const first = await owner.openView('pane', budget)
     const root = document.createElement('div')
     document.body.append(root)
@@ -118,6 +119,9 @@ test('dragging and hovering preview locally; only the last committed turn reache
     fireEvent.pointerEnter(list.getByRole('button', { name: /第二问/ }))
     expect(screen.getByText('✦ 1 次工具调用')).toBeVisible()
     fireEvent.change(slider, { target: { value: '0' } })
+    expect(screen.getByRole('button', { name: /回合 1\/2/ })).toBeVisible()
+    expect(slider).toHaveAttribute('aria-valuetext', '回合 1')
+    expect(root.textContent).not.toMatch(/11775|11777/)
     expect(screen.getByText('✦ 0 次工具调用')).toBeVisible()
     expect(session.loadThrough).not.toHaveBeenCalled()
     fireEvent.pointerUp(slider)
@@ -138,8 +142,8 @@ test('a single known turn has no scrubber; a second turn makes navigation availa
     await owner.openView('pane', budget)
     const session = { turnDirectory: owner.turnDirectory, sourceEpoch: 'epoch' }
     const root = document.createElement('div')
-    render(<TurnTimelineScrubber session={session as never} owner={root} t={key => zh[key]} language="zh-CN"/>)
+    render(<TurnTimelineScrubber session={session as never} owner={root} t={(key, args = {}) => zh[key].replace(/\{(\w+)\}/g, (_, name) => String(args[name]))} language="zh-CN"/>)
     expect(screen.queryByRole('navigation')).toBeNull()
     await act(() => owner.page({ around: 5 }, signal))
-    expect(screen.getByRole('button', { name: /回合时间轴/ })).toBeVisible()
+    expect(screen.getByRole('button', { name: /回合 1\/2/ })).toBeVisible()
 })

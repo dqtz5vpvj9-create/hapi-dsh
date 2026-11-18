@@ -1,10 +1,11 @@
 /** Native actions use the canonical operation owner; a menu never owns a write. */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SourceSession } from '../remote/protocol.ts'
 import { sourceSessionId } from '../remote/protocol.ts'
 import type { CodexCapabilities } from '../remote/codex-access.ts'
-import type { NativeActionKind, NativeActionRecord } from './remote-operation-contracts.ts'
+import { projectNativeAction, type NativeActionKind, type NativeActionRecord } from './remote-operation-contracts.ts'
 import type { RemoteSourceSession } from './remote-sessions.ts'
 import { sourceIsOffline } from '../shared/source-connectivity.ts'
 import { useWorkspacePane } from './surface/pane-context.tsx'
@@ -36,9 +37,9 @@ export function CodexActions({ ctx, session, metadata, zh, onSubpageChange, acti
     return () => abort.abort()
   }, [session, metadata.connection?.state])
   const disabled = busy || !owner || sourceIsOffline(metadata)
-  const unresolved = records.filter(record => !['accepted', 'rejected'].includes(record.phase))
   const intentOf = (kind: NativeActionKind): string => kind === 'plan' ? 'settings' : kind
-  const blocked = (kind: NativeActionKind, method: string): boolean => disabled || capabilities?.methods[method] !== 'write' || unresolved.some(record => record.intent === intentOf(kind))
+  const unresolved = records.filter(record => projectNativeAction([record], record.intent).pending !== null)
+  const blocked = (kind: NativeActionKind, method: string): boolean => disabled || capabilities?.methods[method] !== 'write' || projectNativeAction(records, intentOf(kind)).pending !== null
   const openFork = (record: NativeActionRecord): void => {
     if (record.phase === 'accepted' && record.outcome?.targetNativeId) pane?.openSession(sourceSessionId({ ...metadata, nativeId: record.outcome.targetNativeId }), { beside: 'horizontal' })
   }
@@ -71,17 +72,17 @@ export function CodexActions({ ctx, session, metadata, zh, onSubpageChange, acti
   const plan = collaborationMode && typeof collaborationMode === 'object' && 'mode' in collaborationMode && collaborationMode.mode === 'plan'
   if (servicesOpen) return <RemoteNativeServicesPanel session={session} api={ctx.remote.hhpi} chinese={zh} captureAccess={captureServiceAccess} back={() => { returningFromServices.current = true; setServicesOpen(false) }}/>
   return <div className="hapi-native-actions">
-    <button ref={servicesButton} type="button" onClick={() => setServicesOpen(true)}>{zh ? '源连接与后台任务' : 'Source connections & background work'}</button>
-    {metadata.codex?.model && <button type="button" disabled={blocked('plan', 'thread/settings/update')} onClick={() => {
+    <Button ref={servicesButton} variant="ghost" size="sm" type="button" onClick={() => setServicesOpen(true)}>{zh ? '源连接与后台任务' : 'Source connections & background work'}</Button>
+    {metadata.codex?.model && <Button variant="ghost" size="sm" type="button" disabled={blocked('plan', 'thread/settings/update')} onClick={() => {
       void run('plan', 'thread/settings/update', { collaborationMode: { mode: plan ? 'default' : 'plan', settings: { model: metadata.codex!.model, reasoning_effort: metadata.codex!.reasoningEffort, developer_instructions: null } } })
-    }}>{plan ? zh ? '切换为执行模式' : 'Switch to execution mode' : zh ? '切换为规划模式' : 'Switch to plan mode'}</button>}
-    <button type="button" disabled={blocked('compact', 'thread/compact/start') || metadata.status !== 'idle'} onClick={() => { void run('compact', 'thread/compact/start', {}) }}>{zh ? '压缩上下文' : 'Compact context'}</button>
-    <button type="button" disabled={blocked('review', 'review/start') || metadata.status !== 'idle'} onClick={() => { void run('review', 'review/start', { target: { type: 'uncommittedChanges' }, delivery: 'inline' }) }}>{zh ? '审查未提交更改' : 'Review uncommitted changes'}</button>
-    <button type="button" disabled={blocked('fork', 'thread/fork')} onClick={() => { void run('fork', 'thread/fork', { excludeTurns: true }) }}>{zh ? '分支会话' : 'Fork conversation'}</button>
-    {fork && pane && <button type="button" onClick={() => openFork(fork)}>{zh ? '打开分支会话' : 'Open forked conversation'}</button>}
+    }}>{plan ? zh ? '切换为执行模式' : 'Switch to execution mode' : zh ? '切换为规划模式' : 'Switch to plan mode'}</Button>}
+    <Button variant="ghost" size="sm" type="button" disabled={blocked('compact', 'thread/compact/start') || metadata.status !== 'idle'} onClick={() => { void run('compact', 'thread/compact/start', {}) }}>{zh ? '压缩上下文' : 'Compact context'}</Button>
+    <Button variant="ghost" size="sm" type="button" disabled={blocked('review', 'review/start') || metadata.status !== 'idle'} onClick={() => { void run('review', 'review/start', { target: { type: 'uncommittedChanges' }, delivery: 'inline' }) }}>{zh ? '审查未提交更改' : 'Review uncommitted changes'}</Button>
+    <Button variant="ghost" size="sm" type="button" disabled={blocked('fork', 'thread/fork')} onClick={() => { void run('fork', 'thread/fork', { excludeTurns: true }) }}>{zh ? '分支会话' : 'Fork conversation'}</Button>
+    {fork && pane && <Button variant="ghost" size="sm" type="button" onClick={() => openFork(fork)}>{zh ? '打开分支会话' : 'Open forked conversation'}</Button>}
     {last?.outcome && !unresolved.includes(last) && <p role={last.phase === 'rejected' ? 'alert' : 'status'}>{last.outcome.message}</p>}
     {unresolved.map(record => <div key={record.intent}><p role="status">{record.outcome?.message ?? (zh ? '原操作等待源端确认。' : 'Waiting for the original source action.')}</p>
-      <button type="button" disabled={disabled} onClick={() => { void check(record) }}>{record.phase === 'prepared' ? zh ? '继续原请求' : 'Continue original request' : zh ? '检查原请求结果' : 'Check original request'}</button></div>)}
+      <Button variant="outline" size="sm" type="button" disabled={disabled} onClick={() => { void check(record) }}>{record.phase === 'prepared' ? zh ? '继续原请求' : 'Continue original request' : zh ? '检查原请求结果' : 'Check original request'}</Button></div>)}
     {error && <p role="alert">{error}</p>}
   </div>
 }

@@ -191,7 +191,7 @@ test('Plan dispatch accepts only advertised collaboration values', () => {
 test.each(['antigravity', 'claude', 'future-acp'])('%s host-settings resolves its model and effort, and pending changes retain the correct target', async engine => {
   const ctx = { get: () => undefined, locale: { getSnapshot: () => ({ active: 'zh' }), subscribe: () => () => {} } } as unknown as Context
   const metadata = { id: 'A', sourceId: 'source', nativeId: 'thread', engine, capabilities: {}, status: 'idle',
-    agent: engine === 'future-acp' ? undefined : { provider: engine, model: 'host-settings' } }
+    agent: engine === 'future-acp' ? undefined : { provider: engine, model: engine === 'claude' ? 'published-model' : 'host-settings', reasoningEffort: 'medium' } }
   const directory = { capabilities: async () => ({ methods: { 'session/models': 'read' } }) }
   let records: unknown[] = [], notify = () => {}
   let write = Promise.withResolvers<{ phase: string }>()
@@ -214,7 +214,12 @@ test.each(['antigravity', 'claude', 'future-acp'])('%s host-settings resolves it
     } }, { id: 'other-model', name: 'Other model', reasoning: { defaultEffort: 'high', efforts: [{ id: 'high' }] } }] }], failures: [],
   } } })) }
   render(<DirectSourceControls ctx={ctx} props={props} api={api as never}/>)
+  if (engine === 'claude') {
+    expect(screen.getByRole('button', { name: 'published-model' })).toBeVisible()
+    expect(screen.getByRole('button', { name: '推理强度 · 中' })).toBeVisible()
+  }
   await screen.findByRole('button', { name: 'Gemini 4 Carbon' })
+  expect(api.nativeCall).toHaveBeenCalledTimes(1)
   expect(api.nativeCall).toHaveBeenCalledWith({ sourceId: 'source', method: 'session/models', params: { sessionId: 'thread' } })
   expect(screen.getByRole('button', { name: '推理强度 · 中' })).toBeVisible()
   expect(document.body).not.toHaveTextContent('host-settings')

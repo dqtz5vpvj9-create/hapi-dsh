@@ -1,3 +1,4 @@
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
 /** HAPI share-page UX adapted from 0f8ef697. Copyright HAPI contributors.
  * AGPL-3.0-only. Selection only returns an immutable source address; delivery
  * and original Blob ownership remain with WorkspaceShareInbox. */
@@ -44,7 +45,7 @@ export function SharePayloadPreview({ record, language }: { record: ShareRecord;
         <details className="hapi-share-originals"><summary>{tr('Review original content', '查看原始内容')}</summary>
             {shareSeedText(record) && <pre>{shareSeedText(record)}</pre>}
             {record.files.length > 0 && <ul>{record.files.map((file, index) => <li key={index}>
-                <span>{file.name} · {shareFileSize(file.blob.size)}</span><button type="button" onClick={() => saveOriginal(file)}>{tr('Save original file', '保存原始文件')}</button>
+                <span>{file.name} · {shareFileSize(file.blob.size)}</span><Button size="sm" variant="ghost" type="button" onClick={() => saveOriginal(file)}>{tr('Save original file', '保存原始文件')}</Button>
             </li>)}</ul>}
         </details>
     </section>
@@ -79,27 +80,27 @@ export function ShareTargetPicker({ controller, busy, language, t, onSelect }: {
             onDatesChange={(from, through) => { setStart(from); setEnd(through) }} activityDates={snapshot?.activityDates ?? new Set()}
             expanded={expanded} onExpandedChange={setExpanded} inputRef={input} t={t}/></fieldset>
         {!snapshot && <p role="status">{tr('Loading the first conversation snapshot…', '正在加载首次会话快照…')}
-            {hasLoadedHost && <button type="button" disabled={busy} onClick={capture}>{tr('Use loaded conversations', '使用已加载的会话')}</button>}</p>}
+            {hasLoadedHost && <Button size="sm" variant="ghost" type="button" disabled={busy} onClick={capture}>{tr('Use loaded conversations', '使用已加载的会话')}</Button>}</p>}
         {(discovery.source === 'unavailable' || unavailable.length > 0) && <p className="hapi-share-catalog-status" role="status">
             {discovery.source === 'unavailable' && <span>{tr('An original source is unavailable. Loaded conversations are still selectable.', '原始来源当前不可用，仍可选择已加载的会话。')}{discovery.sourceError ? ` ${discovery.sourceError}` : ''}</span>}
             {unavailable.length > 0 && <span>{tr('Unavailable Hosts', '不可用的 Host')}: {unavailable.map(host => host.label).join(', ')}</span>}
         </p>}
         {results && <>
             <header><h3>{results.searching ? tr('Matching sessions', '匹配的会话') : tr('Recent active sessions', '最近活跃会话')}</h3>
-                <button type="button" disabled={busy || !hasLoadedHost} onClick={capture}>{tr('Refresh conversation snapshot', '刷新会话快照')}</button></header>
+                <Button size="sm" variant="ghost" type="button" disabled={busy || !hasLoadedHost} onClick={capture}>{tr('Refresh conversation snapshot', '刷新会话快照')}</Button></header>
             {results.hiddenActive > 0 && <p className="hapi-share-hidden-count" role="status">{tr(
                 `${results.hiddenActive} more active sessions are hidden. Search to see all matching sessions.`,
                 `还有 ${results.hiddenActive} 个活跃会话未显示，搜索可查看所有匹配会话。`)}</p>}
             <div className="hapi-share-destinations">{results.candidates.map(candidate => {
                 const available = availability.get(candidate.id), status = available?.status ?? 'missing'
-                return <button type="button" key={candidate.id} data-share-candidate={candidate.id} disabled={busy || status !== 'ready'} onClick={() => onSelect(candidate)}>
+                return <Button size="sm" variant="ghost" type="button" key={candidate.id} data-share-candidate={candidate.id} disabled={busy || status !== 'ready'} onClick={() => onSelect(candidate)}>
                     <strong>{candidate.title}</strong><small>{candidate.hostLabel} · {candidate.machineLabel} · {candidate.directory}</small>
                     {status !== 'ready' && <small>{statusLabel(status)}</small>}
-                </button>
+                </Button>
             })}</div>
             {!results.candidates.length && <p>{results.searching ? tr('No matching sessions. Change the search or create a conversation.', '没有匹配的会话，可修改搜索或新建会话。')
                 : tr('No active sessions in this snapshot. Search to include inactive conversations.', '当前快照没有活跃会话，搜索可包含离线会话。')}</p>}
-            {!results.searching && <button type="button" disabled={busy} onClick={() => { setQuery('*'); setExpanded(true) }}>{tr('Browse all conversations', '浏览全部会话')}</button>}
+            {!results.searching && <Button size="sm" variant="ghost" type="button" disabled={busy} onClick={() => { setQuery('*'); setExpanded(true) }}>{tr('Browse all conversations', '浏览全部会话')}</Button>}
         </>}
     </section>
 }

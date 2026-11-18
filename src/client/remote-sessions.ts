@@ -904,8 +904,8 @@ export class RemoteSessions implements ISessions {
       this.advertised = active
       for (const [id, old] of this.metadata) {
         if (active.has(id)) this.directoryOmissions.delete(id)
-        else if (catalog.sources.some(source => source.id === old.sourceId && source.machineId === old.machineId
-          && source.engine === 'codex' && source.online)) this.directoryOmissions.add(id)
+        else if ((old.codex || old.capabilities.steer) && catalog.sources.some(source => source.id === old.sourceId && source.machineId === old.machineId
+          && source.online)) this.directoryOmissions.add(id)
       }
       const unchanged = (id: string): boolean => (this.historyMetadataRevisions.get(id) ?? 0) <= startedAt
       for (const [id, old] of this.metadata) if (!active.has(id) && failedSources.has(old.sourceId) && unchanged(id)) {

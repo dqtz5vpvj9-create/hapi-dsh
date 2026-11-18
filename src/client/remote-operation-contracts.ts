@@ -28,6 +28,14 @@ export interface NativeActionRecord {
   previousAcceptedArchive?: { archived: boolean; operationId: string }
 }
 
+export function projectNativeAction(records: readonly NativeActionRecord[], intent: string) {
+  const active = records.find(record => record.intent === intent)
+  const pending = active?.phase !== 'accepted' && active?.phase !== 'rejected' ? active : undefined
+  return { active, pending, applied: active?.phase === 'accepted' ? active : undefined,
+    resumable: pending?.phase === 'prepared' ? pending : undefined,
+    errorMessage: active?.outcome?.status === 'rejected' || active?.outcome?.status === 'indeterminate' ? active.outcome.message : null }
+}
+
 /** Only an accepted source receipt can advance this local archive projection. */
 export function confirmedNativeArchive(record: NativeActionRecord | undefined): { archived: boolean; operationId: string } | undefined {
   if (!record || record.kind !== 'archive') return undefined

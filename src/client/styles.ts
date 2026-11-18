@@ -154,7 +154,8 @@ html,body {overscroll-behavior-y:none}
 .hapi-ellipsis {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hapi-archived-toggle {display:flex;align-items:center;gap:6px;padding:5px 4px;font:var(--hapi-font-small);color:var(--hapi-secondary);cursor:pointer}.hapi-archived-toggle>input {accent-color:var(--hapi-accent)}
 .hapi-session-quick-actions {display:none}
 @media (hover:hover) and (pointer:fine) {
- .hapi-session-row:is(:hover,:focus-within) .hapi-session-title {padding-inline-end:74px}
+ .hapi-session-row:is(:hover,:focus-within) :is(.hapi-session-title,.hapi-session-meta) {padding-inline-end:78px}
+ .hapi-session-row:is(:hover,:focus-within) .hapi-session-time {display:none}
  .hapi-session-row:is(:hover,:focus-within)>.hapi-session-quick-actions {position:absolute;inset-inline-end:25px;top:4px;z-index:2;display:flex;align-items:center;padding:1px;border-radius:4px;background:var(--hapi-bg);box-shadow:-8px 0 8px var(--hapi-hover),0 0 0 1px var(--hapi-border)}
  .hapi-session-quick-actions>.hapi-icon-button {width:24px;height:24px;padding:4px}
 }
@@ -330,12 +331,8 @@ html,body {overscroll-behavior-y:none}
 
 /* Compact the official sidebar shell without replacing its plugin slots. */
 [data-slot="sidebar"]:has(.hapi-session-sidebar) [data-window-drag] {min-height:36px;height:36px;padding-top:0;padding-bottom:0;margin-bottom:0}
-[data-slot="sidebar"]:has(.hapi-session-sidebar) nav {display:flex;flex-direction:row;gap:4px;padding-top:0;padding-bottom:4px;margin-top:0;margin-bottom:0}
-[data-slot="sidebar"]:has(.hapi-session-sidebar) nav>button {flex:1 1 auto;width:auto;min-width:0;min-height:32px;height:32px;padding:4px;gap:6px;font-size:12px}
-[data-slot="sidebar"]:has(.hapi-session-sidebar) nav>[class*="moreAnchor"] {flex:0 0 32px;min-width:0}
-[data-slot="sidebar"]:has(.hapi-session-sidebar) nav>[class*="moreAnchor"] button {width:32px;min-height:32px;height:32px;padding:4px;justify-content:center}
-[data-slot="sidebar"]:has(.hapi-session-sidebar) nav>[class*="moreAnchor"] [class*="panelTitle"] {display:none}
-[data-slot="sidebar"]:has(.hapi-session-sidebar) button:has([class*="newSessionLabelMask"]) {height:34px;min-height:34px;margin-top:2px;margin-bottom:4px}
+[class*="_root"]:has(>[class$="_regionArea"] .hapi-sidebar)>:is(button[class$="_newSession"],nav[class$="_panelList"]),
+[data-slot="sidebar"]:has(.hapi-sidebar) .dshRemoteSidebarEntry {display:none}
 .hapi-session-sidebar>header {padding-bottom:2px;min-height:28px}
 .hapi-session-sidebar>header>button:last-child {margin-left:0}
 .hapi-session-meta {gap:5px;white-space:nowrap;overflow:hidden}
@@ -348,8 +345,6 @@ html,body {overscroll-behavior-y:none}
 .hapi-window-bar{min-height:30px}
 .hapi-draft-recovery{font-size:12px;padding:4px 10px;color:var(--hapi-secondary)}
 @media(pointer:coarse) {
- [data-slot="sidebar"]:has(.hapi-session-sidebar) nav>button,
- [data-slot="sidebar"]:has(.hapi-session-sidebar) button:has([class*="newSessionLabelMask"]),
  .hapi-session-sidebar>header>.hapi-icon-button {min-height:44px}
 }
 /* Mobile shell is one full-width conversation with one navigation strip. */
@@ -397,8 +392,9 @@ html,body {overscroll-behavior-y:none}
 .hapi-sidebar-mode-switch>button {border:0;border-radius:4px;padding:3px 7px;min-height:24px;color:var(--hapi-secondary);background:transparent;font:var(--hapi-font-small);cursor:pointer}
 .hapi-sidebar-mode-switch>button[aria-pressed=true] {background:var(--hapi-bg);color:var(--hapi-fg);box-shadow:0 0 0 1px var(--hapi-border)}
 .hapi-sidebar-mode-switch>button:focus-visible {outline:2px solid var(--hapi-accent);outline-offset:-2px}
-.hapi-engine-pills {display:flex;flex:0 0 100%;gap:4px;min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;padding:2px 0}
-.hapi-engine-pills>button {flex:none;min-height:26px;border:1px solid var(--hapi-border);border-radius:999px;padding:3px 9px;background:transparent;color:var(--hapi-secondary);font:var(--hapi-font-small);white-space:nowrap;cursor:pointer}
+.hapi-engine-pills {display:flex;flex:0 0 100%;flex-wrap:nowrap;gap:3px;min-width:0;max-width:100%;padding:2px 0;overflow-x:auto;scrollbar-width:none}
+.hapi-engine-pills::-webkit-scrollbar {display:none}
+.hapi-engine-pills>button {flex:1 1 auto;min-width:0;min-height:24px;border:1px solid var(--hapi-border);border-radius:999px;padding:2px 6px;background:transparent;color:var(--hapi-secondary);font:var(--hapi-font-small);font-size:11.5px;white-space:nowrap;text-align:center;cursor:pointer}
 .hapi-engine-pills>button:hover {background:var(--hapi-hover);color:var(--hapi-fg)}
 .hapi-engine-pills>button[aria-pressed=true] {border-color:var(--hapi-accent);background:var(--hapi-hover);color:var(--hapi-accent)}
 .hapi-sidebar-scope>select:focus-visible,.hapi-sidebar-scope>button:focus-visible,.hapi-engine-pills>button:focus-visible {outline:2px solid var(--hapi-accent);outline-offset:-2px}

@@ -40,5 +40,5 @@ test('cutover preserves an existing new draft and exposes the old copy in recove
 })
 test('HHPI sidebar locations keep native machine and engine identities', () => {
     assert.deepEqual(sessionLocation({ id: 'hhpi:native-machine:original-source:codex:native' as never }),
-        { engine: 'codex', machineId: 'native-machine', nativeId: 'native' })
+        { engine: 'codex', machineId: 'native-machine', sourceId: 'original-source', nativeId: 'native' })
 })

@@ -87,7 +87,7 @@ const launch = new URL((await readFile(`${homedir()}/.config/hapi-dsh/launch-url
 const auth = await fetch(launch, { redirect: 'manual', signal: AbortSignal.timeout(10_000) });
 const headers = { cookie: auth.headers.getSetCookie().map(v => v.split(';', 1)[0]).join('; ') };
 
-run('systemctl', ['--user', 'restart', 'hapi-dsh-host.service', 'hapi-dsh-runner.service']);
+run('systemctl', ['--user', 'restart', 'hapi-dsh-host.service']);
 
 const localClient = await readFile(join(root, 'dist/client.js'));
 const expectedHostBuildId = JSON.parse(await buildIdentity());

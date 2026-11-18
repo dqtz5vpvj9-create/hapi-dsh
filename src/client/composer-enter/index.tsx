@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { SegmentedControl } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
@@ -55,9 +56,9 @@ export function installComposerEnter(ctx: Context, composer: ComposerEnterAttach
       const tr = (en: string, zh: string): string => locale.startsWith('zh') ? zh : en
       return <section className="hapi-enter-settings" aria-label={tr('Message input', '消息输入')}>
         <h2>{tr('Message input', '消息输入')}</h2>
-        <label>{tr('Enter key behavior', '回车键行为')}<select value={value} onChange={event => {
-          setSaveFailed(!writeComposerEnterPreference(preferences, event.currentTarget.value === 'newline' ? 'newline' : 'send'))
-        }}><option value="send">{tr('Send message', '发送消息')}</option><option value="newline">{tr('New line', '换行')}</option></select></label>
+        <div className="hapi-enter-row"><span>{tr('Enter key behavior', '回车键行为')}</span><SegmentedControl id="hapi-composer-enter" label={tr('Enter key behavior', '回车键行为')} value={value}
+          options={[{ value: 'send', label: tr('Send message', '发送消息') }, { value: 'newline', label: tr('New line', '换行') }]}
+          onChange={next => setSaveFailed(!writeComposerEnterPreference(preferences, next))}/></div>
         <p>{value === 'newline'
           ? tr('Enter inserts a line break. Ctrl+Enter or Cmd+Enter sends through the ordinary queue. Shift+Enter also inserts a line break. Completion choices and IME confirmation keep priority.', '回车插入换行，Ctrl+回车或 Cmd+回车通过普通队列发送；Shift+回车同样换行。候选选取与输入法确认优先。')
           : tr('Enter sends with the original DSH behavior, including its busy-session queue and steer settings. Shift+Enter inserts a line break.', '回车沿用 DSH 的发送行为，包括忙碌会话的排队和转向设置；Shift+回车换行。')}</p>
@@ -73,4 +74,4 @@ export function installComposerEnter(ctx: Context, composer: ComposerEnterAttach
   })
   return () => { void scope.dispose() }
 }
-const styles = `.hapi-enter-settings{max-width:760px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14)}.hapi-enter-settings h2{font:var(--dsw-font-l-20);margin:0 0 16px}.hapi-enter-settings label{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.hapi-enter-settings select{font:inherit;color:inherit;background:var(--dsw-alias-bg-layer-1);border:1px solid var(--dsw-alias-border-l2);border-radius:6px;padding:6px 10px}.hapi-enter-settings p{line-height:1.5;color:var(--dsw-alias-label-secondary)}.hapi-enter-settings [role=alert]{color:var(--dsw-alias-error)}.hapi-enter-settings select:focus-visible{outline:2px solid var(--dsw-alias-link);outline-offset:2px}`
+const styles = `.hapi-enter-settings{max-width:760px;color:var(--dsw-alias-label-primary);font:var(--dsw-font-s-14)}.hapi-enter-settings h2{font:var(--dsw-font-l-20);margin:0 0 16px}.hapi-enter-row{display:flex;align-items:center;justify-content:space-between;gap:16px;flex-wrap:wrap}.hapi-enter-settings p{line-height:1.5;color:var(--dsw-alias-label-secondary)}.hapi-enter-settings [role=alert]{color:var(--dsw-alias-error)}`

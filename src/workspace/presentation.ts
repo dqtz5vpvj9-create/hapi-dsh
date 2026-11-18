@@ -3,6 +3,7 @@
  * from windowIdentity.ts/sessionActivity.ts at 0f8ef697.
  * Copyright HAPI contributors. SPDX-License-Identifier: AGPL-3.0-only
  */
+import { isInternalIdentifier } from '../client/locales.ts'
 import type { WorkspaceCatalogRow } from '../client/controller.ts'
 import { panes, type PaneNode, type WorkspaceState, type WorkspaceWindow } from '../client/model.ts'
 import type { SourceSession } from '../remote/protocol.ts'
@@ -50,14 +51,55 @@ export function windowAlias(window: WorkspaceWindow, position: number): string {
     return window.autoName === true || /^(?:Window|窗口)\s*\d+$/.test(window.name) ? `W${position}` : window.name
 }
 
+const titleKey = 'hapi.session-titles.v1'
+const realTitle = (value: unknown) => typeof value === 'string' && value.trim() && !isInternalIdentifier(value) ? value.trim() : undefined
+
+export class KnownSessionTitles {
+    private readonly titles = new Map<string, string>()
+    private dirty = false
+    constructor(readonly scope: string | undefined, private storage?: Pick<Storage, 'getItem' | 'setItem'>) {
+        if (!scope) return
+        try {
+            this.storage ??= window.localStorage
+            const saved = JSON.parse(this.storage.getItem(titleKey) ?? 'null')
+            if (saved?.scope === scope && Array.isArray(saved.titles)) {
+                for (const [id, title] of saved.titles.slice(-400)) if (typeof id === 'string' && realTitle(title)) this.titles.set(id, title)
+            }
+        } catch { /* Storage may be unavailable. */ }
+    }
+    remember(id: string, value: unknown, opened: ReadonlySet<string>): void {
+        const title = realTitle(value)
+        if (!this.scope || !title || this.titles.get(id) === title) return
+        if (this.titles.size === 400 && !this.titles.has(id)) {
+            for (const key of this.titles.keys()) {
+                if (!opened.has(key)) { this.titles.delete(key); break }
+            }
+            if (this.titles.size === 400) return
+        }
+        this.titles.delete(id)
+        this.titles.set(id, title)
+        this.dirty = true
+    }
+    get(id?: string): string | undefined { return id ? this.titles.get(id) : undefined }
+    save(): void {
+        if (!this.dirty) return
+        this.dirty = false
+        try { this.storage?.setItem(titleKey, JSON.stringify({ scope: this.scope, titles: [...this.titles] })) } catch { /* Memory remains usable. */ }
+    }
+}
+
 export function paneTitle(pane: PaneNode, rows: Readonly<Record<string, WorkspaceCatalogRow>>, empty: string, sourcePaneTitles: Readonly<Record<string, string>> = {}): string {
     const resource = pane.resource
     if (resource.kind === 'empty') return empty
-    const session = sourcePaneTitles[pane.id] ?? rows[resource.sessionId]?.displayTitle ?? resource.sourceSessionId ?? resource.sessionId
-    if (resource.kind === 'document') return resource.title ?? documentName(resource.document)
-    if (resource.kind === 'terminal') return resource.title ?? (resource.target?.type === 'conversation' ? session
-        : resource.target ? dshPaneTitle(resource.target) : `Terminal · ${session}`)
-    if (resource.kind === 'view') return resource.title ?? dshPaneTitle(resource.target)
+    const title = realTitle('title' in resource ? resource.title : undefined)
+    if (resource.kind === 'document') return title ?? realTitle(documentName(resource.document)) ?? empty
+    if (resource.kind === 'view') return title ?? realTitle(dshPaneTitle(resource.target)) ?? empty
+    const row = rows[resource.sessionId]
+    const remembered = realTitle(sourcePaneTitles[pane.id])
+    const session = (resource.sourceHubId && remembered) || realTitle(row?.displayTitle) || title || remembered
+        || realTitle(resource.sourceSessionId ?? resource.sessionId) || empty
+    if (resource.kind === 'terminal') return title ?? (resource.target?.type === 'conversation' ? session
+        : resource.target ? realTitle(dshPaneTitle(resource.target)) ?? empty : `Terminal · ${session}`)
     return session
 }
 

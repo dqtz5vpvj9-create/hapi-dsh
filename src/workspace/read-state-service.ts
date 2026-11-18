@@ -39,7 +39,10 @@ export class ReadStateService {
         const { sources } = appServiceInputs.appReadStates.parse(value);
         appAccountScopeSchema.parse(context.scope);
         // Authorize the complete admitted batch before returning any source record.
-        for (const source of sources) await context.authorizeSource(source);
+        const unique = [...new Map(sources.map(source => [appSourceKey(context.scope, source), source])).values()];
+        for (let i = 0; i < unique.length; i += 16) {
+            await Promise.all(unique.slice(i, i + 16).map(source => context.authorizeSource(source)));
+        }
         return sources.map(source => this.read(context, source));
     }
     async appReadStateWrite(context: AppServiceContext, value: AppServiceRequest<'appReadStateWrite'>): Promise<AppServiceResponse<'appReadStateWrite'>> {

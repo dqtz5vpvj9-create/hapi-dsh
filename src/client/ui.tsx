@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
+import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { filterSessions, sessionLocation, type WorkspaceController } from './controller.ts'
 import { isInternalIdentifier, readableEngine, readableHost, stableLabel } from './locales.ts'
 import type { WorkspaceKey, WorkspaceTranslate } from './locales.ts'
@@ -44,7 +45,7 @@ const sourceResolutionLabel: Record<SourceResolutionStatus, WorkspaceKey> = {
 /** One readable label for a conversation; identifiers never stand in for titles. */
 function readableTitle(raw: string | null | undefined, t: WorkspaceTranslate, max = 48): string {
     const label = stableLabel(raw, max)
-    return !label || isInternalIdentifier(label) ? t('untitledConversation') : label
+    return !label || isInternalIdentifier(raw) ? t('untitledConversation') : label
 }
 
 /** Split raw failures (JSON, stack traces) into a readable line plus optional detail. */
@@ -110,9 +111,9 @@ function RenameDialog({ title, initial, save, close, t }: {
         setPending(true)
         void Promise.resolve().then(() => save(value)).then(close, error => setError(error instanceof Error ? error.message : String(error))).finally(() => setPending(false))
     }}>
-        <label>{t('name')}<input autoFocus maxLength={200} value={value} onChange={event => setValue(event.currentTarget.value)} disabled={pending}/></label>
+        <label>{t('name')}<Input autoFocus maxLength={200} value={value} onChange={event => setValue(event.currentTarget.value)} disabled={pending}/></label>
         {error && <p className="hapi-error" role="alert" title={error}>{error}</p>}
-        <div className="hapi-button-row"><button type="button" onClick={close}>{t('cancel')}</button><button type="submit" disabled={pending || !value.trim()}>{t('save')}</button></div>
+        <div className="hapi-button-row"><Button variant="outline" size="sm" type="button" onClick={close}>{t('cancel')}</Button><Button variant="primary" size="sm" type="submit" disabled={pending || !value.trim()}>{t('save')}</Button></div>
     </form></Dialog>
 }
 
@@ -670,6 +671,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
     if (!showRows) return <div className="hapi-session-rail"><IconButton label={t('showSidebar')} icon="sidebar" onClick={expandSidebar}/><span>{snapshot.catalog.ids.length}</span></div>
     const renderRow = ({ branch, depth, expanded: childrenVisible }: SidebarTreeRow): ReactNode => {
         const { row, children } = branch
+        const title = readableTitle(row.displayTitle, t, 120)
         const facts = sidebarActionFacts(row)
         const location = sessionLocation(row)
         const machineLabel = readableHost(location.machineName ?? row.hostLabel)
@@ -681,9 +683,9 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         const archive = archivedIds.has(row.id) ? 'unarchive' : 'archive'
         return <div key={row.id} className="hapi-session-branch" style={{ '--hapi-row-depth': Math.min(depth, 8) } as CSSProperties}>
             <article className={`hapi-session-row${isSelected ? ' hapi-session-selected' : ''}`} data-session-row={row.id} data-session-view-anchor={`session:${row.id}`} data-unread={unread || undefined}>
-                {children.length > 0 && <button type="button" className="hapi-tree-toggle" aria-label={`${t('subagents')} · ${row.displayTitle}`} aria-expanded={childrenVisible}
+                {children.length > 0 && <button type="button" className="hapi-tree-toggle" aria-label={`${t('subagents')} · ${title}`} aria-expanded={childrenVisible}
                     onClick={() => controller.sidebar.toggle('expanded', row.id)}>{childrenVisible ? '▾' : '▸'}<span>{children.length}</span></button>}
-                <SidebarActionSurface rowId={row.id} title={row.displayTitle} label={t('actions')} icon={<WorkspaceIcon kind="more"/>} actions={<>
+                <SidebarActionSurface rowId={row.id} title={title} label={t('actions')} icon={<WorkspaceIcon kind="more"/>} actions={<>
                     <button role="menuitem" type="button" onClick={() => controller.openSession(row.id)}>{t('openCurrent')}</button>
                     <button role="menuitem" type="button" onClick={() => controller.openSession(row.id, 'horizontal')}>{t('openBeside')}</button>
                     <button role="menuitem" type="button" onClick={() => controller.openSession(row.id, 'vertical')}>{t('openBelow')}</button>
@@ -691,7 +693,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
                     {facts.source && <SourceResumeMenu identity={sourceResumeIdentity(row)}
                         target={{ hostId: row.hostId, sessionId: row.sourceSessionId }} host={controller.host(row.hostId)}
                         application={controller.options.application} chinese={language.startsWith('zh')}/>}
-                    {<button role="menuitem" type="button" onClick={() => setRename({ id: row.id, title: row.displayTitle })}>{t('rename')}</button>}
+                    {<button role="menuitem" type="button" onClick={() => setRename({ id: row.id, title: isInternalIdentifier(row.displayTitle) ? '' : row.displayTitle })}>{t('rename')}</button>}
                     <button role="menuitem" type="button" onClick={() => {
                         if (unread) {
                             controller.sidebar.markSeen(row.id, row.updatedAt)
@@ -711,10 +713,10 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
                     if (mobile && snapshot.pickingSession && !event.shiftKey && filter !== 'attention' && focused.kind === 'chat' && focused.sessionId === row.id) {
                         controller.closeSessionPicker()
                     } else controller.openSession(row.id, event.shiftKey ? 'horizontal' : undefined, filter === 'attention' ? pendingTarget(row) : undefined)
-                }} title={[row.displayTitle, readableEngine(location.engine), machineLabel, row.cwd].filter(Boolean).join('\n')}
+                }} title={[title, readableEngine(location.engine), machineLabel, row.cwd].filter(Boolean).join('\n')}
                     onPointerEnter={() => controller.preloadSession(row.id)} onFocus={() => controller.preloadSession(row.id)}
                     draggable onDragStart={event => { event.stopPropagation(); writeWorkspaceDrag(event.dataTransfer, { kind: 'session', sessionId: row.id }) }}>
-                    <div className="hapi-session-title"><ActivityDot {...activity} model={sessionModel(row)} t={t}/><span>{pinnedIds.has(row.id) && '⌁ '}{readableTitle(row.displayTitle, t, 120)}</span>{unread && <span className="hapi-unread-dot" aria-label={t('unread')}/>}<SessionTime at={row.updatedAt} t={t}/></div>
+                    <div className="hapi-session-title"><ActivityDot {...activity} model={sessionModel(row)} t={t}/><span>{pinnedIds.has(row.id) && '⌁ '}{title}</span>{unread && <span className="hapi-unread-dot" aria-label={t('unread')}/>}<SessionTime at={row.updatedAt} t={t}/></div>
                     <div className="hapi-session-meta">
                         <span className="hapi-ellipsis hapi-session-directory">{row.cwd?.split(/[\\/]/).filter(Boolean).at(-1) ?? t('unknownFolder')}</span>
                         <span aria-hidden="true">·</span><span className="hapi-session-engine">{readableEngine(location.engine)}</span>
@@ -781,7 +783,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
             </div>)}
         </section>
     }
-    const body = <div className={`hapi-session-sidebar${mobile && snapshot.pickingSession ? ' hapi-session-picker' : ''}`}>
+    const body = <div className={`hapi-sidebar hapi-session-sidebar${mobile && snapshot.pickingSession ? ' hapi-session-picker' : ''}`}>
         <header>
             {snapshot.pickingSession && <button ref={pickerBack} type="button" className="hapi-picker-back" title={t('backToWorkspace')} aria-label={t('backToWorkspace')}
                 onClick={controller.closeSessionPicker}><WorkspaceIcon kind="back"/></button>}

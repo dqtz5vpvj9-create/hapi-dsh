@@ -78,6 +78,10 @@ async function transportFixture(t: TestContext, options: { httpIdleTimeoutMs?: n
             void (async () => { for await (const _part of request) { /* consume request before committing */ } mutationCount++; })();
             return;
         }
+        if (request.method === 'GET' && request.url?.startsWith('/plugins/??bundle.js&rev=')) {
+            response.writeHead(200, { 'content-type': 'text/javascript; charset=utf-8' });
+            response.end(`export const rev = ${JSON.stringify(request.url)};\n`); return;
+        }
         if (request.url === '/api/long-stream') {
             response.writeHead(200, { 'content-type': 'text/event-stream' });
             let sequence = 0;
@@ -408,4 +412,22 @@ test('Remote Web cutover retains opaque bytes and rejects legacy fallback after 
     const recovered = await fetch(`${fixture.base}/hapi-dsh/machine/${fixture.id}/api/read`, { headers: fixture.headers });
     assert.equal(recovered.status, 200); await recovered.body?.cancel();
     assert.equal(fixture.mutationCount, 1);
+});
+
+test('FederationHub caches immutable rev= GET plugin bundles per machine without forwarding repeat tunnel reads', async t => {
+    const fixture = await transportFixture(t);
+    const unbind = fixture.cutoverRemote(); t.after(unbind);
+    await until(() => fixture.hub.listMachines()[0]?.online === true, 'Remote source did not become online');
+    const url = `${fixture.base}/hapi-dsh/machine/${fixture.id}/plugins/??bundle.js&rev=314d049464a4`;
+    const before = fixture.upstreamHeaders.length;
+    const first = await fetch(url, { headers: fixture.headers });
+    assert.equal(first.status, 200);
+    const firstBody = await first.text();
+    assert.match(firstBody, /rev=314d049464a4/);
+    assert.equal(fixture.upstreamHeaders.length, before + 1);
+    const second = await fetch(url, { headers: fixture.headers });
+    assert.equal(second.status, 200);
+    assert.equal(second.headers.get('content-type'), 'text/javascript; charset=utf-8');
+    assert.equal(await second.text(), firstBody);
+    assert.equal(fixture.upstreamHeaders.length, before + 1, 'cached immutable plugin bundle must not traverse the Runner tunnel again');
 });
