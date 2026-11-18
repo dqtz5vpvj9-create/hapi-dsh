@@ -24,7 +24,8 @@ const thread = (id: string, parentThreadId: string | null = null) => ({ id, name
 function fixture(reply: (request: CodexCall) => unknown | Promise<unknown>) {
     let access = new AbortController(), scope = 'first-account'
     const registrations = new Map<string, ComponentType<any>>(), readCommits = new SourceReadCommits(), navigate = vi.fn(async (_target: AppTarget, _signal: AbortSignal, _destination?: AppTargetPane) => {})
-    const binding = { sessionId, session: {} } as SessionBinding, openTab = vi.fn()
+    const metadata = { codex: {}, capabilities: { steer: false } }
+    const binding = { sessionId, session: { metadata: { getSnapshot: () => metadata, subscribe: () => () => {} } } } as unknown as SessionBinding, openTab = vi.fn()
     const paneState = { focused: true, visible: true }
     const pane = { hostId: 'original-host', paneId: 'actual-pane', state: { getSnapshot: () => paneState, subscribe: () => () => {} }, openTab }
     const api: NativeSourceQueryApi = { nativeCapabilities: async () => ({ ok: true, value: { protocolVersion: '0.165.0', runtime: 'fixture',
@@ -99,7 +100,6 @@ test('registered related-task entry stays source scoped and revocation clears re
 
 test('source navigation stays inside More input controls and closes that popup after opening the same Pane tab', async () => {
     const f = fixture(() => { throw new Error('Opening navigation must not issue a native read') })
-    Object.assign(f.binding.session, { metadata: { getSnapshot: () => ({ capabilities: { steer: false } }) } })
     const input = { phase: 'plain', draft: '', attachmentIds: [] }, session = { running: false }
     const props = { ...f.inputProps, useInput: (select: (value: typeof input) => unknown) => select(input),
         useSession: (select: (value: typeof session) => unknown) => select(session), inputActions: {},

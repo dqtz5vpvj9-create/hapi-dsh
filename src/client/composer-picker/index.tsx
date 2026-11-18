@@ -1,5 +1,5 @@
 import type { HhpiRemoteApi } from '../../hhpi-api.ts'
-import { DirectCodexControls } from '../remote-codex-controls.tsx'
+import { DirectSourceControls } from '../remote-codex-controls.tsx'
 import { isSourceSessionId } from '../../remote/protocol.ts'
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
@@ -202,7 +202,7 @@ export function SourceControls({ ctx, props, initial, permissionCapable, data, l
 
 /** Ordinary DSH keeps its official controls; HHPI uses its source capability. */
 export function SourceComposerControls({ ctx, hhpi, props }: { ctx: Context; hhpi: HhpiRemoteApi; props: InputProps }) {
-    return isSourceSessionId(props.sessionId) ? <DirectCodexControls key={props.sessionId} ctx={ctx} api={hhpi} props={props}/> : null
+    return isSourceSessionId(props.sessionId) ? <DirectSourceControls key={props.sessionId} ctx={ctx} api={hhpi} props={props}/> : null
 }
 
 export function installComposerPicker(ctx: Context): () => void {

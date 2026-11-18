@@ -1,6 +1,6 @@
 # Spec 11 — 回合对齐分页与无阻塞关键帧跳转：形式化算法规范与正确性证明
 
-> **状态**：Formal Specification & Proof Verified (`v2.0`，由 Architect + `gpt-6.2-astra` 联合对源码逐行建模证明)  
+> **状态**：Implemented & Live-Verified (`v2.1`，2026-11-18：形式化证明 + Stage 1 回合对齐分页与关键帧时间轴 + Stage 2 Claude Code 原生 Class B 接入与前端零引擎特判减法收口已全量落地并通过门禁)  
 > **核查基准文件**：
 > - [event-index.ts](file:///mnt/cache/src/ds-harness-remote/packages/native-runtime/src/remote/event-index.ts#L135-L272)
 > - [codex-history.ts](file:///mnt/cache/src/ds-harness-remote/packages/native-runtime/src/remote/codex-history.ts#L45-L180)

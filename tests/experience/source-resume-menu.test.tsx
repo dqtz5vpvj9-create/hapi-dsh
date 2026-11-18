@@ -52,3 +52,13 @@ test('Host, session and account replacement reject late stores and missing or fo
     expect(button).toBeDisabled()
     view.unmount(); expect(signals[3]?.aborted).toBe(true); application.dispose()
 })
+
+test.each([['antigravity', 'Antigravity'], ['claude', 'Claude'], ['codex', 'Codex']])('resume labels for %s follow the menu language', (engine, name) => {
+    const row = { ...identity, engine, directory: source.cwd, machineName: null }, target = { hostId: 'host', sessionId: sourceSessionId(row) }
+    const view = render(<SourceResumeMenu identity={row} target={target}/>)
+    expect(screen.getByRole('menuitem')).toHaveTextContent('Copy resume command')
+    view.rerender(<SourceResumeMenu identity={row} target={target} chinese/>)
+    expect(screen.getByRole('menuitem')).toHaveTextContent(`在终端继续 (${name})`)
+    view.rerender(<SourceResumeMenu identity={null} target={target} chinese/>)
+    expect(screen.getByRole('menuitem')).toHaveTextContent('复制恢复命令')
+})

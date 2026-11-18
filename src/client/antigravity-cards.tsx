@@ -11,14 +11,15 @@ import type { RemoteSourceSession } from './remote-sessions.ts'
 import { sourceMarkdownLabels } from './source-markdown.tsx'
 
 type Artifact = { kind: 'artifact'; callId: string; path: string; summary: string; text?: string; excerpt: boolean }
-type Question = { kind: 'question'; callId: string; index: number; question: string; options: string[]; multi: boolean }
+type Question = { kind: 'question'; callId: string; index: number; question: string; options: Map<string, string>; multi: boolean }
 type Card = Artifact | Question
 const brainDocument = /[/\\]\.gemini[/\\]antigravity-cli[/\\]brain[/\\][^/\\]+[/\\][^/\\]+\.md$/i
 const noUpdates = () => () => {}, noMetadata = () => undefined
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 
+const questionTool = (name: string) => name === 'ask_question' || name === 'AskUserQuestion'
 export function cardTool(name: string): boolean {
-    return name === 'write_file' || name === 'edit_file' || name === 'ask_question'
+    return name === 'write_file' || name === 'edit_file' || questionTool(name)
 }
 
 export const ANTIGRAVITY_CARDS_DATA = 'hhpi-antigravity-cards'
@@ -82,14 +83,18 @@ function stepCards(blocks: readonly AssistantBlock[]): Card[] {
         let args: unknown
         try { args = JSON.parse(block.argsRaw) } catch { continue }
         if (!record(args)) continue
-        if (block.name === 'ask_question') {
+        if (questionTool(block.name)) {
             const questions = unwrapCompactValue(args.questions, '[')
             if (!Array.isArray(questions)) continue
             questions.forEach((item: unknown, index: number) => {
                 if (!record(item) || typeof item.question !== 'string' || !item.question.trim()) return
-                const options = Array.isArray(item.options) ? item.options.filter((option): option is string => typeof option === 'string' && !!option.trim()) : []
+                const options = new Map<string, string>()
+                for (const option of Array.isArray(item.options) ? item.options : []) {
+                    const label = record(option) ? option.label : option
+                    if (typeof label === 'string' && label.trim()) options.set(label, record(option) && typeof option.description === 'string' ? option.description : '')
+                }
                 cards.set(JSON.stringify([block.callId, index]), { kind: 'question', callId: block.callId, index,
-                    question: item.question, options: [...new Set(options)], multi: item.is_multi_select === true })
+                    question: item.question, options, multi: item.is_multi_select === true || item.multiSelect === true })
             })
             continue
         }
@@ -188,14 +193,14 @@ function QuestionCard({ card, session, sessionId, questionKey, canSend, zh }: {
     }
     return <section className="hhpi-agy-question-card" aria-label={card.question}>
         <strong>{card.question}</strong>
-        <div className="hhpi-agy-card-actions">{card.options.map(option => <Button key={option} size="sm" variant="outline"
+        <div className="hhpi-agy-card-actions">{[...card.options].map(([option, description]) => <Button key={option} size="sm" variant="outline" title={description || undefined}
             aria-pressed={(submitted?.choices ?? selection).includes(option)} disabled={disabled} onClick={() => {
                 if (card.multi) select(previous => previous.includes(option) ? previous.filter(value => value !== option) : [...previous, option])
                 else { select([option]); void send([option]) }
             }}>{option}</Button>)}</div>
-        {!card.options.length && <input aria-label={card.question} value={submitted?.choices[0] ?? reply} disabled={disabled} onChange={event => setReply(event.target.value)}/>}
-        {(card.multi || !card.options.length) && <Button size="sm" variant="primary" disabled={disabled || !(card.options.length ? selection.length : reply.trim())}
-            onClick={() => void send(card.options.length ? selection : [reply.trim()])}>{zh ? '发送回答' : 'Send answer'}</Button>}
+        {!card.options.size && <input aria-label={card.question} value={submitted?.choices[0] ?? reply} disabled={disabled} onChange={event => setReply(event.target.value)}/>}
+        {(card.multi || !card.options.size) && <Button size="sm" variant="primary" disabled={disabled || !(card.options.size ? selection.length : reply.trim())}
+            onClick={() => void send(card.options.size ? selection : [reply.trim()])}>{zh ? '发送回答' : 'Send answer'}</Button>}
         {attempt?.error && <p role="alert">{attempt.error}</p>}
     </section>
 }
@@ -210,7 +215,7 @@ export function AntigravityStepCards({ ctx, sessionId, session, blocks, toolCall
     return <>{cards.filter(card => toolCallId === undefined || toolCallId === card.callId).map(card => {
         if (card.kind === 'artifact') return <ArtifactCard key={card.path} card={card} ctx={ctx} sessionId={sessionId}
             cwd={metadata?.id === sessionId ? metadata.cwd : undefined} language={language}/>
-        const key = JSON.stringify([sessionId, card.callId, card.index, card.question, card.options, card.multi])
+        const key = JSON.stringify([sessionId, card.callId, card.index, card.question, [...card.options.keys()], card.multi])
         return <QuestionCard key={key} questionKey={key} card={card} session={session} sessionId={sessionId} canSend={canSend} zh={language.startsWith('zh')}/>
     })}</>
 }

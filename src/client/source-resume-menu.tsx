@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react'
 import { buildSourceResumeCommand, copySourceResumeCommand, sourceResumeIdentityFromContext, type SourceResumeIdentity } from './source-resume-command.ts'
 import type { SourceNavigationApi, SourceResumeContext } from '../workspace/source-navigation-api.ts'
 import type { WorkspaceApplicationIdentity } from './application-identity.ts'
+import { readableEngine } from './locales.ts'
 
 interface ResumeHost { id: string; resumeContext?: SourceNavigationApi['resumeContext'] }
 const noIdentity = () => undefined
@@ -40,9 +41,7 @@ export function SourceResumeMenu({ identity, target, host, application, chinese 
         : !account ? chinese ? '登录后可读取原来源的恢复信息' : 'Sign in to read the original source resume information'
         : verified && result.reason === 'unsupported-platform' ? chinese ? '原来源未报告受支持的系统' : 'The source operating system is not supported'
         : chinese ? '原来源尚未提供完整的会话恢复信息' : 'Waiting for verified session resume information from the original source'
-    const label = identity?.engine === 'antigravity'
-        ? chinese ? '在终端继续 (Antigravity)' : 'Copy CLI resume command'
-        : chinese ? '复制恢复命令' : 'Copy resume command'
+    const label = !chinese ? 'Copy resume command' : identity ? `在终端继续 (${readableEngine(identity.engine)})` : '复制恢复命令'
     return <><button type="button" role="menuitem" disabled={!result.available} title={title} onClick={() => {
         if (!current || account.signal.aborted || application?.getSnapshot() !== account) return
         setCopyFailed(false)

@@ -312,6 +312,7 @@ export function sourceToolBlocks(block: ToolCallBlock, target: string, labels = 
     const parsed = parse(raw), input = object(parsed) ?? {}
     const description = agentDescription(block.name, input)
     if (description) return [withArguments(block, target, { ...input, description }, true)]
+    if (target === 'send_message') return [block]
     if (target === 'edit' && block.name === 'codex.fileChange' && Array.isArray(input.changes)) {
         const blocks = nativeFileBlocks(block, input.changes)
         if (blocks.length) return blocks
@@ -347,8 +348,6 @@ export function sourceToolBlocks(block: ToolCallBlock, target: string, labels = 
     }
     return (inputs.length ? inputs : [input]).map(value => {
         const payload = { ...value, ...(typeof value.file_path !== 'string' && typeof value.path === 'string' && ['edit','write','read','read_image'].includes(target) ? { file_path: value.path } : {}) }
-        const argsRaw = JSON.stringify(payload), args = PartialArguments.fromText(argsRaw)
-        if (!done) return block.phase === 'start' ? { ...block, name: target, args, argsRaw } : { ...block, name: target, args }
-        return { ...block, name: target, args, call: { name: target, argsRaw } }
+        return withArguments(block, target, payload)
     })
 }

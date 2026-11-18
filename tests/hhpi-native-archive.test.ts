@@ -31,7 +31,7 @@ test('the source hides confirmed native archives while retaining an unconfirmed 
   const adapter = new DirectCodexAdapter({ id: 'source', machineId: 'machine', engine: 'codex', ownership: 'shared', writerLock: 'native' }, directory, { rpc, now: () => now })
   t.after(async () => { await adapter.dispose(); await rm(directory, { recursive: true }) })
   assert.deepEqual((await adapter.list()).map(x => x.nativeId), ['parent', 'omitted'])
-  active = []; archived = [parent]; now += 16000
+  active = []; archived = [parent]; now += 301_000
   const observed = await adapter.list()
   assert.deepEqual(observed.map(x => x.nativeId), ['omitted'])
   assert.equal(observed[0]?.connection?.state, 'offline', 'omission without an archive fact keeps the last-known thread')
@@ -44,7 +44,7 @@ test('the source hides confirmed native archives while retaining an unconfirmed 
   assert.equal((await call('thread/unarchive', 'restore-before-race')).status, 'accepted')
   active = []; archived = []; now += 16000
   assert.equal((await adapter.list()).find(x => x.nativeId === parent.id)?.connection?.state, 'online', 'the exact restored rollout remains readable before its native state-db entry reappears')
-  active = []; archived = [parent]; holdArchive = true; now += 16000
+  active = []; archived = [parent]; holdArchive = true; now += 301_000
   const staleCatalog = adapter.list()
   await archiveWaiting
   assert.equal((await call('thread/unarchive', 'restore-during-old-catalog')).status, 'accepted')

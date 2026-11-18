@@ -4,7 +4,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { PropsRuntime, PropsRenderSlots, PropsRenderFactories, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
 import type { TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-attachment/client'
-import { isSourceSessionId, parseSourceSessionId } from '../remote/protocol.ts'
+import { isSourceSessionId } from '../remote/protocol.ts'
 import { ANTIGRAVITY_CARDS_DATA, AntigravityStepCards, antigravityTurnCardsDefinition } from './antigravity-cards.tsx'
 import { sourceToolBlocks } from './source-command-model.ts'
 import { useLiveDisclosure } from './live-disclosure.ts'
@@ -15,18 +15,6 @@ import { sourceQuestion, sourceQuestionCallId } from '../shared/native-async-que
 import type { RemoteSourceSession } from './remote-sessions.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
-
-import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { RemotePaneSession } from './remote-reading-session.ts'
-import { TurnTimelineScrubber } from './turn-timeline-scrubber.tsx'
-
-/** The displayed occurrence owns both the committed source window and the mounted Chat. */
-export function SourceTurnTimeline({ ctx, reference, owner }: { ctx: Context; reference: SessionReference; owner: HTMLElement }) {
-    const language = useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active)
-    const session = reference.binding.session as RemotePaneSession
-    return session.turnDirectory && session.readingView ? <TurnTimelineScrubber session={session} owner={owner}
-        language={language} t={ctx.locale.bind('hapiWorkspace')}/> : null
-}
 
 type Props = PropsRuntime<'conversation.chat.node', 'assistant-step'> & PropsRenderFactories
 type OfficialProps = Props
@@ -53,11 +41,6 @@ export function NativeQuestionHistoryActions({ ctx, sessionId, session, messageI
 
 type ToolProps = PropsRuntime<'conversation.chat.node', 'tool-call'>
 
-function antigravitySession(id: SessionId): boolean {
-    if (!isSourceSessionId(id)) return false
-    try { return parseSourceSessionId(id).engine === 'antigravity' } catch { return false }
-}
-
 export function installSourceTranscript(ctx: Context, client?: SourceFileClient): () => void {
     type TailProps = PropsRuntime<'conversation.chat.turnTail'> & TurnTailOwnerProps
     function TurnCards(props: TailProps) {
@@ -69,7 +52,7 @@ export function installSourceTranscript(ctx: Context, client?: SourceFileClient)
     const stopDefinition = ctx.uiConversation?.events.register(antigravityTurnCardsDefinition)
     const stopTail = ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
         name: 'conversation.chat.turnTail', id: 'hhpi.antigravity-turn-cards', order: 15,
-    }, (props: TailProps) => antigravitySession(props.sessionId) ? <TurnCards {...props}/> : null))
+    }, (props: TailProps) => isSourceSessionId(props.sessionId) ? <TurnCards {...props}/> : null))
     const stopNodes = ctx.slots.inject('conversation.chat.node', () => {
         const decorate = (key: 'assistant-step' | 'tool-call', register: (entry: StoredEntry) => () => void) => {
             let original: StoredEntry | undefined, remove: (() => void) | undefined, updating = false
@@ -106,14 +89,9 @@ export function installSourceTranscript(ctx: Context, client?: SourceFileClient)
             const Official = entry.component as ComponentType<ToolProps>
             function SourceToolNode(props: ToolProps) {
                 const { root } = props.node.data
-                if (!antigravitySession(props.sessionId)) return <Official {...props}/>
-                // The existing DSH send_message registration wins over source aliases.
-                // Supply its native view with the AGY recipient on this source only.
-                if (root.name === 'send_message') {
-                    const adapted = sourceToolBlocks(root, 'send_message')[0] ?? root
-                    return <Official {...props} node={{ ...props.node, data: { ...props.node.data, root: adapted } }}/>
-                }
-                return <Official {...props}/>
+                if (!isSourceSessionId(props.sessionId) || root.name !== 'send_message') return <Official {...props}/>
+                const adapted = sourceToolBlocks(root, 'send_message')[0] ?? root
+                return <Official {...props} node={{ ...props.node, data: { ...props.node.data, root: adapted } }}/>
             }
             return ctx.slots.register({ name: 'conversation.chat.node', key: 'tool-call', priority: (entry.options.priority ?? 0) - 1, delegate: entry }, SourceToolNode)
         })

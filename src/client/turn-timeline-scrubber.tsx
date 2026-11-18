@@ -1,9 +1,19 @@
 import { memo, useCallback, useEffect, useId, useRef, useState, useSyncExternalStore } from 'react'
+import type { Context } from '@deepseek-ai/cordis'
+import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { RemotePaneSession } from './remote-reading-session.ts'
 import type { SourceTurnSummary } from './source-turn-summaries.ts'
 import { resolveMountedChatForPane, subscribePaneMountedChat } from './mounted-chat-control.ts'
 import { messageNodeTarget } from './reading-anchor.ts'
 import type { WorkspaceTranslate } from './locales.ts'
+
+/** The displayed occurrence owns both the committed source window and the mounted Chat. */
+export function SourceTurnTimeline({ ctx, reference, owner }: { ctx: Context; reference: SessionReference; owner: HTMLElement }) {
+    const language = useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active)
+    const session = reference.binding.session as RemotePaneSession
+    return session.turnDirectory && session.readingView ? <TurnTimelineScrubber session={session} owner={owner}
+        language={language} t={ctx.locale.bind('hapiWorkspace')}/> : null
+}
 
 type TimelinePane = Pick<RemotePaneSession, 'turnDirectory' | 'sourceEpoch' | 'readingView' | 'loadThrough' | 'returnToLive'>
 

@@ -17,9 +17,15 @@ export interface SourceResumeIdentity {
 export type ResumeUnavailableReason = 'not-source' | 'unverified-engine' | 'missing-native-id' | 'invalid-native-id'
     | 'missing-codex-home' | 'missing-machine' | 'missing-directory' | 'unsupported-directory' | 'unsupported-codex-home' | 'unsupported-platform'
 
+const resumeCommands = [
+    { engine: 'codex', invocation: 'codex resume', needsHome: true },
+    { engine: 'claude', invocation: 'claude --resume', needsHome: false },
+    { engine: 'antigravity', invocation: 'agy --conversation', needsHome: false },
+] as const
+
 export type SourceResumeCommand = {
     available: true
-    engine: 'codex' | 'claude' | 'antigravity'
+    engine: (typeof resumeCommands)[number]['engine']
     nativeId: string
     directory: string
     machineId: string
@@ -44,7 +50,6 @@ export function sourceResumeIdentity(row: Pick<WorkspaceCatalogRow, 'projectionV
     if (!source) return null
     return { engine: source.engine, nativeId: text(source.nativeId), directory: text(source.cwd),
         machineId: text(source.machineId), machineName: null }
-
 }
 
 /** Accept a store only for the exact original identity named by this Host's menu. */
@@ -58,35 +63,31 @@ export function sourceResumeIdentityFromContext(identity: SourceResumeIdentity |
     return { ...identity, codexHome: context.codexHome ?? null, platformOs: context.platformOs, platformFamily: context.platformFamily }
 }
 
-/** Verified primary CLI references (2026-10-22):
- * https://developers.openai.com/codex/cli/reference/#codex-resume
- * https://code.claude.com/docs/en/cli-reference
- * Exact native UUIDs only: never --last, names, or an invented engine syntax.
- * This constructs shell text for the ORIGINAL machine; no RPC or
- * execution happens here. Published Codex homes select the existing store.
- */
+/** Builds a command for the original machine, store, and exact native UUID.
+ * CLI syntax: https://developers.openai.com/codex/cli/reference/#codex-resume
+ * and https://code.claude.com/docs/en/cli-reference */
 export function buildSourceResumeCommand(identity: SourceResumeIdentity | null): SourceResumeCommand {
     const unavailable = (reason: ResumeUnavailableReason): SourceResumeCommand => ({ available: false, reason })
     if (!identity) return unavailable('not-source')
-    if (identity.engine !== 'codex' && identity.engine !== 'claude' && identity.engine !== 'antigravity') return unavailable('unverified-engine')
+    const cli = resumeCommands.find(entry => entry.engine === identity.engine)
+    if (!cli) return unavailable('unverified-engine')
     if (!text(identity.nativeId)) return unavailable('missing-native-id')
     if (!nativeUuid.test(identity.nativeId!)) return unavailable('invalid-native-id')
     if (!text(identity.machineId) || control.test(identity.machineId!)) return unavailable('missing-machine')
     if (!text(identity.directory)) return unavailable('missing-directory')
-    if (identity.engine === 'codex' && !text(identity.codexHome)) return unavailable('missing-codex-home')
+    const codexHome = cli.needsHome ? text(identity.codexHome) : null
+    if (cli.needsHome && !codexHome) return unavailable('missing-codex-home')
     const shell = identity.platformFamily === 'windows' && identity.platformOs === 'windows' ? 'powershell'
         : identity.platformFamily === 'unix' && ['linux', 'macos', 'freebsd', 'openbsd', 'netbsd', 'dragonfly'].includes(identity.platformOs ?? '') ? 'posix' : null
     if (!shell) return unavailable('unsupported-platform')
     const absolute = shell === 'powershell' ? windowsAbsolute : posixAbsolute
     if (!absolute(identity.directory!)) return unavailable('unsupported-directory')
-    const codexHome = identity.engine === 'codex' ? identity.codexHome ?? null : null
     if (codexHome !== null && !absolute(codexHome)) return unavailable('unsupported-codex-home')
     const prefix = codexHome === null ? '' : `env CODEX_HOME=${quote(codexHome)} `
-    const invocation = identity.engine === 'codex' ? 'codex resume' : identity.engine === 'claude' ? 'claude --resume' : 'agy --conversation'
-    return { available: true, engine: identity.engine, nativeId: identity.nativeId!, directory: identity.directory!,
+    return { available: true, engine: cli.engine, nativeId: identity.nativeId!, directory: identity.directory!,
         machineId: identity.machineId!, machineName: text(identity.machineName), codexHome, shell,
-        command: shell === 'posix' ? `cd ${quote(identity.directory!)} && ${prefix}${invocation} ${quote(identity.nativeId!)}`
-            : `& { $ErrorActionPreference = 'Stop'; Set-Location -LiteralPath ${powershellQuote(identity.directory!)}; ${codexHome === null ? '' : `$env:CODEX_HOME = ${powershellQuote(codexHome)}; `}${invocation} ${powershellQuote(identity.nativeId!)} }` }
+        command: shell === 'posix' ? `cd ${quote(identity.directory!)} && ${prefix}${cli.invocation} ${quote(identity.nativeId!)}`
+            : `& { $ErrorActionPreference = 'Stop'; Set-Location -LiteralPath ${powershellQuote(identity.directory!)}; ${codexHome === null ? '' : `$env:CODEX_HOME = ${powershellQuote(codexHome)}; `}${cli.invocation} ${powershellQuote(identity.nativeId!)} }` }
 }
 
 /** A clipboard port keeps this operation incapable of source execution. */

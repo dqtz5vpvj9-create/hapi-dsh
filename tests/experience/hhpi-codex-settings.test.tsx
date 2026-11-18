@@ -10,6 +10,7 @@ import { CodexActions } from '../../src/client/remote-codex-actions.tsx'
 import type { HhpiRemoteApi } from '../../src/hhpi-api.ts'
 import type { SourceSession } from '../../src/remote/protocol.ts'
 import type { CodexCall, CodexCallResult } from '../../src/remote/codex-access.ts'
+import { assertNativeActionTarget } from '../../src/client/remote-operation-contracts.ts'
 import { NativeActionOwner } from '../../src/client/remote-native-actions.ts'
 import { SourceDirectory } from '../../src/client/source-capabilities.ts'
 import { memoryOperations } from '../fixtures/operation-transactions.ts'
@@ -326,4 +327,12 @@ test('services subpage isolates outer actions, returns focus and preserves retai
   source.connection = { state: 'online', observedAt: 2 }; input.phase = 'submitting'; view.rerender(ui())
   expect(screen.queryByRole('button', { name: '插话' })).not.toBeInTheDocument()
   expect(submit).toHaveBeenCalledTimes(1)
+})
+
+test.each(['antigravity', 'claude', 'future-acp'])('%s model receipts belong to the exact native session', engine => {
+  const sessionId = `hhpi:machine:source:${engine}:original`
+  const request = { operationId: 'selection', sourceId: 'source', method: 'session/selectModel' as const, params: { sessionId: 'original' } }
+  expect(() => assertNativeActionTarget({ sessionId, request })).not.toThrow()
+  expect(() => assertNativeActionTarget({ sessionId, request: { ...request, params: { threadId: 'original', sessionId: 'foreign' } } })).toThrow(/different source/)
+  expect(() => assertNativeActionTarget({ sessionId, request: { ...request, sourceId: 'foreign' } })).toThrow(/different source/)
 })

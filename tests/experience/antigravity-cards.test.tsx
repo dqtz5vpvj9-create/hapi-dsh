@@ -26,12 +26,12 @@ function toolResult(name: string, args: object, output = ''): ToolResultNode {
     return { kind: 'tool-result', seq: 2, time: 1, callId: name, name, args: PartialArguments.fromText(argsRaw), call: { name, argsRaw }, callTime: 0,
         content: [{ type: 'text', text: output }], isError: false, subCalls: [] }
 }
-function fixture(cwd = '/project', writable = true) {
+function fixture(cwd = '/project', writable = true, id = sessionId) {
     const openResourceIn = vi.fn(), operate = vi.fn(async () => ({ status: 'accepted', message: '' }))
-    const metadata = { id: sessionId, nativeId: 'original', pendingRequests: [], cwd, capabilities: { send: writable } }
+    const metadata = { id, nativeId: 'original', pendingRequests: [], cwd, capabilities: { send: writable } }
     const ctx = { locale: { getSnapshot: () => ({ active: 'zh-CN' }), subscribe }, sidebarRight: { openResourceIn } } as unknown as Context
-    const session = { sessionId, metadata: { getSnapshot: () => metadata, subscribe }, operate } as unknown as RemoteSourceSession
-    return { ctx, sessionId, session, openResourceIn, operate }
+    const session = { sessionId: id, metadata: { getSnapshot: () => metadata, subscribe }, operate } as unknown as RemoteSourceSession
+    return { ctx, sessionId: id, session, openResourceIn, operate }
 }
 
 test('edits share an artifact preview, preserve its summary, copy its original path and open it on the owning source', async () => {
@@ -110,8 +110,12 @@ test('read-only questions and malformed arguments never dispatch', () => {
     expect(f.operate).not.toHaveBeenCalled()
 })
 
-test('the registered turnTail slot renders each card once across multi-step turns even when tool rows are collapsed', () => {
-    const f = fixture(), slots = new SlotCore()
+test.each([
+    ['antigravity', 'ask_question', { question: '继续吗', options: ['继续'] }],
+    ['claude', 'AskUserQuestion', { question: '继续吗', options: [{ label: '继续', description: '执行下一步' }], multiSelect: true }],
+] as const)('%s: the registered turnTail slot renders each card once across multi-step turns even when tool rows are collapsed', (engine, name, question) => {
+    const sessionId = `hhpi:machine:source:${engine}:original` as SessionId
+    const f = fixture('/project', true, sessionId), slots = new SlotCore()
     const root = slots.register({ name: 'root', children: {
         'conversation.chat.node': { kind: 'keyed', scope: 'session' },
         'conversation.chat.turnTail': { kind: 'list', scope: 'session' },
@@ -136,7 +140,7 @@ test('the registered turnTail slot renders each card once across multi-step turn
     const path = '/project/plan.md'
     const write = { Path: path, Content: '初稿', ArtifactMetadata: { Summary: '设计摘要' } }
     const edit = { Path: path, Replacement: '修订' }
-    const ask = { questions: [{ question: '继续吗', options: ['继续'] }] }
+    const ask = { questions: [question] }
     const context: ConversationNodeContext<readonly AssistantBlock[]> = {
         key: 'cards:7', kind: definition.kind, id: '7', matches: [], start: undefined, state: undefined, current: new Map(),
     }
@@ -145,7 +149,7 @@ test('the registered turnTail slot renders each card once across multi-step turn
         { type: 'tool/call', data: { turn: 7, step: 1, callId: 'w', name: 'write_file', arguments: JSON.stringify(write) } },
         { type: 'tool/call', data: { turn: 7, step: 2, callId: 'e', name: 'edit_file', arguments: '{}' } },
         { type: 'assistant/message', data: { turn: 7, step: 2, message: { content: [
-            { type: 'tool-call', id: 'q', name: 'ask_question', arguments: JSON.stringify(ask) },
+            { type: 'tool-call', id: 'q', name, arguments: JSON.stringify(ask) },
             { type: 'tool-call', id: 'e', name: 'edit_file', arguments: JSON.stringify(edit) },
         ] } } },
     ]
@@ -155,7 +159,7 @@ test('the registered turnTail slot renders each card once across multi-step turn
         const match: ConversationStartMatch = { event, role: 'start', location: { kind: 'unresolved' } }
         state = state ? definition.update({ ...context, state }, match) : definition.start(context, match, { previous: () => undefined })
     }
-    const blocks = [assistantCall('write_file', write, 'w'), assistantCall('edit_file', edit, 'e'), assistantCall('ask_question', ask, 'q')]
+    const blocks = [assistantCall('write_file', write, 'w'), assistantCall('edit_file', edit, 'e'), assistantCall(name, ask, 'q')]
     const publication = definition.buildLocationData!({ ...context, state }, 'turn', null)
     expect(publication).toEqual({ kind: 'turn', turn: 7, key: ANTIGRAVITY_CARDS_DATA, value: blocks })
     if (publication?.kind !== 'turn' || publication.key !== ANTIGRAVITY_CARDS_DATA) throw new Error('Missing turn cards')
@@ -165,13 +169,20 @@ test('the registered turnTail slot renders each card once across multi-step turn
         expect(screen.getByRole('region', { name: '继续吗' })).toBeVisible()
     }
     expectCards()
+    expect(screen.getByRole('button', { name: '继续' })).toBeVisible()
+    if ('multiSelect' in question) {
+        expect(screen.getByRole('button', { name: '继续' })).toHaveAttribute('title', '执行下一步')
+        fireEvent.click(screen.getByRole('button', { name: '继续' }))
+        expect(f.operate).not.toHaveBeenCalled()
+        expect(screen.getByRole('button', { name: '发送回答' })).toBeEnabled()
+    }
     fireEvent.click(screen.getByRole('button', { name: '预览文档' }))
     expect(screen.getByRole('dialog')).toHaveTextContent('修订')
 
     const row = (key: string) => slots.entriesOfSlot('conversation.chat.node').find(entry => entry.options.key === key)!.component as ComponentType<Record<string, unknown>>
     view.rerender(<><Tail {...props} turn={turn}/>
         {createElement(row('assistant-step'), { ...props, groupPart: 'response', node: { key: 'step', data: { blocks: [...blocks, { kind: 'text', text: '完成' }] } } })}
-        {['write_file', 'edit_file', 'ask_question'].map((name, index) => createElement(row('tool-call'), {
+        {['write_file', 'edit_file', name].map((name, index) => createElement(row('tool-call'), {
             ...props, key: name, node: { location: { kind: 'turn', turn }, data: { root: toolResult(name, [write, edit, ask][index]!) } },
         }))}
     </>)
@@ -179,6 +190,11 @@ test('the registered turnTail slot renders each card once across multi-step turn
     expectCards()
     view.rerender(<Tail {...props} sessionId="local" turn={turn}/>)
     expect(screen.queryByRole('region')).toBeNull()
+})
+
+test('send_message keeps the native call when the recorded arguments have no Recipient', () => {
+    const call = toolResult('send_message', { target: 'reviewer', message: 'Ready' })
+    expect(sourceToolBlocks(call, 'send_message')[0]).toBe(call)
 })
 
 test('run_command preserves stdout bytes after the native header, including a nonzero exit', () => {

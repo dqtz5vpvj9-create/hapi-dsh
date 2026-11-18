@@ -17,6 +17,7 @@ import { NativeSourceSearch, type NativeHistoryTarget } from './sidebar-search-q
 import { NativeSourceSearchPanel } from './sidebar-search-controls.tsx'
 import { NativeThreadHistory, RemoteNativeHistoryPanel, nativeHistoryStyles } from './remote-native-history.tsx'
 import { useWorkspacePane } from './surface/pane-context.tsx'
+import type { RemoteSourceSession } from './remote-sessions.ts'
 import type { SourceReadingCommit } from './source-reading-commit.ts'
 
 export const SOURCE_NATIVE_NAVIGATION_KIND = 'hhpi-native-navigation'
@@ -81,7 +82,9 @@ export function installSourceNativeNavigation(ctx: Context, options: SourceNativ
         const pane = useWorkspacePane(ctx), lang = useLanguage(), zh = lang.startsWith('zh'), [error, setError] = useState('')
         const binding = props.sessionBinding ?? ctx.sessions.binding(props.sessionId)
         const visible = useSyncExternalStore(listener => pane?.state.subscribe(listener) ?? (() => {}), () => pane?.state.getSnapshot().visible ?? true)
-        if (!visible || !isSourceSessionId(props.sessionId) || parseSourceSessionId(props.sessionId).engine !== 'codex') return null
+        const metadata = (binding?.session as RemoteSourceSession | undefined)?.metadata
+        const threadNavigation = useSyncExternalStore(listener => metadata?.subscribe(listener) ?? (() => {}), () => !!metadata?.getSnapshot().codex)
+        if (!visible || !isSourceSessionId(props.sessionId) || !threadNavigation) return null
         const open = (mode: 'search' | 'tasks', scope: 'source' | 'conversation' = 'source') => {
             setError('')
             try {

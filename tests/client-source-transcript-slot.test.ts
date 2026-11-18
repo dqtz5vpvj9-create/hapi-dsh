@@ -1,15 +1,33 @@
 /** Official slot ownership is real; component rendering is covered separately. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { build } from 'esbuild'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
 import type { Context } from '@deepseek-ai/cordis'
-import { installSourceTranscript } from '../src/client/source-transcript.tsx'
-import { installComposerDetails } from '../src/client/composer-details.tsx'
+import { prepareOfficialBrowserLibrary, resolveOfficialBrowserDependency } from './contracts/official-browser-library.ts'
+
+const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
+async function loadBundle<T>(entry: string): Promise<T> {
+  await prepareOfficialBrowserLibrary()
+  const result = await build({
+    entryPoints: [join(root, entry)],
+    external: ['react', 'react-dom', '@deepseek-ai/cordis', '@deepseek-ai/dsh-client-ui-primitives', '@deepseek-ai/dsh-client-ui-slots'],
+    bundle: true, platform: 'node', format: 'cjs', target: 'node24', write: false, logLevel: 'silent',
+  })
+  const module = { exports: {} as T }
+  new Function('require', 'module', 'exports', result.outputFiles[0]!.text)(resolveOfficialBrowserDependency, module, module.exports)
+  return module.exports
+}
 
 test('source transcript and composer preserve the original child-slot declarations', async () => {
+  const { installSourceTranscript } = await loadBundle<typeof import('../src/client/source-transcript.tsx')>('src/client/source-transcript.tsx')
+  const { installComposerDetails } = await loadBundle<typeof import('../src/client/composer-details.tsx')>('src/client/composer-details.tsx')
   const core = new SlotCore()
   const root = core.register({ name: 'root', children: {
     'conversation.chat.node': { kind: 'keyed', scope: 'session' },
+    'conversation.chat.turnTail': { kind: 'list', scope: 'session' },
     'conversation.composer.dock': { kind: 'list', scope: 'session' },
     'hapi.source.composer-details': { kind: 'list', scope: 'session' },
   } } as never, (() => null) as never)

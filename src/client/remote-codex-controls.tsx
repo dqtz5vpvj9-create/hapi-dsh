@@ -1,5 +1,5 @@
-/** The existing composer picker, backed by the original Codex source. */
-import { useCallback, useEffect, useMemo, useSyncExternalStore } from 'react'
+/** Composer settings use the control protocol advertised by the bound source. */
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { HhpiRemoteApi } from '../hhpi-api.ts'
 import type { SourceSession } from '../remote/protocol.ts'
@@ -10,9 +10,9 @@ import type { CodexCall } from '../remote/codex-access.ts'
 import type { RemoteSourceSession } from './remote-sessions.ts'
 import { SourceControls, type InputProps } from './composer-picker/index.tsx'
 import { validPickerAction, type PickerAction, type PickerData, type PickerPending } from './composer-picker/data.ts'
+import { useWorkspacePane } from './surface/pane-context.tsx'
 import { CodexActions } from './remote-codex-actions.tsx'
 import { sourceIsOffline } from '../shared/source-connectivity.ts'
-import { DirectAcpControls } from './remote-acp-controls.tsx'
 
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 interface Model { model: string; displayName: string; supportedReasoningEfforts: Array<{ reasoningEffort: string; description: string }>; serviceTiers?: Array<{ id: string; name?: string }> }
@@ -31,6 +31,13 @@ function settingChange(action: NativeActionRecord): PickerPending['change'] | un
   if ('serviceTier' in params) return { kind: 'serviceTier', value: typeof params.serviceTier === 'string' ? params.serviceTier : 'standard' }
   if (record(params.collaborationMode) && (params.collaborationMode.mode === 'plan' || params.collaborationMode.mode === 'default')) return { kind: 'collaboration', value: params.collaborationMode.mode }
   return undefined
+}
+async function readSettings(api: HhpiRemoteApi, request: CodexCall) {
+  if (!api.nativeCall) throw new Error('The source model controls are unavailable.')
+  const response = await api.nativeCall(request)
+  if (!response.ok) throw new Error(response.error.message)
+  if (response.value.status !== 'accepted') throw new Error(response.value.message)
+  return response.value.result
 }
 export class CodexSettingsController {
   private state: State = { data: null, pending: null, applied: null, busy: false, loading: false, error: null }
@@ -57,7 +64,6 @@ export class CodexSettingsController {
     if (metadata.id !== this.metadata.id) throw new Error('The settings owner belongs to another conversation.')
     this.metadata = metadata
     if (this.models.length) this.publish({ data: this.data() })
-    // A matching value is display state; only the original receipt settles an action.
   }
   private reconcile(): void {
     const action = this.services?.actions.get(this.metadata.id, 'settings')
@@ -88,12 +94,6 @@ export class CodexSettingsController {
       readOnly: !writable, serviceTier, fast: !!fastTier && serviceTier === fastTier, fastAvailable: !!fastTier,
       editable: { model: writable, effort: writable && !!model?.supportedReasoningEfforts.length, permission: writable && !!this.permissions.length, fast: writable && !!fastTier, approvalPolicy: writable, collaboration: writable && Boolean(source?.model) }, warnings: [] }
   }
-  private async call(request: CodexCall) {
-    if (!this.api.nativeCall) throw new Error('The source does not expose native Codex controls.')
-    const response = await this.api.nativeCall(request)
-    if (!response.ok) throw new Error(response.error.message)
-    return response.value
-  }
   refresh = (): Promise<void> => {
     if (this.disposed) return Promise.resolve()
     if (this.read) return this.read
@@ -114,11 +114,10 @@ export class CodexSettingsController {
         this.writable = capabilities.methods['thread/settings/update'] === 'write'
         this.models = models.filter((entry): entry is Model => record(entry) && typeof entry.model === 'string' && typeof entry.displayName === 'string' && Array.isArray(entry.supportedReasoningEfforts))
         this.permissions = permissions.flatMap(row => record(row) && typeof row.id === 'string' && row.allowed === true ? [row.id] : [])
-        const thread = await this.call({ sourceId: this.metadata.sourceId, method: 'thread/read', params: { threadId: this.metadata.nativeId, includeTurns: false } })
+        const thread = await readSettings(this.api, { sourceId: this.metadata.sourceId, method: 'thread/read', params: { threadId: this.metadata.nativeId, includeTurns: false } })
         if (this.disposed || revision !== this.revision) return
-        if (thread.status !== 'accepted') throw new Error(thread.message)
-        if (!record(thread.result) || !record(thread.result.thread) || thread.result.thread.id !== this.metadata.nativeId) throw new Error('The source returned another conversation while reading settings.')
-        const native = thread.result.thread
+        if (!record(thread) || !record(thread.thread) || thread.thread.id !== this.metadata.nativeId) throw new Error('The source returned another conversation while reading settings.')
+        const native = thread.thread
         this.observe({ ...this.metadata, codex: { ...this.metadata.codex!, model: typeof native.model === 'string' ? native.model : null, reasoningEffort: typeof native.reasoningEffort === 'string' ? native.reasoningEffort : null } })
         this.reconcile()
         this.publish({ data: this.data() })
@@ -159,22 +158,115 @@ export class CodexSettingsController {
   }
   dispose(): void { this.disposed = true; ++this.revision; this.stop(); this.listeners.clear() }
 }
-export function DirectCodexControls({ ctx, api, props }: { ctx: Context; api: HhpiRemoteApi; props: InputProps }) {
+type EntryProps = { ctx: Context; api: HhpiRemoteApi; props: InputProps }
+const noSubscription = () => () => {}, noMetadata = () => undefined
+
+export function DirectSourceControls(entry: EntryProps) {
+  const { ctx, api, props } = entry
   const session = (props.sessionBinding ?? ctx.sessions.binding(props.sessionId))?.session as RemoteSourceSession | undefined
-  if (session?.metadata.getSnapshot().engine === 'antigravity') return <DirectAcpControls key={props.sessionId} ctx={ctx} api={api} props={props} session={session}/>
-  return session ? <Controls key={props.sessionId} ctx={ctx} api={api} props={props} session={session}/> : null
+  const metadata = useSyncExternalStore(session?.metadata.subscribe ?? noSubscription, session?.metadata.getSnapshot ?? noMetadata)
+  const pane = useWorkspacePane(ctx)
+  const visible = useSyncExternalStore(pane?.state.subscribe ?? noSubscription, () => pane?.state.getSnapshot().visible ?? true)
+  const directory = !metadata?.codex && !metadata?.agent && session?.nativeActions && api.nativeCall ? session.sourceDirectory() : undefined
+  const [modelDirectory, setModelDirectory] = useState<SourceDirectory>()
+  useEffect(() => {
+    if (!visible || !directory) return
+    const abort = new AbortController()
+    void directory.capabilities(abort.signal).then(caps => {
+      if (!abort.signal.aborted) setModelDirectory(caps.methods['session/models'] === 'read' ? directory : undefined)
+    }).catch(() => {})
+    return () => abort.abort()
+  }, [directory, visible])
+  if (!session || !metadata || !api.nativeCall) return null
+  if (metadata.codex) return <CodexControls key={metadata.id} {...entry} session={session} metadata={metadata} codex={metadata.codex}/>
+  return session.nativeActions && (metadata.agent || (directory && directory === modelDirectory)) ? <AcpControls key={metadata.id} {...entry} metadata={metadata} actions={session.nativeActions}/> : null
 }
-function Controls({ ctx, api, props, session }: { ctx: Context; api: HhpiRemoteApi; props: InputProps; session: RemoteSourceSession }) {
-  const metadata = useSyncExternalStore(session.metadata.subscribe, session.metadata.getSnapshot)
+function CodexControls({ ctx, api, props, session, metadata, codex }: EntryProps & { session: RemoteSourceSession; metadata: SourceSession; codex: NonNullable<SourceSession['codex']> }) {
   const settings = useMemo(() => new CodexSettingsController(api, metadata, session.nativeActions ? { actions: session.nativeActions, directory: () => session.sourceDirectory() } : undefined), [api, session])
   const state = useSyncExternalStore(settings.subscribe, settings.getSnapshot)
   useEffect(() => () => settings.dispose(), [settings])
   useEffect(() => settings.observe(metadata), [settings, metadata])
-  const refresh = useCallback(() => settings.refresh(), [settings])
   const locked = props.useInput(value => value.phase === 'adjudicating' || value.phase === 'submitting')
-  if (!metadata.codex || !api.nativeCall) return null
-  return <SourceControls ctx={ctx} props={props} initial={{ model: metadata.codex.model, effort: metadata.codex.reasoningEffort, permission: null, serviceTier: null, collaboration: record(metadata.codex.settings?.collaborationMode) && typeof metadata.codex.settings.collaborationMode.mode === 'string' ? metadata.codex.settings.collaborationMode.mode : null }}
+  return <SourceControls ctx={ctx} props={props} initial={{ model: codex.model, effort: codex.reasoningEffort, permission: null, serviceTier: null, collaboration: record(codex.settings?.collaborationMode) && typeof codex.settings.collaborationMode.mode === 'string' ? codex.settings.collaborationMode.mode : null }}
     actionsContent={(onSubpageChange, actionsOpen) => <CodexActions key={metadata.id} ctx={ctx} session={session} metadata={metadata} zh={ctx.locale.getSnapshot().active.startsWith('zh')} onSubpageChange={onSubpageChange} actionsOpen={actionsOpen}/>}
-    permissionCapable data={state.data} loading={state.loading} busy={state.busy} pending={state.pending} applied={state.applied} error={state.error} sourceLocked={locked || sourceIsOffline(metadata)} refresh={refresh} apply={settings.apply}
+    permissionCapable {...state} sourceLocked={locked || sourceIsOffline(metadata)} refresh={settings.refresh} apply={settings.apply}
     {...(session.nativeActions?.get(metadata.id, 'settings')?.phase === 'prepared' ? { resume: settings.continuePending } : {})}/>
+}
+
+interface Catalog { current: NonNullable<SourceSession['agent']>; routable: boolean; groups: Array<{ id: string; models: Array<{
+  id: string; name: string; reasoning?: { defaultEffort?: string; efforts: Array<{ id: string; name?: string }> }
+}> }>; failures: Array<{ message?: string }> }
+
+function AcpControls({ ctx, api, props, metadata, actions }: EntryProps & { metadata: SourceSession; actions: NativeActionOwner }) {
+  const actionView = actions.view(metadata.id)
+  const pendingAction = useSyncExternalStore(actionView.subscribe, actionView.getSnapshot).find(action => action.intent === 'settings' && !['accepted', 'rejected'].includes(action.phase))
+  const [catalog, setCatalog] = useState<Catalog | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const alive = useRef(true), revision = useRef(0)
+  const submittedChange = useRef<PickerPending | null>(null)
+  useEffect(() => { alive.current = true; return () => { alive.current = false; revision.current++ } }, [])
+  const refresh = useCallback(async () => {
+    const version = ++revision.current
+    setLoading(true)
+    try {
+      await actions.recover(metadata.id, 'settings')
+      const value = await readSettings(api, { sourceId: metadata.sourceId, method: 'session/models', params: { sessionId: metadata.nativeId } }) as Catalog
+      if (!value?.current || !Array.isArray(value.groups) || value.current.provider !== metadata.engine) throw new Error('The model catalog does not belong to this source.')
+      if (alive.current && version === revision.current) { setCatalog(value); setError(null) }
+    } catch (failure) { if (alive.current && version === revision.current) setError(failure instanceof Error ? failure.message : String(failure)) }
+    finally { if (alive.current && version === revision.current) setLoading(false) }
+  }, [api, actions, metadata.id, metadata.sourceId, metadata.nativeId, metadata.engine])
+  const current = catalog?.current ?? metadata.agent
+  const rawModel = current?.model === 'host-settings' ? null : (current?.model ?? null)
+  const models = catalog?.groups.filter(group => group.id === metadata.engine).flatMap(group => group.models) ?? []
+  const effectiveModelId = rawModel ?? models[0]?.id ?? null
+  const selected = models.find(model => model.id === effectiveModelId)
+  const effort = current?.reasoningEffort ?? selected?.reasoning?.defaultEffort ?? null
+  const locked = sourceIsOffline(metadata) || metadata.status === 'running'
+  const writable = !!catalog?.routable && !locked && !pendingAction
+  const data: PickerData | null = catalog ? {
+    model: effectiveModelId, models: models.map(model => ({ value: model.id, label: model.name === 'host-settings' ? 'Default' : model.name })),
+    effort,
+    efforts: selected?.reasoning?.efforts.map(effort => ({ value: effort.id, label: effort.name ?? effort.id })) ?? [],
+    permission: null, permissions: [], readOnly: !writable, serviceTier: null, fast: false, fastAvailable: false,
+    editable: { model: writable, effort: writable && !!selected?.reasoning?.efforts.length, permission: false, fast: false },
+    warnings: (catalog.failures ?? []).flatMap(failure => failure.message ? [failure.message] : []),
+  } : null
+  const apply = async (action: PickerAction) => {
+    if (!data || busy || !validPickerAction(data, action) || (action.kind !== 'model' && action.kind !== 'effort')) return false
+    const model = action.kind === 'model' ? action.value : effectiveModelId
+    if (!model) return false
+    const target = models.find(item => item.id === model)
+    const effort = action.kind === 'effort' ? action.value : target?.reasoning?.defaultEffort
+    const operationId = crypto.randomUUID()
+    submittedChange.current = { operationId, change: action }
+    setBusy(true); setError(null)
+    try {
+      const result = await actions.submit({ sessionId: metadata.id, intent: 'settings', kind: 'settings', newAttempt: true,
+        request: { operationId, sourceId: metadata.sourceId, method: 'session/selectModel', params: { sessionId: metadata.nativeId,
+          provider: metadata.engine, model, ...(typeof effort === 'string' ? { reasoningEffort: effort } : {}) } } })
+      if (result.phase !== 'accepted') throw new Error(result.outcome?.message ?? 'The source has not confirmed this model selection.')
+      await refresh(); return true
+    } catch (failure) { if (alive.current) setError(failure instanceof Error ? failure.message : String(failure)); return false }
+    finally { if (alive.current) setBusy(false) }
+  }
+  const resume = async () => {
+    const original = actions.get(metadata.id, 'settings')
+    if (busy || original?.phase !== 'prepared' || locked) return
+    setBusy(true); setError(null)
+    try { await actions.submit({ sessionId: original.sessionId, intent: original.intent, kind: original.kind, request: original.request }) }
+    catch (failure) { if (alive.current) setError(failure instanceof Error ? failure.message : String(failure)) }
+    finally { if (alive.current) setBusy(false); await refresh() }
+  }
+  return <SourceControls ctx={ctx} props={props}
+    initial={{ model: effectiveModelId, effort, permission: null, serviceTier: null, collaboration: null }}
+    permissionCapable={false} data={data} loading={loading} busy={busy} pending={pendingAction ? {
+      operationId: pendingAction.request.operationId, change: submittedChange.current?.operationId === pendingAction.request.operationId ? submittedChange.current.change
+        : pendingAction.request.params?.model === effectiveModelId && typeof pendingAction.request.params.reasoningEffort === 'string'
+        ? { kind: 'effort', value: pendingAction.request.params.reasoningEffort }
+        : { kind: 'model', value: typeof pendingAction.request.params?.model === 'string' ? pendingAction.request.params.model : null },
+    } : null} error={error} sourceLocked={locked} refresh={refresh} apply={apply}
+    {...(pendingAction?.phase === 'prepared' ? { resume } : {})}/>
 }

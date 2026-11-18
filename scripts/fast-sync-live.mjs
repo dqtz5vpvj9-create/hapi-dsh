@@ -18,7 +18,9 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 process.chdir(root);
 const remoteRepo = '/mnt/cache/src/ds-harness-remote';
 const nativeRuntimeDir = join(remoteRepo, 'packages/native-runtime');
+const remotePluginDir = join(remoteRepo, 'packages/plugin');
 const hostProfileHapiDsh = '/mnt/cache/hapi-dsh-runtime/dsh-home/profiles/hapi/node_modules/hapi-dsh';
+const hostProfileRemotePlugin = '/mnt/cache/hapi-dsh-runtime/dsh-home/profiles/hapi/node_modules/ds-harness-remote';
 const skipDts = process.argv.includes('--no-dts');
 
 function run(cmd, args, cwd = root) {
@@ -58,6 +60,14 @@ if (existsSync(nativeRuntimeDir)) {
             cp(join(nativeRuntimeDir, 'src'), join(target, 'src'), { recursive: true, force: true }),
         ]);
     }
+}
+
+// 1b. Build ds-harness-remote plugin esbuild bundles and sync into active Host profile
+if (existsSync(remotePluginDir) && existsSync(hostProfileRemotePlugin)) {
+    const pluginMs = run(process.execPath, ['scripts/build-bundles.mjs'], remotePluginDir);
+    process.stdout.write(`[fast-sync] Built ds-harness-remote plugin bundles in ${pluginMs}ms\n`);
+    const activePluginDir = await realpath(hostProfileRemotePlugin);
+    await cp(join(remotePluginDir, 'dist'), join(activePluginDir, 'dist'), { recursive: true, force: true });
 }
 
 // 2. Build hapi-dsh and sync into active Host release

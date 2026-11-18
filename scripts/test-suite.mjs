@@ -49,10 +49,14 @@ export function parseOptions(args) {
 export async function runStage(name, args, { root, files = [], timeoutMs, stdio = 'inherit' }) {
   const started = performance.now()
   const temporary = existsSync('/mnt/cache/data-cache') ? '/mnt/cache/data-cache' : tmpdir()
+  const dshSource = process.env.HHPI_DSH_SOURCE || [
+    '/mnt/cache/data-cache/hhpi-agy-win-20261117/ui-graph',
+    '/mnt/cache/src/dsh-ext',
+  ].find(candidate => existsSync(path.join(candidate, 'node_modules/micromark-util-decode-string')))
   return new Promise(resolve => {
     const child = spawn(process.execPath, args, {
       cwd: root, stdio, detached: process.platform !== 'win32',
-      env: { ...process.env, TMPDIR: temporary, TMP: temporary, TEMP: temporary },
+      env: { ...process.env, ...(dshSource ? { HHPI_DSH_SOURCE: dshSource } : {}), TMPDIR: temporary, TMP: temporary, TEMP: temporary },
     })
     let timedOut = false
     let interrupted

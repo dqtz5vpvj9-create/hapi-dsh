@@ -167,8 +167,8 @@ Claude CLI / claude-agent-acp + ~/.claude/projects/<slug>/<sessionId>.jsonl
 2. **用零进程增量 JSONL 直读替代临时子进程重放（核心性能与稳定性改造 — MUST）**：
    - 当前 `ClaudeAcpClient.history()` 每次读历史需临时拉起一个 `claude-agent-acp` 子进程执行 `session/load` 重放（耗时高且受并发进程上限 30 限制）。
    - **必须复用 Antigravity 已验证的 `FileCursor` 双游标模式**，在 `ds-harness-remote/packages/plugin/src/acp/adapters/claude-history.ts` 中直接按字节偏移增量解析 `~/.claude/projects/<encoded-cwd>/<sessionId>.jsonl`（提取用户消息、思维链 `thinking`、`tool_use` / `tool_result`、子代理 `Task` 血缘与工作目录），并挂载 `fs.watch` 实现终端 `claude` 实时向 Web 推送 `hhpi/changes`（仅在无本地 JSONL 的特殊环境下才回退 `ClaudeAcpClient.history()`）。
-3. **原生 ACP 权限审批桥接（`session/request_permission` — MUST）**：
-   - 复用 `AcpVirtualHarness.pendingApprovals` 已实现的 ACP `session/request_permission` 拦截，映射为 `SourceSession.pendingRequests`（`accept` → `allow_once`、`acceptForSession` → `allow_always`、`decline` / `cancel` → `reject`），在前端直接复用现有 `remote-controls.tsx` 原生审批卡片，无需新增平行审批 UI。
+3. **原生 ACP 单次权限审批桥接（`session/request_permission` — MUST）**：
+   - 遵循 `ds-harness-remote` 单次授权安全边界，复用 `AcpVirtualHarness` 已有 ACP `session/request_permission` 机制（单次 `allow_once` / `reject`），避免持久化全局越权放行，无需在前端新增平行审批 UI。
 4. **Web ↔ `claude --resume` 无损共生与空闲进程回收（MUST）**：
    - 会话 Worker 发送前校验磁盘 `<sessionId>.jsonl` 的 `mtimeMs`，若用户在终端通过 `claude --resume <sessionId>` 推进了对话，自动重建 `claude-agent-acp` 会话连接后再发消息，空闲满 `90s` 自动释放活跃子进程；
    - 在 `source-navigation-api.ts` 与 `source-resume-command.ts` 中新增 `engine === 'claude'` 分支，生成精确终端续接命令：

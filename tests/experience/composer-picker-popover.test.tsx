@@ -4,7 +4,7 @@ import { afterEach, expect, test, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { SourceControls, type InputProps } from '../../src/client/composer-picker/index.tsx'
 import { modelLabel, validPickerAction, type PickerData, type PickerPending } from '../../src/client/composer-picker/data.ts'
-import { DirectAcpControls } from '../../src/client/remote-acp-controls.tsx'
+import { DirectSourceControls } from '../../src/client/remote-codex-controls.tsx'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', async () => (await import('../fixtures/native-task-primitives.tsx')).nativeTaskPrimitives)
 
@@ -188,10 +188,11 @@ test('Plan dispatch accepts only advertised collaboration values', () => {
   expect(validPickerAction(editable, { kind: 'collaboration', value: 'unknown' } as never)).toBe(false)
 })
 
-test('ACP host-settings resolves its model and effort, and pending changes retain the correct target', async () => {
+test.each(['antigravity', 'claude', 'future-acp'])('%s host-settings resolves its model and effort, and pending changes retain the correct target', async engine => {
   const ctx = { get: () => undefined, locale: { getSnapshot: () => ({ active: 'zh' }), subscribe: () => () => {} } } as unknown as Context
-  const props = { sessionId: 'A', sessionBinding: { session: { metadata: { getSnapshot: () => ({ capabilities: {} }) } } }, useInput: () => false, useSession: () => false, renderSlot: () => null } as unknown as InputProps
-  const metadata = { id: 'A', sourceId: 'agy', nativeId: 'thread', engine: 'antigravity', status: 'idle', agent: { model: 'host-settings' } }
+  const metadata = { id: 'A', sourceId: 'source', nativeId: 'thread', engine, capabilities: {}, status: 'idle',
+    agent: engine === 'future-acp' ? undefined : { provider: engine, model: 'host-settings' } }
+  const directory = { capabilities: async () => ({ methods: { 'session/models': 'read' } }) }
   let records: unknown[] = [], notify = () => {}
   let write = Promise.withResolvers<{ phase: string }>()
   const submit = vi.fn(async (request: { request: { operationId: string; params: Record<string, unknown> } }) => {
@@ -201,18 +202,20 @@ test('ACP host-settings resolves its model and effort, and pending changes retai
     records = []; notify()
     return result
   })
-  const session = { metadata: { getSnapshot: () => metadata, subscribe: () => () => {} }, nativeActions: {
+  const session = { sourceDirectory: () => directory, metadata: { getSnapshot: () => metadata, subscribe: () => () => {} }, nativeActions: {
     view: () => ({ getSnapshot: () => records, subscribe: (listener: () => void) => { notify = listener; return () => { notify = () => {} } } }), recover: async () => {}, submit,
   } }
-  const current = { provider: 'antigravity', model: 'host-settings' }
-  const api = { nativeCall: async () => ({ ok: true, value: { status: 'accepted', result: {
+  const props = { sessionId: 'A', sessionBinding: { session }, useInput: () => false, useSession: () => false, renderSlot: () => null } as unknown as InputProps
+  const current = { provider: engine, model: 'host-settings' }
+  const api = { nativeCall: vi.fn(async () => ({ ok: true, value: { status: 'accepted', result: {
     current: { ...current }, routable: true,
-    groups: [{ id: 'antigravity', models: [{ id: 'real-model', name: 'Gemini 4 Carbon', reasoning: {
+    groups: [{ id: engine, models: [{ id: 'real-model', name: 'Gemini 4 Carbon', reasoning: {
       defaultEffort: 'medium', efforts: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }],
     } }, { id: 'other-model', name: 'Other model', reasoning: { defaultEffort: 'high', efforts: [{ id: 'high' }] } }] }], failures: [],
-  } } }) }
-  render(<DirectAcpControls ctx={ctx} props={props} session={session as never} api={api as never}/>)
+  } } })) }
+  render(<DirectSourceControls ctx={ctx} props={props} api={api as never}/>)
   await screen.findByRole('button', { name: 'Gemini 4 Carbon' })
+  expect(api.nativeCall).toHaveBeenCalledWith({ sourceId: 'source', method: 'session/models', params: { sessionId: 'thread' } })
   expect(screen.getByRole('button', { name: '推理强度 · 中' })).toBeVisible()
   expect(document.body).not.toHaveTextContent('host-settings')
   const user = userEvent.setup()
@@ -220,7 +223,7 @@ test('ACP host-settings resolves its model and effort, and pending changes retai
   const panel = screen.getByRole('dialog', { name: '选择模型' })
   await user.click(within(panel).getByRole('button', { name: '高' }))
   expect(submit).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({
-    method: 'session/selectModel', params: { sessionId: 'thread', provider: 'antigravity', model: 'real-model', reasoningEffort: 'high' },
+    method: 'session/selectModel', params: { sessionId: 'thread', provider: engine, model: 'real-model', reasoningEffort: 'high' },
   }) }))
   expect(within(panel).getByText('推理强度: 高')).toBeVisible()
   expect(within(panel).getByRole('button', { name: '低' })).toBeDisabled()
@@ -228,7 +231,7 @@ test('ACP host-settings resolves its model and effort, and pending changes retai
   write = Promise.withResolvers<{ phase: string }>()
   await user.click(within(panel).getByRole('radio', { name: 'Other model' }))
   expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ request: expect.objectContaining({
-    params: { sessionId: 'thread', provider: 'antigravity', model: 'other-model', reasoningEffort: 'high' },
+    params: { sessionId: 'thread', provider: engine, model: 'other-model', reasoningEffort: 'high' },
   }) }))
   expect(within(panel).getByText('模型: Other model')).toBeVisible()
   current.model = 'other-model'
@@ -239,4 +242,16 @@ test('ACP host-settings resolves its model and effort, and pending changes retai
   expect(screen.queryByText('推理强度: 高')).not.toBeInTheDocument()
   await act(async () => { write.resolve({ phase: 'accepted' }); await write.promise })
   expect(document.body).not.toHaveTextContent('host-settings')
+})
+
+test('a source without model metadata or catalog capability keeps its model picker hidden', async () => {
+  const ctx = { get: () => undefined } as unknown as Context
+  const metadata = { id: 'A' }, directory = { capabilities: vi.fn(async () => ({ methods: {} })) }
+  const session = { metadata: { getSnapshot: () => metadata, subscribe: () => () => {} }, nativeActions: {}, sourceDirectory: () => directory }
+  const props = { sessionId: 'A', sessionBinding: { session } } as unknown as InputProps
+  const api = { nativeCall: vi.fn() }
+  await act(async () => { render(<DirectSourceControls ctx={ctx} props={props} api={api as never}/>) })
+  expect(directory.capabilities).toHaveBeenCalledOnce()
+  expect(screen.queryByRole('button')).toBeNull()
+  expect(api.nativeCall).not.toHaveBeenCalled()
 })
