@@ -19,7 +19,7 @@ export type ResumeUnavailableReason = 'not-source' | 'unverified-engine' | 'miss
 
 export type SourceResumeCommand = {
     available: true
-    engine: 'codex' | 'claude'
+    engine: 'codex' | 'claude' | 'antigravity'
     nativeId: string
     directory: string
     machineId: string
@@ -48,13 +48,14 @@ export function sourceResumeIdentity(row: Pick<WorkspaceCatalogRow, 'projectionV
 }
 
 /** Accept a store only for the exact original identity named by this Host's menu. */
-export function sourceResumeIdentityFromContext(identity: SourceResumeIdentity | null, sessionId: string, context: SourceResumeContext): SourceResumeIdentity | null {
+export function sourceResumeIdentityFromContext(identity: SourceResumeIdentity | null, sessionId: string,
+    context: Omit<SourceResumeContext, 'engine' | 'codexHome'> & { engine: string; codexHome?: string | null | undefined }): SourceResumeIdentity | null {
     if (!identity || context.sessionId !== sessionId || sourceSessionId(context) !== sessionId) return null
     let source
     try { source = parseSourceSessionId(sessionId) } catch { return null }
     if (source.engine !== identity.engine || source.machineId !== identity.machineId || source.nativeId !== identity.nativeId
         || context.engine !== identity.engine || context.cwd !== identity.directory) return null
-    return { ...identity, codexHome: context.codexHome, platformOs: context.platformOs, platformFamily: context.platformFamily }
+    return { ...identity, codexHome: context.codexHome ?? null, platformOs: context.platformOs, platformFamily: context.platformFamily }
 }
 
 /** Verified primary CLI references (2026-10-22):
@@ -67,7 +68,7 @@ export function sourceResumeIdentityFromContext(identity: SourceResumeIdentity |
 export function buildSourceResumeCommand(identity: SourceResumeIdentity | null): SourceResumeCommand {
     const unavailable = (reason: ResumeUnavailableReason): SourceResumeCommand => ({ available: false, reason })
     if (!identity) return unavailable('not-source')
-    if (identity.engine !== 'codex' && identity.engine !== 'claude') return unavailable('unverified-engine')
+    if (identity.engine !== 'codex' && identity.engine !== 'claude' && identity.engine !== 'antigravity') return unavailable('unverified-engine')
     if (!text(identity.nativeId)) return unavailable('missing-native-id')
     if (!nativeUuid.test(identity.nativeId!)) return unavailable('invalid-native-id')
     if (!text(identity.machineId) || control.test(identity.machineId!)) return unavailable('missing-machine')
@@ -81,7 +82,7 @@ export function buildSourceResumeCommand(identity: SourceResumeIdentity | null):
     const codexHome = identity.engine === 'codex' ? identity.codexHome ?? null : null
     if (codexHome !== null && !absolute(codexHome)) return unavailable('unsupported-codex-home')
     const prefix = codexHome === null ? '' : `env CODEX_HOME=${quote(codexHome)} `
-    const invocation = identity.engine === 'codex' ? 'codex resume' : 'claude --resume'
+    const invocation = identity.engine === 'codex' ? 'codex resume' : identity.engine === 'claude' ? 'claude --resume' : 'agy --conversation'
     return { available: true, engine: identity.engine, nativeId: identity.nativeId!, directory: identity.directory!,
         machineId: identity.machineId!, machineName: text(identity.machineName), codexHome, shell,
         command: shell === 'posix' ? `cd ${quote(identity.directory!)} && ${prefix}${invocation} ${quote(identity.nativeId!)}`

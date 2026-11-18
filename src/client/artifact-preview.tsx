@@ -84,7 +84,7 @@ export function ArtifactContent(props: ArtifactBodyProps & { ctx: Context; clien
     }, [loaded, viewer, tab.signal])
     useEffect(() => {
         if (!loaded) return
-        const revoked = () => { download.current?.abort(); setLoaded(null); setPresentation(null); setLoading(false); setDownloading(false); setError(zh ? '账号或来源权限已变更；引用已保留，请重新读取。' : 'The account or source permission changed. Its original reference is kept; reload to check access.') }
+        const revoked = () => { download.current?.abort(); setLoaded(null); setPresentation(null); setLoading(false); setDownloading(false); setError(zh ? '登录状态或权限已变更，请重新加载文档。' : 'Your sign-in or permission changed. Reload the document.') }
         try {
             const access = ctx.hhpiSessions.captureWorkspaceAccess(props.sessionId)
             access.assertCurrent(); access.signal.throwIfAborted()
@@ -162,7 +162,7 @@ export function installArtifactPreview(ctx: Context, client: SourceFileClient): 
             const language = useSyncExternalStore(listener => child.locale.subscribe(listener), () => child.locale.getSnapshot().active)
             if (!resource) return <p className="hapi-artifact-status" role={state.status === 'failed' ? 'alert' : 'status'}>{state.failure?.message ?? (language.startsWith('zh') ? '正在解析源文档…' : 'Resolving source document…')}</p>
             const hostId = child.get('sourceWorkspaceTransport')?.hostId ?? 'local'
-            if (resource.target.sessionId !== props.sessionId || resource.target.hostId !== hostId) return <p role="alert" className="hapi-artifact-status">{language.startsWith('zh') ? '此文档的原始 Host 或会话与当前窗格不匹配；引用已保留。' : 'This document belongs to another Host or source session. Its original reference is kept.'}</p>
+            if (resource.target.sessionId !== props.sessionId || resource.target.hostId !== hostId) return <p role="alert" className="hapi-artifact-status">{language.startsWith('zh') ? '无法打开该文档：所属会话与当前窗格不一致。' : 'This document belongs to a different session. Open it in that session.'}</p>
             return <ArtifactContent key={tab.contentId} {...props} ctx={child} client={client} resource={resource} language={language}/>
         }
         disposers.push(child.slots.inject('sidebar.right.pane.tab', () => child.slots.register({ name: 'sidebar.right.pane.tab', key: ARTIFACT_TAB_ID,

@@ -273,6 +273,105 @@ test('one revoked or offline source cannot discard another source watermark in t
     } finally { sync.dispose(); service.close() }
 })
 
+test('a Runner attention 404 leaves healthy batches ready and ends the failed-route retry timer', async t => {
+    t.mock.timers.enable({ apis: ['setTimeout', 'Date'] })
+    const view = pairedFixture(), service = new ReadStateService({ path: ':memory:' })
+    let runnerStatus = 503, disconnected = false
+    const api = apiFor(service, { scope, authorizeSource(source) {
+        if (source.hostId === view.unavailable.hostId)
+            throw new RemoteError('gateway/internal', `The original Runner attention service refused the read (${runnerStatus}).`, {})
+    } })
+    const states: SourceReadStatus[] = [], batches: AppSourceRoute[][] = [], singles: AppSourceRoute[] = []
+    const sync = new SourceReadSync(view.controller, { ...api,
+        appReadStates: request => {
+            batches.push(request.sources)
+            if (disconnected) throw new TypeError('Failed to fetch')
+            return api.appReadStates(request)
+        },
+        appReadState: request => { singles.push(request.source); return api.appReadState(request) },
+    }, view.options, state => states.push(state))
+    try {
+        sync.start(); await flush()
+        assert.equal(view.sidebar.getSnapshot().readStatus.unavailable, 'error')
+        assert.equal(states.at(-1), 'error')
+        runnerStatus = 404
+        t.mock.timers.tick(1000); await flush()
+        assert.deepEqual(view.sidebar.getSnapshot().readStatus, { display: 'ready', unavailable: 'unavailable' })
+        assert.equal(states.at(-1), 'ready')
+        assert.deepEqual(batches, [[route, view.unavailable], [route, view.unavailable]])
+        assert.equal(singles.length, 4)
+        t.mock.timers.tick(14_999); await flush(); assert.equal(batches.length, 2)
+        t.mock.timers.tick(1); await flush(); assert.deepEqual(batches.at(-1), [route])
+        assert.equal(singles.length, 4)
+        disconnected = true; await sync.refresh()
+        assert.deepEqual(batches.at(-1), [route])
+        assert.deepEqual(view.sidebar.getSnapshot().readStatus, { display: 'error', unavailable: 'unavailable' })
+        disconnected = false; t.mock.timers.tick(1000); await flush()
+        assert.deepEqual(batches.at(-1), [route])
+        assert.deepEqual(view.sidebar.getSnapshot().readStatus, { display: 'ready', unavailable: 'unavailable' })
+        assert.equal(singles.length, 4)
+    } finally { sync.dispose(); service.close() }
+})
+
+test('a 404 route is probed again on catalog activity, five-minute expiry, or a pending original write', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1000 })
+    const view = fixture(), source: AppSourceRoute = { kind: 'federated-dsh', hostId: 'legacy', sessionId: 'original' }
+    const service = new ReadStateService({ path: ':memory:' })
+    let supported = false, batches = 0, singles = 0
+    const api = apiFor(service, { scope, authorizeSource() {
+        if (!supported) throw new Error('The original Runner attention service refused the read (404).')
+    } })
+    const sync = new SourceReadSync(view.controller, { ...api,
+        appReadStates: request => { batches++; return api.appReadStates(request) },
+        appReadState: request => { singles++; return api.appReadState(request) },
+    }, { ...view.options, routeForRow: () => source })
+    try {
+        await sync.refresh(); await sync.refresh()
+        assert.deepEqual([batches, singles], [1, 1])
+        view.row.updatedAt++; await sync.refresh()
+        assert.deepEqual([batches, singles], [2, 2])
+        t.mock.timers.tick(299_999); await sync.refresh()
+        assert.deepEqual([batches, singles], [2, 2])
+        t.mock.timers.tick(1); await sync.refresh()
+        assert.deepEqual([batches, singles], [3, 3])
+        sync.commitReading('display', source, { kind: 'dsh', seq: 8 }, 80)
+        await sync.refresh()
+        assert.deepEqual([batches, singles], [4, 4])
+        assert.equal(view.sidebar.getSnapshot().readStatus.display, 'unavailable')
+        supported = true; await sync.refresh()
+        assert.deepEqual([batches, singles], [5, 4])
+        assert.equal(view.sidebar.getSnapshot().readStatus.display, 'ready')
+        const stored = await service.appReadState({ scope, authorizeSource() {} }, { source })
+        assert.equal(stored?.revision, 1)
+        assert.deepEqual(stored?.seen, { position: { kind: 'dsh', seq: 8 }, at: 80 })
+    } finally { sync.dispose(); service.close() }
+})
+
+test('a 404 cooldown belongs only to the current catalog route, including on a shared Runner', async () => {
+    const view = fixture(), service = new ReadStateService({ path: ':memory:' })
+    const healthy: AppSourceRoute = { kind: 'federated-dsh', hostId: 'runner', sessionId: 'healthy' }
+    const missing = { ...healthy, sessionId: 'missing' }
+    const catalog = Object.fromEntries([healthy, missing].map(source => [source.sessionId, { id: source.sessionId, updatedAt: 40 }]))
+    let rows = catalog, recovered = false
+    view.controller.getSnapshot = (() => ({ catalog: { byId: rows } })) as unknown as WorkspaceController['getSnapshot']
+    const batches: AppSourceRoute[][] = [], api = apiFor(service, { scope, authorizeSource(source) {
+        if (source.sessionId === missing.sessionId && !recovered) throw new Error('The original Runner attention service refused the read (404).')
+    } })
+    const sync = new SourceReadSync(view.controller, { ...api,
+        appReadStates: request => { batches.push(request.sources); return api.appReadStates(request) },
+    }, { ...view.options, routeForRow: row => row.id === healthy.sessionId ? healthy : missing })
+    try {
+        await sync.refresh(); await sync.refresh()
+        assert.deepEqual(batches, [[healthy, missing], [healthy]])
+        rows = { healthy: catalog.healthy! }
+        for (const listener of view.listeners) listener()
+        rows = catalog; recovered = true
+        await sync.refresh()
+        assert.deepEqual(batches.at(-1), [healthy, missing])
+        assert.deepEqual(view.sidebar.getSnapshot().readStatus, { healthy: 'ready', missing: 'ready' })
+    } finally { sync.dispose(); service.close() }
+})
+
 test('a failed source outbox does not block a healthy source intent and keeps its original operation for recovery', async () => {
     const view = pairedFixture(), service = new ReadStateService({ path: ':memory:' })
     let denied = false

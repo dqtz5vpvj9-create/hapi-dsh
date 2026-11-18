@@ -39,10 +39,13 @@ export function SourceResumeMenu({ identity, target, host, application, chinese 
         : error ? chinese ? '暂时无法读取原来源的恢复信息' : 'The original source resume information is unavailable'
         : !account ? chinese ? '登录后可读取原来源的恢复信息' : 'Sign in to read the original source resume information'
         : verified && result.reason === 'unsupported-platform' ? chinese ? '原来源未报告受支持的系统' : 'The source operating system is not supported'
-        : chinese ? '原来源尚未提供可验证的存储目录和恢复信息' : 'The original source store and resume information are not verified'
+        : chinese ? '原来源尚未提供完整的会话恢复信息' : 'Waiting for verified session resume information from the original source'
+    const label = identity?.engine === 'antigravity'
+        ? chinese ? '在终端继续 (Antigravity)' : 'Copy CLI resume command'
+        : chinese ? '复制恢复命令' : 'Copy resume command'
     return <><button type="button" role="menuitem" disabled={!result.available} title={title} onClick={() => {
         if (!current || account.signal.aborted || application?.getSnapshot() !== account) return
         setCopyFailed(false)
         void copySourceResumeCommand(result, value => navigator.clipboard.writeText(value)).catch(() => setCopyFailed(true))
-    }}>{chinese ? '复制恢复命令' : 'Copy resume command'}</button>{copyFailed && <span role="alert">{chinese ? '无法复制恢复命令，请重试' : 'Unable to copy the resume command. Try again.'}</span>}</>
+    }}>{label}</button>{copyFailed && <span role="alert">{chinese ? '无法复制恢复命令，请重试' : 'Unable to copy the resume command. Try again.'}</span>}</>
 }

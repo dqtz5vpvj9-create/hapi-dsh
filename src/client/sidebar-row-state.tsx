@@ -35,11 +35,8 @@ export function SessionRowState({ source, t }: { source: SourceSession | undefin
         aria-label={t('pendingRequestCount', { n: pending })}>! {pending}</span> : null
 }
 
-/** Synchronization acknowledgement remains distinct from the unread activity dot. */
 export function ReadStateIndicator({ status, chinese }: { status: 'pending' | 'ready' | 'error' | 'unavailable' | undefined; chinese: boolean }) {
-    if (!status || status === 'ready') return null
-    const label = status === 'pending' ? chinese ? '阅读状态同步中' : 'Synchronizing reading state'
-        : status === 'unavailable' ? chinese ? '原始阅读位置不可用' : 'Original reading position unavailable'
-        : chinese ? '阅读状态尚未同步' : 'Reading state is not synchronized'
-    return <span className="hapi-session-read-state" role="status" aria-label={label} title={label}>{status === 'pending' ? '↻' : '?'}</span>
+    if (status !== 'error') return null
+    const label = chinese ? '阅读状态同步延迟' : 'Read sync delayed'
+    return <span className="hapi-session-read-state" role="status" aria-label={label} title={label}>·</span>
 }

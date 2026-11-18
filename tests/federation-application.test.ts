@@ -4,7 +4,8 @@ import test, { type TestContext } from 'node:test';
 import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createServer, IncomingMessage, ServerResponse } from 'node:http';
+import { Socket } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Duplex } from 'node:stream';
 import { Context } from '@deepseek-ai/cordis';
@@ -23,30 +24,34 @@ import { createSourceAttentionClient } from '../src/workspace/source-attention-c
 import { SourceAttentionAggregateJournal, SourceNotificationObserver, type SourceAttentionEvent } from '../src/workspace/notification-events.ts';
 import { NativeDshAttention } from '../src/workspace/native-dsh-attention.ts';
 import type { AppNotificationTarget, AppSourceRoute } from '../src/workspace/app-service-types.ts';
-import type { SourceSession } from '../src/remote/protocol.ts';
+import { parseSourceSessionId, sourceSessionId, type SourceSession } from '../src/remote/protocol.ts';
 
 const machineId = 'fixture-attention-runner', sourceId = 'native-codex';
 const canonical = `hhpi:${machineId}:${sourceId}:codex:short-lived-thread`;
+const antigravity = { id: 'win-agy', machineId, engine: 'antigravity' };
+const retired = { id: 'retired-dsh-source', machineId, engine: 'dsh' };
+function configuredRoute(source: typeof antigravity): Extract<AppSourceRoute, { kind: 'hhpi' }> {
+    const identity = { sourceId: source.id, machineId: source.machineId, engine: source.engine, nativeId: 'short-lived-thread' };
+    return { kind: 'hhpi', hostId: machineId, sessionId: sourceSessionId(identity), identity };
+}
 async function until(condition: () => boolean, message: string) {
     const deadline = Date.now() + 5000;
     while (!condition()) { if (Date.now() > deadline) throw new Error(message); await delay(5); }
 }
-async function fixture(t: TestContext, maxEvents = 2048) {
-    const directory = await mkdtemp('/mnt/cache/data-cache/hhpi-runner-attention-'), credentialsFile = join(directory, 'pairings.json');
-    const token = await addPairing(credentialsFile, machineId, 'Synthetic Runner');
+async function runnerRoutes(maxEvents = 2048) {
     const lifetime = new AbortController(), journal = new SourceAttentionAggregateJournal(lifetime.signal, maxEvents), native = new NativeDshAttention(lifetime.signal);
     const ctx = new Context(); await ctx.plugin(SessionStore);
     const session = (ctx.sessions as unknown as SessionStore).create(SessionId('native-never-opened-in-pane'));
     ctx.on('session/event', (owner, event) => native.accept(owner, event));
-    let sourceAllowed = true, sessionAllowed = true, connectionAllowed = true, pendingRequest = true, oversized = false, hold = false;
-    const calls: string[] = [], upstreamRequests: Array<{ method: string | undefined; path: string }> = [], activePolls = new Set<ServerResponse>();
+    let sourceAllowed = true, sessionAllowed = true, connectionAllowed = true, pendingRequest = true;
+    const calls: string[] = [];
     const routes: Array<Parameters<SourceAttentionRouteServices['webServer']['register']>[0]> = [];
     const metadata: SourceSession = { id: canonical, machineId, sourceId, engine: 'codex', nativeId: 'short-lived-thread', title: 'Synthetic', cwd: '/synthetic',
         updatedAt: 1, status: 'waiting', activeTurnId: 'original-turn', capabilities: { send: true, steer: true, cancel: true, approve: true, files: true }, pendingRequests: [] };
     const gateway: Parameters<typeof mountSourceAttentionRoutes>[1]['gateway'] = {
         async *attentionEvents(_source, cursor, _access, signal) { calls.push('attentionEvents'); yield* journal.attentionEvents(cursor, signal); },
-        async resolve(id, _access, signal) { calls.push(`resolve:${id}`); signal?.throwIfAborted(); assert.equal(id, canonical);
-            return { ...metadata, pendingRequests: pendingRequest ? [{ id: 'exact-request', kind: 'approval', title: 'Synthetic', turnId: 'original-turn', itemId: 'original-item', method: 'synthetic', params: {} } as never] : [] }; },
+        async resolve(id, _access, signal) { calls.push(`resolve:${id}`); signal?.throwIfAborted(); assert.ok(id === canonical || id === configuredRoute(antigravity).sessionId);
+            return { ...metadata, id, ...parseSourceSessionId(id), pendingRequests: pendingRequest ? [{ id: 'exact-request', kind: 'approval', title: 'Synthetic', turnId: 'original-turn', itemId: 'original-item', method: 'synthetic', params: {} } as never] : [] }; },
     };
     const services: SourceAttentionRouteServices = {
         connection: { browserPeer: { principal: { kind: 'owner' } } as never, requestRejection(request) { return connectionAllowed && request.headers.cookie === 'dsh-auth-attention=private' ? undefined : 401; } },
@@ -54,9 +59,18 @@ async function fixture(t: TestContext, maxEvents = 2048) {
         webServer: { register(route) { routes.push(route); return () => { const index = routes.indexOf(route); if (index >= 0) routes.splice(index, 1); }; } },
     };
     const source = { id: sourceId, machineId, engine: 'codex', command: 'synthetic-private-config-must-not-be-returned' };
-    const stopRoutes = mountSourceAttentionRoutes(services, { machineId, sources: [source, { id: 'retired-dsh-source', machineId, engine: 'dsh' }], gateway, native, signal: lifetime.signal,
+    const stopRoutes = mountSourceAttentionRoutes(services, { machineId, sources: [source, antigravity, retired], gateway, native, signal: lifetime.signal,
         nativeSessionExists: async id => !!ctx.sessions.get(SessionId(id)),
     });
+    return { ctx, lifetime, journal, native, session, calls, routes, stopRoutes,
+        denySource() { sourceAllowed = false; }, denySession() { sessionAllowed = false; }, denyConnection() { connectionAllowed = false; }, settle() { pendingRequest = false; } };
+}
+async function fixture(t: TestContext, maxEvents = 2048) {
+    const directory = await mkdtemp('/mnt/cache/data-cache/hhpi-runner-attention-'), credentialsFile = join(directory, 'pairings.json');
+    const token = await addPairing(credentialsFile, machineId, 'Synthetic Runner');
+    const mounted = await runnerRoutes(maxEvents), { ctx, lifetime, journal, routes, stopRoutes } = mounted;
+    let oversized = false, hold = false;
+    const upstreamRequests: Array<{ method: string | undefined; path: string }> = [], activePolls = new Set<ServerResponse>();
     const upstream = createServer((request, response) => {
         if (request.url === '/?token=fixture-launch') { response.writeHead(303, { 'set-cookie': 'dsh-auth-attention=private; HttpOnly; Path=/', location: '/' }); response.end(); return; }
         upstreamRequests.push({ method: request.method, path: request.url ?? '/' });
@@ -101,12 +115,46 @@ async function fixture(t: TestContext, maxEvents = 2048) {
         await Promise.all([new Promise<void>(resolve => upstream.close(() => resolve())), new Promise<void>(resolve => host.close(() => resolve()))]);
         await ctx.fiber.dispose(); await rm(directory, { recursive: true, force: true }); });
     const publish = (id = 'short-completed', sessionId = canonical) => journal.publish(sessionId, { id, kind: 'completed', position: { kind: 'native', turnId: 'original-turn', itemId: 'original-item' }, createdAt: 1 });
-    return { hub, runner, connectRunner, client, native, session, journal, lifetime, directory, credentialsFile, origin, calls, upstreamRequests, activePolls, publish,
-        denySource() { sourceAllowed = false; }, denySession() { sessionAllowed = false; }, denyConnection() { connectionAllowed = false; }, settle() { pendingRequest = false; },
+    return { ...mounted, hub, runner, connectRunner, client, directory, credentialsFile, origin, upstreamRequests, activePolls, publish,
         oversized(value: boolean) { oversized = value; }, hold(value: boolean) { hold = value; } };
 }
 const sourceRoute = (): AppSourceRoute => ({ kind: 'hhpi', hostId: machineId, sessionId: canonical, identity: { sourceId, machineId, engine: 'codex', nativeId: 'short-lived-thread' } });
 const requestTarget = (): Extract<AppNotificationTarget, { kind: 'request' }> => ({ kind: 'request', source: sourceRoute(), requestId: 'exact-request', position: { kind: 'native', turnId: 'original-turn', itemId: 'original-item' } });
+
+test('a configured Antigravity session resolves exact reads while its background feed and retired DSH sources return 404', async t => {
+    const f = await runnerRoutes(), signal = f.lifetime.signal;
+    t.after(async () => { f.lifetime.abort(); f.stopRoutes(); await f.ctx.fiber.dispose(); });
+    // In-process carrier invokes the same registered Runner HTTP handlers as the paired tunnel.
+    const client = createSourceAttentionClient({ async readApplication(_host, path) {
+        const route = f.routes.find(route => route.path === new URL(path, 'http://runner.local').pathname);
+        assert.ok(route);
+        const request = new IncomingMessage(new Socket());
+        request.url = path; request.method = 'GET'; request.headers.cookie = 'dsh-auth-attention=private';
+        const response = new ServerResponse(request);
+        let body = new Uint8Array();
+        t.mock.method(response, 'end', (data?: Buffer) => { body = Uint8Array.from(data ?? []); });
+        await route.handler(request, response);
+        return { status: response.statusCode, body };
+    } });
+    assert.deepEqual((await client.listSources(machineId, signal)).map(source => source.id), ['native-dsh', sourceId]);
+    const source = configuredRoute(antigravity), target = { ...requestTarget(), source };
+    await client.authorize(machineId, source, signal);
+    assert.deepEqual(await client.locate(machineId, source, signal), source);
+    assert.equal(await client.requestState(machineId, target, signal), 'pending');
+    f.settle();
+    assert.equal(await client.requestState(machineId, target, signal), 'settled');
+    const disabled = configuredRoute(retired);
+    await assert.rejects(client.authorize(machineId, disabled, signal), /\(404\)/u);
+    assert.equal(await client.locate(machineId, disabled, signal), null);
+    await assert.rejects(client.requestState(machineId, { ...target, source: disabled }, signal), /\(404\)/u);
+    for (const descriptor of [antigravity, retired]) {
+        const feed = client.feed(machineId, { ...descriptor, routeKind: 'hhpi' });
+        await assert.rejects(feed.attentionEvents(undefined, signal)[Symbol.asyncIterator]().next(), /\(404\)/u);
+    }
+    assert.ok(f.calls.length > 0 && f.calls.every(call => call === `resolve:${source.sessionId}`));
+    f.denySource();
+    await assert.rejects(client.authorize(machineId, source, signal), /\(403\)/u);
+});
 
 test('exact offline alias location checks the original Runner session without opening an execution owner', async t => {
     const f = await fixture(t), native: AppSourceRoute = { kind: 'federated-dsh', hostId: machineId, sessionId: f.session.id };

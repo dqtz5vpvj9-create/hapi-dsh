@@ -1,6 +1,8 @@
 # 当前 HHPI 架构与扩展边界
 
-HHPI 是 DSH Web 的跨机器 Agent 接入与工作区插件。当前实现包含本机普通 DSH、配对远端 DSH、HHPI Codex 三条路径。旧 HAPI Hub 运行时、观察代理和 display 执行已退休；HAPI 来源声明及离线迁移材料保留。其他引擎的适配接口不代表已有实现。
+> **权威完整规范**：全链路 10 个环节的产品与工程详尽规范已统一整理于 **[HHPI 产品与工程规范总纲 (`docs/specs/README.md`)](specs/README.md)**（涵盖跨机拓扑、双模引擎适配与 CLI 共生、侧栏目录、历史虚拟化与阅读水位、幂等发件箱与队列、工具与文档产物卡片、远端文件/Diff/终端/CLI 续接、通知/分享/人话错误恢复、安全与 Linux/Windows 运维、分层门禁与 AI 力工防投毒治理）。本文保留架构高层概览。
+
+HHPI 是 DSH Web 的跨机器 Agent 接入与工作区插件。当前实现包含本机普通 DSH、配对远端 DSH、HHPI Codex 与 HHPI Antigravity (`agy`) 四条生产路径。旧 HAPI Hub 运行时、观察代理和 display 执行已退休；HAPI 来源声明及离线迁移材料保留。其他引擎接入须遵循 [Spec 02 双模引擎适配规范](specs/02-engine-adapters-and-cli-coexistence.md)。
 
 ```mermaid
 flowchart TD

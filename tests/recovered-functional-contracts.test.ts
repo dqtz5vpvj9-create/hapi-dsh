@@ -1,7 +1,8 @@
 /** Recovery regression tests use synthetic transport and editor boundaries. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildSourceResumeCommand } from '../src/client/source-resume-command.ts'
+import { buildSourceResumeCommand, sourceResumeIdentityFromContext } from '../src/client/source-resume-command.ts'
+import { classifyClientError, noticeText } from '../src/client/error-policy.ts'
 import { PaneReadingIntents } from '../src/client/reading-intent.ts'
 import { migrateMessageAppearance } from '../src/client/appearance/migration.ts'
 import { createWorkspaceUiPreferences } from '../src/client/ui-preferences.ts'
@@ -15,6 +16,21 @@ test('resume command quotes source paths and rejects unsupported identities inst
     if (result.available) assert.equal(result.command, `cd '/workspace/it'"'"'s here' && env CODEX_HOME='/original/codex' codex resume '${identity.nativeId}'`)
     assert.equal(buildSourceResumeCommand({ ...identity, nativeId: 'display-id' }).available, false)
     assert.equal(buildSourceResumeCommand({ ...identity, directory: 'C:\\workspace' }).available, false)
+})
+
+test('Antigravity uses the verified source directory and conversation UUID on each shell', () => {
+    const nativeId = '11111111-1111-4111-8111-111111111111'
+    const sessionId = 'hhpi:machine:source:antigravity:' + nativeId
+    for (const [platformFamily, platformOs, cwd, command] of [
+        ['unix', 'linux', "/source/it's here", `cd '/source/it'"'"'s here' && agy --conversation '${nativeId}'`],
+        ['windows', 'windows', "D:\\it's here", `& { $ErrorActionPreference = 'Stop'; Set-Location -LiteralPath 'D:\\it''s here'; agy --conversation '${nativeId}' }`],
+    ] as const) {
+        const context = { engine: 'antigravity', machineId: 'machine', sourceId: 'source', nativeId, sessionId, cwd, platformFamily, platformOs }
+        const identity = { ...context, directory: cwd, machineName: null }
+        const result = buildSourceResumeCommand(sourceResumeIdentityFromContext(identity, sessionId, context))
+        assert.ok(result.available)
+        assert.equal(result.command, command)
+    }
 })
 
 test('reading intent revisions are independent per occurrence and a newer target invalidates old completion', () => {
@@ -35,4 +51,17 @@ test('message appearance migration removes only retired bubble preferences', () 
     assert.equal(values.has('hapi-user-message-bg'), false)
     assert.deepEqual(JSON.parse(values.get('hapi-theme-colors')!), { dark: { text: '#eeeeee', extra: 'kept' }, plugin: { value: true } })
     prefs.dispose()
+})
+
+test('optional read status stays silent and session errors explain the next step', () => {
+    assert.equal(classifyClientError(new Error('The original Runner attention service refused the read (404)')), 'cancel')
+    assert.equal(classifyClientError(new Error('The original Runner attention service refused the read (403)')), 'auth')
+    for (const [message, expected] of [
+        ['The paired source Runner is unavailable', '远端节点当前离线或连接已断开，请稍后重试。'],
+        ['original remote Host is unavailable', '远程节点当前离线，请检查机器连接状态。'],
+        ['HISTORY_INCOMPLETE', '会话记录仍在写入中，请稍候刷新。'],
+        ['not completed this record', '会话记录仍在写入中，请稍候刷新。'],
+        ['HISTORY_UNAVAILABLE', '当前会话记录暂不可用，请稍后重试。'],
+        ['TARGET_UNAVAILABLE', '当前会话记录暂不可用，请稍后重试。'],
+    ] as const) assert.equal(noticeText(new Error(message)), expected)
 })

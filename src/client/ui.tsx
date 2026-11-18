@@ -64,7 +64,7 @@ function ActivityDot({ kind, pending, compacting, model, latest, t }: { kind: Ac
     </span>
 }
 
-export function WorkspaceIcon({ kind, size = 16 }: { kind: 'horizontal' | 'vertical' | 'add' | 'close' | 'zoom' | 'grid' | 'restore' | 'more' | 'search' | 'refresh' | 'sidebar' | 'help' | 'folder' | 'back'; size?: number }) {
+export function WorkspaceIcon({ kind, size = 16 }: { kind: 'horizontal' | 'vertical' | 'add' | 'close' | 'zoom' | 'grid' | 'restore' | 'more' | 'search' | 'refresh' | 'sidebar' | 'help' | 'folder' | 'back' | 'pin' | 'unpin' | 'archive' | 'unarchive'; size?: number }) {
     const paths = {
         horizontal: 'M3 3h18v18H3zM12 3v18', vertical: 'M3 3h18v18H3zM3 12h18',
         add: 'M12 5v14M5 12h14', close: 'm6 6 12 12M6 18 18 6', zoom: 'M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5',
@@ -72,6 +72,8 @@ export function WorkspaceIcon({ kind, size = 16 }: { kind: 'horizontal' | 'verti
         more: 'M5 12h.01M12 12h.01M19 12h.01', search: 'M20 20l-5-5M17 10a7 7 0 1 1-14 0 7 7 0 0 1 14 0',
         refresh: 'M20 7a9 9 0 0 0-16 2M20 3v5h-5M4 17a9 9 0 0 0 16-2M4 21v-5h5',
         sidebar: 'M3 3h18v18H3zM9 3v18', help: 'M9 9a3 3 0 0 1 6 0c0 2-3 2-3 5M12 18h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
+        pin: 'M8 3h8l-1 7 3 3v2H6v-2l3-3zM12 15v6', unpin: 'm3 3 18 18M9 3h7l-1 7M7 12l-1 1v2h9M12 15v6',
+        archive: 'M3 4h18v4H3zM5 8v12h14V8M9 12h6', unarchive: 'M3 4h18v4H3zM5 8v12h14V8M12 17v-6m-3 3 3-3 3 3',
         folder: 'M3 7V4h6l2 3h10v13H3zM3 10h18', back: 'm15 18-6-6 6-6',
     }
     return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[kind]}/></svg>
@@ -675,6 +677,8 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         const isSelected = selectedId === row.id
         const unread = controller.sidebar.isUnread(row.id, row.updatedAt)
         const destination = destinations.get(row.id)
+        const pin = pinnedIds.has(row.id) ? 'unpin' : 'pin'
+        const archive = archivedIds.has(row.id) ? 'unarchive' : 'archive'
         return <div key={row.id} className="hapi-session-branch" style={{ '--hapi-row-depth': Math.min(depth, 8) } as CSSProperties}>
             <article className={`hapi-session-row${isSelected ? ' hapi-session-selected' : ''}`} data-session-row={row.id} data-session-view-anchor={`session:${row.id}`} data-unread={unread || undefined}>
                 {children.length > 0 && <button type="button" className="hapi-tree-toggle" aria-label={`${t('subagents')} · ${row.displayTitle}`} aria-expanded={childrenVisible}
@@ -688,11 +692,16 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
                         target={{ hostId: row.hostId, sessionId: row.sourceSessionId }} host={controller.host(row.hostId)}
                         application={controller.options.application} chinese={language.startsWith('zh')}/>}
                     {<button role="menuitem" type="button" onClick={() => setRename({ id: row.id, title: row.displayTitle })}>{t('rename')}</button>}
-                    <button role="menuitem" type="button" disabled={unread && !controller.sidebar.canMarkSeen(row.id)} title={unread && !controller.sidebar.canMarkSeen(row.id) ? language.startsWith('zh') ? '原始阅读位置不可用' : 'Original reading position unavailable' : undefined} onClick={() => unread ? controller.sidebar.requestMarkSeen(row.id) : controller.sidebar.markUnread(row.id, row.updatedAt)}>{t(unread ? 'markRead' : 'markUnread')}</button>
-                    {<button role="menuitem" type="button" onClick={() => action(row.id, pinnedIds.has(row.id) ? 'unpin' : 'pin')}>{t(pinnedIds.has(row.id) ? 'unpin' : 'pin')}</button>}
+                    <button role="menuitem" type="button" onClick={() => {
+                        if (unread) {
+                            controller.sidebar.markSeen(row.id, row.updatedAt)
+                            controller.sidebar.requestMarkSeen(row.id)
+                        } else controller.sidebar.markUnread(row.id, row.updatedAt)
+                    }}>{t(unread ? 'markRead' : 'markUnread')}</button>
+                    {<button role="menuitem" type="button" onClick={() => action(row.id, pin)}>{t(pin)}</button>}
                     {<button role="menuitem" type="button" onClick={() => action(row.id, 'fork')}>{t('fork')}</button>}
                     <button role="menuitem" type="button" onClick={() => setExportRow(row)}>{t('exportSession')}</button>
-                    {<button role="menuitem" type="button" onClick={() => action(row.id, archivedIds.has(row.id) ? 'unarchive' : 'archive')}>{t(archivedIds.has(row.id) ? 'unarchive' : 'archive')}</button>}
+                    {<button role="menuitem" type="button" onClick={() => action(row.id, archive)}>{t(archive)}</button>}
                     <hr role="separator"/>
                     {facts.sourceId && <button role="menuitem" type="button" onClick={() => { void navigator.clipboard.writeText(facts.sourceId!).catch(controller.report) }}>{t('copySourceId')}</button>}
                     {facts.source && <button role="menuitem" type="button" disabled={!facts.nativeId} title={facts.nativeId ?? t('nativeIdUnavailable')} onClick={() => { if (facts.nativeId) void navigator.clipboard.writeText(facts.nativeId).catch(controller.report) }}>{t('copyNativeId')}</button>}
@@ -713,6 +722,14 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
                         <span className="hapi-session-source-state"><ReadStateIndicator status={controller.sidebar.getSnapshot().readStatus[row.id]} chinese={language.startsWith('zh')}/><SessionRowState source={sourceProjection(row)} t={t}/></span>
                     </div>
                 </button>}</SidebarActionSurface>
+                {!mobile && <div className="hapi-session-quick-actions">
+                    {(['openBeside', pin, archive] as const).map((kind, position) => <button key={position} type="button" className="hapi-icon-button"
+                        title={t(kind)} aria-label={t(kind)} onClick={event => {
+                            event.stopPropagation()
+                            if (kind === 'openBeside') controller.openSession(row.id, 'horizontal')
+                            else action(row.id, kind)
+                        }}><WorkspaceIcon kind={kind === 'openBeside' ? 'horizontal' : kind} size={15}/></button>)}
+                </div>}
             </article>
         </div>
     }
@@ -725,17 +742,23 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
     const unpinned = tree.filter(({ row }) => !globalPinnedIds.has(row.id))
     const buckets = sidebarActivityBuckets(unpinned, pinInProgressSessions, pinnedIds)
     const floated = new Set(Object.values(buckets).flat().map(branch => branch.row.id))
-    const groups = new Map<string, { path: string; machine: string; children: SidebarBranch[]; sourceRow: WorkspaceCatalogRow }>()
+    const groups = new Map<string, { path: string; machine: string; children: SidebarBranch[]; sourceRow: WorkspaceCatalogRow; updatedAt: number }>()
     for (const branch of unpinned) {
         const folder = sessionFolder(branch.row)
-        const group = groups.get(folder.key) ?? { ...folder, children: [], sourceRow: branch.row }
-        if (!floated.has(branch.row.id)) group.children.push(branch)
+        const group = groups.get(folder.key) ?? { ...folder, children: [], sourceRow: branch.row, updatedAt: 0 }
+        if (!floated.has(branch.row.id)) {
+            group.children.push(branch)
+            group.updatedAt = Math.max(group.updatedAt, branch.row.updatedAt)
+        }
         groups.set(folder.key, group)
     }
     const rank = (row: WorkspaceCatalogRow): number => sidebarSessionActive(row) ? sessionActivity(row).pending ? 0 : 1 : 2
     for (const group of groups.values()) group.children.sort((left, right) => Number(pinnedIds.has(right.row.id)) - Number(pinnedIds.has(left.row.id))
-        || (hasQuery ? compareSidebarSearch(left.row, right.row, searchIndex) : rank(left.row) - rank(right.row)))
-    const groupKeys = [...folderOrder.filter(key => groups.has(key)), ...[...groups.keys()].filter(key => !folderOrder.includes(key))]
+        || (hasQuery ? compareSidebarSearch(left.row, right.row, searchIndex) : rank(left.row) - rank(right.row)) || right.row.updatedAt - left.row.updatedAt)
+    const orderedFolders = new Set(folderOrder)
+    const remainingFolders = [...groups.keys()].filter(key => !orderedFolders.has(key))
+    if (!hasQuery) remainingFolders.sort((a, b) => groups.get(b)!.updatedAt - groups.get(a)!.updatedAt)
+    const groupKeys = [...folderOrder.filter(key => groups.has(key)), ...remainingFolders]
     if (hasQuery) {
         const score = new Map([...groups].map(([key, group]) => [key, Math.max(0, ...group.children.map(branch => searchIndex.scores.get(branch.row.id) ?? 0))]))
         groupKeys.sort((left, right) => score.get(right)! - score.get(left)!)
@@ -768,7 +791,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         </header>
         <SidebarSearchControls persistent query={searchInput} onQueryChange={setSearchInput} start={dateFrom} end={dateThrough} onDatesChange={(start, end) => { setDateFrom(start); setDateThrough(end) }}
             activityDates={activityDates} expanded={searchExpanded} onExpandedChange={setSearchExpanded} inputRef={input} t={t}/>
-        <SidebarScope filter={filter} counts={counts} onFilter={filter => controller.sidebar.change({ filter })}
+        <SidebarScope mode={mode} onModeChange={next => { if (next === 'recent') reseed(); controller.sidebar.change({ mode: next }) }} filter={filter} counts={counts} onFilter={filter => controller.sidebar.change({ filter })}
             engines={engines} selectedEngine={engine} onEngineChange={engine => controller.sidebar.change({ engine })}
             onMarkAllRead={() => { controller.sidebar.markAllSeen(rows); controller.sidebar.requestAllSeen(rows) }} t={t}/>
         <div className="hapi-session-list" aria-label={t('allChats')} ref={setScrollElement}>
@@ -812,12 +835,9 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         </div>
         {optionsOpen && <Dialog title={t('sidebarOptions')} close={() => setOptionsOpen(false)} t={t}>
         <div className="hapi-sidebar-toolbar">
-            <div className="hapi-list-modes" role="group" aria-label={t('allChats')}>
-                <button type="button" aria-pressed={mode === 'recent'} onClick={() => { reseed(); controller.sidebar.change({ mode: 'recent' }) }}>{t('recent')}</button>
-                <button type="button" aria-pressed={mode === 'folders'} onClick={() => { controller.sidebar.change({ mode: 'folders' }) }}>{t('folders')}</button>
-            </div>
             <IconButton label={t('refresh')} icon="refresh" onClick={() => { reseed(); void controller.refresh() }}/>
-            <button type="button" className="hapi-mark-all" disabled={!matching.some(row => controller.sidebar.canMarkSeen(row.id))} onClick={() => controller.sidebar.requestAllSeen(matching)} title={t('markAllRead')} aria-label={t('markAllRead')}>✓</button>
+            <button type="button" className="hapi-mark-all" disabled={!matching.some(row => controller.sidebar.isUnread(row.id, row.updatedAt))}
+                onClick={() => { controller.sidebar.markAllSeen(matching); controller.sidebar.requestAllSeen(matching) }} title={t('markAllRead')} aria-label={t('markAllRead')}>✓</button>
         </div>
         <div className="hapi-sidebar-options">
             <div className="hapi-session-filters">

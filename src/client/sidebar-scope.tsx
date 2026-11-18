@@ -2,7 +2,9 @@ import type { SidebarFilter } from '../workspace/sidebar-state.ts'
 import { readableEngine, type WorkspaceTranslate } from './locales.ts'
 
 /** One working view, plus a direct unread shortcut; all use the existing directory state. */
-export function SidebarScope({ filter, counts, onFilter, engines, selectedEngine = '', onEngineChange, onMarkAllRead, t }: {
+export function SidebarScope({ mode, onModeChange, filter, counts, onFilter, engines, selectedEngine = '', onEngineChange, onMarkAllRead, t }: {
+    mode?: 'recent' | 'folders'
+    onModeChange?: (mode: 'recent' | 'folders') => void
     filter: SidebarFilter
     counts: Record<SidebarFilter, number>
     onFilter(filter: SidebarFilter): void
@@ -13,6 +15,10 @@ export function SidebarScope({ filter, counts, onFilter, engines, selectedEngine
     t: WorkspaceTranslate
 }) {
     return <div className="hapi-sidebar-scope">
+        {mode && onModeChange && <div className="hapi-sidebar-mode-switch" role="group" aria-label={t('groupingMode')}>
+            {(['recent', 'folders'] as const).map(value => <button type="button" key={value} aria-pressed={mode === value}
+                onClick={() => onModeChange(value)}>{t(value)}</button>)}
+        </div>}
         <select aria-label={t('statusFilter')} value={filter} onChange={event => onFilter(event.currentTarget.value as SidebarFilter)}>
             {(['all', 'running', 'attention', 'unread'] as const).map(key => <option key={key} value={key}>
                 {t(key === 'all' ? 'allChats' : key)}{key !== 'all' ? ` · ${counts[key]}` : ''}

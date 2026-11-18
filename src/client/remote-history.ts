@@ -21,9 +21,18 @@ const CACHE_EVENTS = 20_000
 const REPLAY_DELTAS = 128
 const encoder = new TextEncoder()
 const bytes = new WeakMap<object, number>()
+const serialized = new WeakMap<object, string>()
+function serializedOf(entry: SessionEventLikeEntry): string {
+  let value = serialized.get(entry)
+  if (value === undefined) {
+    value = JSON.stringify(entry)
+    serialized.set(entry, value)
+  }
+  return value
+}
 function size(entry: SessionEventLikeEntry): number {
   let value = bytes.get(entry)
-  if (value === undefined) { value = encoder.encode(JSON.stringify(entry)).byteLength; bytes.set(entry, value) }
+  if (value === undefined) { value = encoder.encode(serializedOf(entry)).byteLength; bytes.set(entry, value) }
   return value
 }
 function windowBytes(entries: readonly SessionEventLikeEntry[]): number { return entries.reduce((total, entry) => total + size(entry), 0) }
@@ -38,7 +47,34 @@ function waitFor<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
   })
 }
 function entriesBySeq(entries: readonly SessionEventLikeEntry[]): SessionEventLikeEntry[] {
-  return [...new Map(entries.map(entry => [entry.event.seq, entry])).values()].sort((a, b) => a.event.seq - b.event.seq)
+  for (let i = 1; i < entries.length; i++) {
+    if (entries[i - 1]!.event.seq < entries[i]!.event.seq) continue
+    const bySeq = new Map<number, SessionEventLikeEntry>()
+    for (const entry of entries) bySeq.set(entry.event.seq, entry)
+    return [...bySeq.values()].sort((a, b) => a.event.seq - b.event.seq)
+  }
+  return entries.slice()
+}
+
+interface ReadingEntryIndex {
+  bySeq: ReadonlyMap<number, SessionEventLikeEntry>
+  callSeqByCallId: ReadonlyMap<string, number>
+}
+const readingIndexes = new WeakMap<readonly SessionEventLikeEntry[], ReadingEntryIndex>()
+/** A published window owns its entries array. Index only durable source identities. */
+export function sourceReadingIndex(entries: readonly SessionEventLikeEntry[]): ReadingEntryIndex {
+  const cached = readingIndexes.get(entries)
+  if (cached) return cached
+  const bySeq = new Map<number, SessionEventLikeEntry>(), callSeqByCallId = new Map<string, number>()
+  for (const entry of entries) {
+    if (entry.type !== 'event') continue
+    const event = entry.event
+    if (!bySeq.has(event.seq)) bySeq.set(event.seq, entry)
+    if (event.type === 'tool/call' && !callSeqByCallId.has(event.data.callId)) callSeqByCallId.set(event.data.callId, event.seq)
+  }
+  const index = { bySeq, callSeqByCallId }
+  readingIndexes.set(entries, index)
+  return index
 }
 function token(epoch: string, version: number, revision: number): string { return JSON.stringify([epoch, version, revision]) }
 function cursor(epoch: string, position: number | null): string | null { return position === null ? null : JSON.stringify([epoch, position]) }
@@ -125,7 +161,11 @@ export class RemoteSourceHistory {
     if (this.lifetime.signal.aborted) return undefined
     return this.windows.get(viewId)?.acceptedReadingPosition(version, seq)
   }
-  get retainedBytes(): number { return [...this.entries.values()].reduce((total, value) => total + size(value.entry), 0) }
+  get retainedBytes(): number {
+    let total = 0
+    for (const value of this.entries.values()) total += size(value.entry)
+    return total
+  }
   get retainedEvents(): number { return this.entries.size }
   /** An inactive warm reader owns no live subscription or native execution. */
   suspend(): void {
@@ -257,7 +297,7 @@ export class RemoteSourceHistory {
         if ((this.removed.get(entry.event.seq) ?? -1) >= page.version) continue
         const previous = this.entries.get(entry.event.seq)
         if (!previous || previous.version <= page.version) this.entries.set(entry.event.seq, {
-          entry: previous && JSON.stringify(previous.entry) === JSON.stringify(entry) ? previous.entry : entry,
+          entry: previous && (previous.entry === entry || serializedOf(previous.entry) === serializedOf(entry)) ? previous.entry : entry,
           version: page.version, used: ++this.clock,
         })
       }
@@ -334,7 +374,7 @@ export class RemoteSourceHistory {
                 this.removed.delete(entry.event.seq)
                 const resident = this.entries.get(entry.event.seq), previous = resident?.entry
                 if (resident && resident.version > change.version) return entry
-                const accepted = previous && (previous === entry || JSON.stringify(previous) === JSON.stringify(entry)) ? previous : entry
+                const accepted = previous && (previous === entry || serializedOf(previous) === serializedOf(entry)) ? previous : entry
                 if (resident || retainedUpdates.has(entry.event.seq)) {
                   this.entries.set(entry.event.seq, { entry: accepted, version: change.version, used: ++this.clock })
                 }
@@ -462,7 +502,7 @@ export class RemoteSourceHistory {
     return retained
   }
   trimCache(): void {
-    let used = [...this.entries.values()].reduce((total, value) => total + size(value.entry), 0)
+    let used = this.retainedBytes
     if (used <= this.limits.bytes && this.entries.size <= this.limits.events) return
     this.cachedOpening = undefined; this.cachedWindows.clear()
     const pinned = new Set([...this.windows.values()].flatMap(window => window.sequences()))
@@ -554,7 +594,7 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
     const published = this.publication.published
     if (this.abort.signal.aborted || !published || published.snapshot.version !== version
       || published.metadata.epoch !== this.owner.sourceEpoch) return undefined
-    const entry = published.snapshot.entries.find(entry => entry.type === 'event' && entry.event.seq === seq)
+    const entry = sourceReadingIndex(published.snapshot.entries).bySeq.get(seq)
     return entry ? { epoch: published.metadata.epoch, seq, at: entry.event.time } : undefined
   }
   cachePage(session: SourceSession): SourcePage | undefined {

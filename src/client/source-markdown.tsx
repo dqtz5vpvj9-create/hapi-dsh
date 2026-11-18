@@ -96,7 +96,7 @@ export function installSourceMarkdown(ctx: Context, client: SourceFileClient = c
                     const file = parseFileAddress(props.resourceAddress)
                     if (error) return <p role="alert">{error}</p>
                     if (!context) return <p role="status">{language.startsWith('zh') ? '正在读取源文档…' : 'Loading source document…'}</p>
-                    if (file?.scope !== 'session' || file.sessionId !== props.sessionId) return <p role="alert">{language.startsWith('zh') ? '此文档的原始会话地址不可用。' : 'This document’s original source session is unavailable.'}</p>
+                    if (file?.scope !== 'session' || file.sessionId !== props.sessionId) return <p role="alert">{language.startsWith('zh') ? '无法打开该文档：所属会话与当前窗格不一致。' : 'This document belongs to a different session. Open it in that session.'}</p>
                     if (props.content.kind !== 'text') return null
                     return <div className="hapi-source-markdown" data-document-markdown><SourceMarkdown text={props.content.text} complete={props.content.eof}
                         context={context} fileDrag={ctx.fileDrag.actions} {...(metadata?.absolutePath ? { documentPath: metadata.absolutePath } : {})} language={language}

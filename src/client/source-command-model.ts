@@ -1,7 +1,7 @@
 import type { ToolCallBlock } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 
-export const SOURCE_COMMAND_TOOLS = ['CodexBash', 'Bash', 'shell_command', 'run_shell_command', 'exec_command', 'local_shell', 'codex.commandExecution'] as const
+export const SOURCE_COMMAND_TOOLS = ['CodexBash', 'Bash', 'shell_command', 'run_shell_command', 'run_command', 'exec_command', 'local_shell', 'codex.commandExecution'] as const
 export const SOURCE_COMPACT_TOOLS = ['CodexPatch', 'apply_patch', 'codex.fileChange'] as const
 export interface CommandActionLabels { read: string; search: string; listFiles: string; agentActivity?: (kind: string) => string }
 const defaultActionLabels: CommandActionLabels = { read: 'Read', search: 'Search', listFiles: 'List files' }
@@ -35,6 +35,15 @@ function object(value: unknown): Record<string, unknown> | undefined {
 }
 function parse(raw: string): unknown {
     try { return JSON.parse(raw) } catch { return raw }
+}
+function compactText<T>(value: T): T | string {
+    if (typeof value !== 'string') return value
+    const trimmed = value.trim()
+    if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+        const decoded = parse(trimmed)
+        if (typeof decoded === 'string' && decoded !== trimmed) return decoded
+    }
+    return value
 }
 function powerShell(value: string): boolean { return /^(?:pwsh|powershell)(?:\.exe)?$/i.test(value.split(/[/\\]/).at(-1) ?? '') }
 /** Decode one quoted shell word for display only; never evaluate shell syntax. */
@@ -108,18 +117,21 @@ export function sourceCommandModel(block: ToolCallBlock, labels = defaultActionL
     const done = 'kind' in block
     const raw = done ? block.call?.argsRaw ?? '' : block.phase === 'start' ? block.argsRaw : ''
     const input = object(parse(raw))
-    const command = commandText(input?.command) ?? commandText(input?.cmd)
-        ?? commandText(block.args.text('command')) ?? commandText(block.args.text('cmd')) ?? null
+    const command = commandText(input?.command) ?? commandText(input?.cmd) ?? commandText(compactText(input?.CommandLine))
+        ?? commandText(block.args.text('command')) ?? commandText(block.args.text('cmd')) ?? commandText(compactText(block.args.text('CommandLine')))
     const description = (typeof input?.description === 'string' ? input.description : block.args.text('description'))
-        || actionDescription(input, labels)
+        || compactText(block.args.text('toolSummary')) || actionDescription(input, labels)
     const resultRaw = done ? block.content.filter(part => part.type === 'text').map(part => part.text).join('\n') : ''
     const result = object(parse(resultRaw))
-    const exitCode = typeof result?.exit_code === 'number' ? result.exit_code : typeof result?.exitCode === 'number' ? result.exitCode : null
+    const nativeOutput = block.name === 'run_command'
+        ? /^(?:Created At:[^\r\n]*\r?\n)?(?:Completed At:[^\r\n]*\r?\n)?Command exited with code (-?\d+)\.\r?\n(?:\r?\n)*Command output:[^\S\r\n]*(?:\r?\n|$)([\s\S]*)$/i.exec(resultRaw)
+        : null
+    const exitCode = typeof result?.exit_code === 'number' ? result.exit_code : typeof result?.exitCode === 'number' ? result.exitCode : nativeOutput ? Number(nativeOutput[1]) : null
     const stdout = result?.stdout ?? result?.aggregated_output ?? result?.aggregatedOutput ?? result?.output
     const stderr = result?.stderr
     const output = typeof stdout === 'string' || typeof stderr === 'string'
         ? [typeof stdout === 'string' ? stdout : '', typeof stderr === 'string' ? stderr : ''].filter(Boolean).join('\n')
-        : resultRaw
+        : nativeOutput?.[2] ?? resultRaw
     const status = !done ? block.phase === 'preparing' ? 'preparing' : 'running'
         : block.error?.code === 'interrupted' ? 'stopped'
         : block.isError || (exitCode !== null && exitCode !== 0) ? 'error' : 'done'
@@ -131,9 +143,14 @@ export function sourceToolSummary(block: ToolCallBlock): string | null {
     const done = 'kind' in block
     const raw = done ? block.call?.argsRaw ?? '' : block.phase === 'start' ? block.argsRaw : ''
     const input = object(parse(raw))
-    for (const key of ['description', 'file_path', 'path', 'pattern', 'query', 'url']) {
+    const agent = agentDescription(block.name, input)
+    if (agent) return agent
+    for (const key of ['description', 'toolSummary', 'file_path', 'path', 'Path', 'pattern', 'query', 'url']) {
         const value = input?.[key] ?? block.args.text(key)
-        if (typeof value === 'string' && value.trim()) return value
+        if (typeof value === 'string' && value.trim()) {
+            if (key === 'Path' || key === 'toolSummary' || (key === 'query' && block.name === 'search_web')) return compactText(value)
+            return value
+        }
     }
     if (Array.isArray(input?.changes)) {
         const paths = input.changes.flatMap(value => typeof object(value)?.path === 'string' ? [object(value)!.path as string] : [])
@@ -147,10 +164,10 @@ export function sourceToolSummary(block: ToolCallBlock): string | null {
 }
 
 export const SOURCE_TOOL_ALIASES: Readonly<Record<string, readonly string[]>> = {
-    bash: SOURCE_COMMAND_TOOLS, edit: [...SOURCE_COMPACT_TOOLS, 'Edit', 'MultiEdit'],
-    write: ['Write'], read: ['Read', 'read_file', 'codex.imageView'], grep: ['Grep', 'ripgrep'], glob: ['Glob'],
-    web_search: ['codex.webSearch'],
-    subagent: ['codex.subAgentActivity', 'codex.collabAgentToolCall', 'codex.dynamicToolCall', 'codex.mcpToolCall', 'codex.functionCallOutput'],
+    bash: SOURCE_COMMAND_TOOLS, edit: [...SOURCE_COMPACT_TOOLS, 'Edit', 'MultiEdit', 'edit_file'],
+    write: ['Write', 'write_file'], read: ['Read', 'read_file', 'codex.imageView'], grep: ['Grep', 'ripgrep'], glob: ['Glob'],
+    web_search: ['codex.webSearch', 'search_web'],
+    subagent: ['invoke_subagent', 'send_message', 'codex.subAgentActivity', 'codex.collabAgentToolCall', 'codex.dynamicToolCall', 'codex.mcpToolCall', 'codex.functionCallOutput'],
 }
 
 /** Additional registered views selected by native action metadata. */
@@ -159,6 +176,13 @@ export const SOURCE_TOOL_VIEW_TARGETS = [...Object.keys(SOURCE_TOOL_ALIASES), 'w
 function sourceInput(block: ToolCallBlock): Record<string, unknown> {
     const raw = 'kind' in block ? block.call?.argsRaw ?? '' : block.phase === 'start' ? block.argsRaw : ''
     return object(parse(raw)) ?? {}
+}
+
+function agentDescription(name: string, input: Record<string, unknown> | undefined): string | undefined {
+    if (!input || (name !== 'invoke_subagent' && name !== 'send_message')) return undefined
+    const fields = name === 'send_message' ? [input.Recipient] : [input.Role, input.TypeName]
+    const parts = fields.map(compactText).flatMap(value => typeof value === 'string' && value.trim() ? [value.trim()] : [])
+    return [...new Set(parts)].join(' · ') || undefined
 }
 
 function dynamicToolName(input: Record<string, unknown>): string {
@@ -286,15 +310,22 @@ export function sourceToolBlocks(block: ToolCallBlock, target: string, labels = 
     const done = 'kind' in block
     const raw = done ? block.call?.argsRaw ?? '' : block.phase === 'start' ? block.argsRaw : ''
     const parsed = parse(raw), input = object(parsed) ?? {}
+    const description = agentDescription(block.name, input)
+    if (description) return [withArguments(block, target, { ...input, description }, true)]
     if (target === 'edit' && block.name === 'codex.fileChange' && Array.isArray(input.changes)) {
         const blocks = nativeFileBlocks(block, input.changes)
         if (blocks.length) return blocks
     }
     let inputs: Record<string, unknown>[] = [input]
-    if (target === 'web_search' && block.name === 'codex.webSearch') {
+    if (block.name === 'write_file' || block.name === 'edit_file' || block.name === 'read_file') {
+        inputs = [{ ...input, ...(typeof input.Path === 'string' ? { file_path: compactText(input.Path) } : {}),
+            ...(block.name === 'write_file' && typeof input.Content === 'string' ? { content: input.Content } : {}),
+            ...(block.name === 'edit_file' ? { old_string: input.Target, new_string: input.Replacement } : {}) }]
+    }
+    if (target === 'web_search' && (block.name === 'codex.webSearch' || block.name === 'search_web')) {
         const action = object(input.action)
         const queries = Array.isArray(action?.queries) ? action.queries
-            : typeof action?.query === 'string' ? [action.query] : typeof input.query === 'string' ? [input.query] : []
+            : typeof action?.query === 'string' ? [action.query] : typeof input.query === 'string' ? [block.name === 'search_web' ? compactText(input.query) : input.query] : []
         inputs = [{ ...input, queries }]
     }
     if (target === 'web_fetch' && block.name === 'codex.webSearch') {

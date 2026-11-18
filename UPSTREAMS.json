@@ -35,13 +35,13 @@
     "repository": "https://github.com/dqtz5vpvj9-create/ds-harness-remote",
     "upstreamRepository": "https://github.com/liguobao/ds-harness-remote",
     "upstreamCommit": "f8e62202b709240452e5cc0c8924c2e67d73521c",
-    "commit": "fcb1755f904748f0fce78402a7b79820c3cd2046",
-    "version": "0.1.0-hhpi.11",
+    "commit": "ddaf319e5ee2f6157954957d6ce876d3e29c6632",
+    "version": "0.1.0-hhpi.12",
     "license": "AGPL-3.0-only",
     "package": "@dsh-remote/native-runtime",
     "sourceDirectory": "packages/native-runtime",
-    "tarball": "https://github.com/dqtz5vpvj9-create/ds-harness-remote/releases/download/hhpi-native-v0.1.0-11/dsh-remote-native-runtime-0.1.0-hhpi.11.tgz",
-    "integrity": "sha512-9MKK3LSklnCkL2WNeESq75K9RJMXBjtByeEzTu2zh3BybXWukCGah/FCTmSRHa6N9fEbiXwi7btDbwXzs6gTxw==",
-    "release": "https://github.com/dqtz5vpvj9-create/ds-harness-remote/releases/tag/hhpi-native-v0.1.0-11"
+    "tarball": "https://github.com/dqtz5vpvj9-create/ds-harness-remote/releases/download/hhpi-native-v0.1.0-12/dsh-remote-native-runtime-0.1.0-hhpi.12.tgz",
+    "integrity": "sha512-7bEz4lM8JffK2rJfcsyoN2d3oUUvyZXykV/mPIwKRvfnp5Gu+2333riHK8Pi6K5Zs0BQPohkfyyTB5XTyUUYvA==",
+    "release": "https://github.com/dqtz5vpvj9-create/ds-harness-remote/releases/tag/hhpi-native-v0.1.0-12"
   }
 }

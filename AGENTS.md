@@ -2,9 +2,14 @@
 
 ## Goal
 
-Build HHPI as a distributable remote-agent-access plugin for DSH Web. Current source paths are local ordinary DSH, officially paired remote DSH, and native Codex; other engines need their own source adapter. Preserve one cross-machine sidebar, workspace panes, official DSH Conversation, and each source's execution ownership. The package and technical identifiers remain `hapi-dsh` until an explicit rename task.
+Build HHPI as a distributable remote-agent-access plugin for DSH Web. Current source paths are local ordinary DSH, officially paired remote DSH, native Codex, and native Google Antigravity (`agy`); other engines follow the Class A / Class B adapter rules. Preserve one cross-machine sidebar, workspace panes, official DSH Conversation, and each source's execution ownership. The package and technical identifiers remain `hapi-dsh` until an explicit rename task.
 
-Runtime work follows [the current architecture](docs/architecture.md): native DSH uses its original protocol; Codex uses its original app-server and explicit source OS resource owners. HAPI runtime login, Hub APIs, observer/display execution and SessionTerminal compatibility are retired. Read old HAPI material only for offline recovery, source attribution or historical evidence. Preserve original records and exact identity aliases; do not start replacement execution to make a migration appear complete.
+**Authoritative Specification Suite (`docs/specs/`)**: Before designing features, fixing bugs, or dispatching subagents/workers, read the [HHPI Master Specification Suite](docs/specs/README.md) (`01` Topology & Federation through `10` Verification & Agent Governance; conceptual guide in [docs/learning/distributed-agent-systems-guide.md](docs/learning/distributed-agent-systems-guide.md)). All work must uphold the three core systems pillars:
+1. **Bayou / AHP State-First Write-Ahead Pure Reducer**: Reconcile authoritative `(epoch, seq)` snapshots and local optimistic `operationId` queues through a single deterministic pure reducer rather than ad-hoc imperative callbacks.
+2. **Agent VFS Capability Superset & Zero Frontend Engine Branching**: Put all engine-specific adapters and dialect normalization inside `ds-harness-remote`; `hapi-dsh` UI renders canonical VFS fields and `capabilities` flags with zero new `if (engine === ...)` branches.
+3. **Subtractive Evolution (`Net LOC < 0`)**: Convergence and extraction refactors must include an explicit Deletion List and physically remove superseded code/shims instead of wrapping legacy layers. When historical patch notes conflict with `docs/specs/`, `docs/specs/` governs.
+
+Runtime work follows [the master specs](docs/specs/README.md) and [the current architecture](docs/architecture.md): native DSH uses its original protocol; Codex uses its original app-server and explicit source OS resource owners; Antigravity uses zero-process incremental transcript reading, `fs.watch` push sync, `mtime`-validated ephemeral workers, and SSH file-token isolation. HAPI runtime login, Hub APIs, observer/display execution and SessionTerminal compatibility are retired. Read old HAPI material only for offline recovery, source attribution or historical evidence. Preserve original records and exact identity aliases; do not start replacement execution to make a migration appear complete.
 
 ## Constraints
 

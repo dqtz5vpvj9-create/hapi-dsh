@@ -22,6 +22,7 @@ type RouteStatus = { source: AppSourceRoute; status: SourceReadStatus | 'unavail
 type CatalogRows = ReturnType<WorkspaceController['getSnapshot']>['catalog']['byId']
 type ReadHead = { position: AppReadPosition; at: number }
 type CachedHead = { updatedAt: number; value: ReadHead | null }
+const UNSUPPORTED_COOLDOWN_MS = 300_000
 
 export class SourceReadSync {
     private readonly source = new Map<string, AppReadState>()
@@ -34,6 +35,8 @@ export class SourceReadSync {
     private retryAttempt = 0
     private timer: ReturnType<typeof setTimeout> | undefined
     private readonly failed = new Set<string>()
+    // At most one entry per current catalog route. Dropping a route releases its cooldown.
+    private readonly unsupported = new Map<string, { until: number; updatedAt: number | undefined }>()
     private readonly requests = new Set<AbortController>()
     private readonly lifetime = new AbortController()
     private readonly stops: Array<() => void>
@@ -90,6 +93,15 @@ export class SourceReadSync {
             else this.sourceRows.set(key, { source, ids: [row.id] })
         }
         for (const key of this.heads.keys()) if (!this.sourceRows.has(key)) this.heads.delete(key)
+        for (const key of this.unsupported.keys()) if (!this.sourceRows.has(key)) this.unsupported.delete(key)
+    }
+    private routeUpdatedAt(key: string): number | undefined {
+        let latest: number | undefined
+        for (const id of this.sourceRows.get(key)?.ids ?? []) {
+            const row = this.catalog?.[id]
+            if (row && (latest === undefined || row.updatedAt > latest)) latest = row.updatedAt
+        }
+        return latest
     }
     private route(id: string): { source: AppSourceRoute; key: string } | undefined { this.indexRoutes(); return this.rowRoutes.get(id) }
     private persistPending(): void {
@@ -272,9 +284,19 @@ export class SourceReadSync {
         try {
             this.indexRoutes()
             for (const [key, { source }] of this.sourceRows) routes.set(key, source)
-            const all = [...routes.values()]
             for (const key of this.available) if (!routes.has(key)) this.available.delete(key)
             for (const key of this.failed) if (!routes.has(key)) this.failed.delete(key)
+            const now = Date.now()
+            for (const [key, entry] of this.unsupported) {
+                const source = routes.get(key)
+                if (!source || this.pending.has(key) || entry.until <= now || entry.updatedAt !== this.routeUpdatedAt(key)) {
+                    this.unsupported.delete(key)
+                    continue
+                }
+                routes.delete(key)
+                statuses.set(key, { source, status: 'unavailable' })
+            }
+            const all = [...routes.values()]
             let failed = false
             const accept = (state: AppReadState | null, source: AppSourceRoute) => {
                 this.accept(state ?? { scope: this.options.scope, source, revision: 0, seen: null, manualUnreadAt: null, lastOperationId: null }, source)
@@ -299,6 +321,7 @@ export class SourceReadSync {
                         while (!this.lifetime.signal.aborted && !terminal) {
                             const source = sources[next++]
                             if (!source) return
+                            const key = this.key(source), updatedAt = this.routeUpdatedAt(key)
                             try {
                                 const state = remoteValue(await this.invoke(signal => this.api.appReadState({ source }, signal)))
                                 if (this.lifetime.signal.aborted) return
@@ -306,7 +329,16 @@ export class SourceReadSync {
                             } catch (failure) {
                                 if (this.lifetime.signal.aborted) return
                                 if (invocationEnded(failure) || readTransportFailure(failure)) { terminal = { error: failure }; return }
-                                failed = true; this.available.delete(this.key(source)); this.failed.add(this.key(source)); statuses.set(this.key(source), { source, status: 'error' })
+                                this.available.delete(key)
+                                const message = remoteErrorOf(failure)?.message ?? (failure instanceof Error ? failure.message : '')
+                                if (/The original Runner attention service refused the read \(404\)\./u.test(message)) {
+                                    if (this.sourceRows.has(key)) this.unsupported.set(key, { until: Date.now() + UNSUPPORTED_COOLDOWN_MS, updatedAt })
+                                    this.failed.delete(key)
+                                    routes.delete(key)
+                                    statuses.set(key, { source, status: 'unavailable' })
+                                } else {
+                                    failed = true; this.failed.add(key); statuses.set(key, { source, status: 'error' })
+                                }
                             }
                         }
                     }))
@@ -315,10 +347,13 @@ export class SourceReadSync {
                 this.setRouteStatuses([...statuses.values()]); statuses.clear()
             }
             if (this.lifetime.signal.aborted) return
+            if (statuses.size) this.setRouteStatuses([...statuses.values()])
             this.adopt(); this.status?.(failed ? 'error' : 'ready')
         } catch { if (!this.lifetime.signal.aborted) {
-            for (const route of routes.values()) { this.available.delete(this.key(route)); this.failed.add(this.key(route)) }
-            this.setRouteStatuses([...routes.values()].map(source => ({ source, status: 'error' })))
+            for (const [key, source] of routes) {
+                this.available.delete(key); this.failed.add(key); statuses.set(key, { source, status: 'error' })
+            }
+            this.setRouteStatuses([...statuses.values()])
             this.status?.('error')
         } }
         finally { this.refreshing = false }
@@ -377,7 +412,7 @@ export class SourceReadSync {
     dispose(): void {
         this.lifetime.abort(); if (this.timer !== undefined) clearTimeout(this.timer)
         for (const stop of this.stops) stop(); this.pending.clear()
-        this.heads.clear(); this.intentVersions.clear()
+        this.heads.clear(); this.unsupported.clear(); this.intentVersions.clear()
     }
 }
 /** Pinned Gateway wraps fetch failures; neither a source denial nor malformed data is a carrier outage. */

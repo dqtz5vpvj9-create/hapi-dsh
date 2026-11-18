@@ -23,7 +23,7 @@ export function classifyClientError(error: unknown): ClientErrorKind {
     const code = (error as { code?: unknown } | null)?.code
     const operation = (error as { hapiOperation?: unknown } | null)?.hapiOperation
     const text = `${typeof code === 'string' ? code : ''} ${message}`
-    if (CANCELLED.test(text)) return 'cancel'
+    if (CANCELLED.test(text) || /The original Runner attention service refused the read \(404\)/i.test(message)) return 'cancel'
     if (AUTH.test(text)) return 'auth'
     if (TRANSIENT.test(text)) return 'transient'
     // Background source reads/recovery are retried by their owners; a single
@@ -51,14 +51,22 @@ export const TRANSIENT_NOTICE_DELAY_MS = 4_000
 /** A user-facing message without internal Remote endpoint names. */
 export function noticeText(error: unknown): string {
     const message = error instanceof Error ? error.message : String(error)
-    if (/transport failure for|\/api\/|HTTP\s+\d{3}\b/i.test(message)) return classifyClientError(error) === 'auth'
-        ? '连接认证失败，请检查登录或访问权限。' : '连接暂时不可用，请稍后重试。'
     // The gateway prefixes every failure with its internal endpoint. Strip the
     // whole "client api: …" segment before any user sees it.
     const stripped = message
         .replace(/^\s*client api:\s*.*?(?::\s*)?/i, '')
         .replace(/^hapi\/[A-Za-z]+\s*(failed|was (aborted|cancelled))?:?\s*/i, '')
         .trim()
+    if (/The paired source Runner is unavailable/i.test(stripped)) return '远端节点当前离线或连接已断开，请稍后重试。'
+    if (/Source reader failed:\s*TARGET_UNAVAILABLE|The native transcript is unavailable/i.test(stripped))
+        return '无法读取会话历史，该会话可能尚未生成记录或远端已离线。'
+    if (/This source no longer permits sending/i.test(stripped)) return '当前会话暂时无法发送消息，已为你保留草稿。'
+    if (/The saved-message queue is full/i.test(stripped)) return '待发送队列已满，已为你保留草稿。'
+    if (/original remote Host is unavailable/i.test(message)) return '远程节点当前离线，请检查机器连接状态。'
+    if (/HISTORY_INCOMPLETE|not completed this record/i.test(message)) return '会话记录仍在写入中，请稍候刷新。'
+    if (/HISTORY_UNAVAILABLE|TARGET_UNAVAILABLE/i.test(message)) return '当前会话记录暂不可用，请稍后重试。'
+    if (/transport failure for|\/api\/|HTTP\s+\d{3}\b/i.test(message)) return classifyClientError(error) === 'auth'
+        ? '连接认证失败，请检查登录或访问权限。' : '连接暂时不可用，请稍后重试。'
     if (!stripped || /^(failed|failed to fetch)\.?$/i.test(stripped)) return '连接中断，正在重连…'
     return stripped
 }

@@ -4,6 +4,7 @@ import { createScope, scopeOf, MutableSessionEventSource } from '@deepseek-ai/ds
 import { confirmedNativeArchive } from './remote-operation-contracts.ts'
 import type { AgentScopeHandle, BeginSubmissionInput, Budget, HistoryFeedV1, ISessions, PendingSubmissionRetirement, ProjectionsFace, SessionBinding, SessionFace, SessionListState, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionSnapshot, SessionTarget, SubmissionHandle } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SubagentCatalogEntry } from '@deepseek-ai/dsh-subagent/client'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
 import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
@@ -56,6 +57,49 @@ function sourceError(message: string, indeterminate = false): RemoteError<'hhpi/
   return new RemoteError('hhpi/source', message, { outcome: indeterminate ? 'indeterminate' : 'rejected', sourceCode: indeterminate ? 'outcome_unknown' : 'unsupported' })
 }
 interface TrackedOperation { readonly fingerprint: string; promise?: Promise<SourceReceipt> | undefined; receipt?: SourceReceipt | undefined }
+
+export function sourceParentNativeId(session: SourceSession): string | null {
+  if (session.codex?.parentThreadId) return session.codex.parentThreadId
+  const agent = session.agent as { parentNativeId?: unknown } | undefined
+  return typeof agent?.parentNativeId === 'string' && agent.parentNativeId.length > 0 ? agent.parentNativeId : null
+}
+
+const sessionJsonCache = new WeakMap<SourceSession, string>()
+function serializedSession(session: SourceSession): string {
+  let cached = sessionJsonCache.get(session)
+  if (cached === undefined) {
+    cached = JSON.stringify(session)
+    sessionJsonCache.set(session, cached)
+  }
+  return cached
+}
+
+function sameSubagentCatalog(a: readonly SubagentCatalogEntry[] | undefined, b: readonly SubagentCatalogEntry[]): boolean {
+  return (a?.length ?? 0) === b.length && b.every((entry, index) => {
+    const prior = a?.[index]
+    return prior?.id === entry.id && prior.createdAt === entry.createdAt && prior.mode === entry.mode && prior.label === entry.label
+  })
+}
+
+function cleanRoleTitle(raw: string): string {
+  if (raw.length >= 2 && raw.startsWith('"') && raw.endsWith('"')) {
+    try {
+      const parsed: unknown = JSON.parse(raw)
+      if (typeof parsed === 'string' && parsed.trim()) return parsed.trim()
+    } catch { /* Keep malformed role text as supplied. */ }
+  }
+  return raw.trim()
+}
+
+export function sourceEffectiveTitle(session: SourceSession): string {
+  const role = (session.agent as { agentRole?: unknown } | undefined)?.agentRole
+  if (typeof role !== 'string' || !role.trim()) return session.title
+  const cleanRole = cleanRoleTitle(role.trim())
+  const title = session.title.trim()
+  if (!title || title === 'Untitled Session' || title === 'Antigravity' ||
+      (title.startsWith('"') && cleanRoleTitle(title) === cleanRole)) return cleanRole
+  return session.title
+}
 
 export class RemoteSourceSession implements SessionFace {
   readonly eventSource = new MutableSessionEventSource()
@@ -705,7 +749,7 @@ export class RemoteSessions implements ISessions {
       // The next interval retry will publish advertised source rows on success.
       if (!this.catalogChecked) { this.catalogChecked = true; this.publish() }
     })
-    this.timer = setInterval(() => { void this.refreshSources().catch(() => {}) }, 5000)
+    this.timer = setInterval(() => { void this.refreshSources().catch(() => {}) }, 15_000)
   }
   /** The caller supplies only storage selected by the authenticated bootstrap/catalog scope. */
   setReadingStorage(access: SourceReadingStorage | undefined, refresh = true): void {
@@ -899,6 +943,7 @@ export class RemoteSessions implements ISessions {
       throw sourceError('The authenticated source scope changed while resolving this conversation.')
     if (session.id !== id) throw sourceError('The source resolved a different conversation.')
     this.metadata.set(id, session)
+    this.outbox.updateSession(session)
     this.historyMetadataRevisions.set(id, ++this.historyMetadataRevision)
     this.catalogChecked = true
     this.publish()
@@ -928,12 +973,13 @@ export class RemoteSessions implements ISessions {
     const base = this.original.list.getSnapshot()
     const previous = this.list.getSnapshot()
     const ids = [...base.ids], byId = { ...base.byId }, projectionsBySession = { ...base.projectionsBySession }
-    const catalogs = new Map<string, Array<{ id: SessionId; createdAt: number; mode: 'external'; label: string }>>()
+    const catalogs = new Map<string, SubagentCatalogEntry[]>()
     for (const child of this.metadata.values()) {
-      if (!child.codex?.parentThreadId) continue
-      const parent = sourceSessionId({ ...child, nativeId: child.codex.parentThreadId })
+      const parentNativeId = sourceParentNativeId(child)
+      if (!parentNativeId) continue
+      const parent = sourceSessionId({ ...child, nativeId: parentNativeId })
       const entries = catalogs.get(parent) ?? []
-      entries.push({ id: child.id as SessionId, createdAt: child.updatedAt, mode: 'external', label: child.title })
+      entries.push({ id: child.id as SessionId, createdAt: child.updatedAt, mode: 'external', label: sourceEffectiveTitle(child) })
       catalogs.set(parent, entries)
     }
     for (const session of this.metadata.values()) {
@@ -948,14 +994,15 @@ export class RemoteSessions implements ISessions {
       // Keep unrelated external-store rows stable across a poll or one source's
       // metadata update; parent lineage remains an explicit row dependency.
       if (prior && prior.retainedBy === retainedBy && values?.hhpiArchived === archive?.archived
-        && values?.hhpiDiscovery === discovery && JSON.stringify(values.hhpiSource) === JSON.stringify(session)
-        && JSON.stringify(values.subagentCatalog ?? []) === JSON.stringify(children)) {
+        && values?.hhpiDiscovery === discovery && (values.hhpiSource === session || (values.hhpiSource !== undefined && serializedSession(values.hhpiSource) === serializedSession(session)))
+        && sameSubagentCatalog(values.subagentCatalog, children)) {
         byId[id] = prior
         projectionsBySession[id] = previous.projectionsBySession[id]!
         continue
       }
-      byId[id] = { id, title: session.title, displayTitle: session.title, cwd: session.cwd,
-        ...(session.codex?.parentThreadId ? { parentId: sourceSessionId({ ...session, nativeId: session.codex.parentThreadId }) as SessionId, origin: 'subagent' as const } : {}), running: session.status === 'running' || session.status === 'waiting',
+      const title = sourceEffectiveTitle(session), parentNativeId = sourceParentNativeId(session)
+      byId[id] = { id, title, displayTitle: title, cwd: session.cwd,
+        ...(parentNativeId ? { parentId: sourceSessionId({ ...session, nativeId: parentNativeId }) as SessionId, origin: 'subagent' as const } : {}), running: session.status === 'running' || session.status === 'waiting',
         retainedBy, blank: false, updatedAt: session.updatedAt, projectionValues: { ...(archive ? { hhpiArchived: archive.archived } : {}), hhpiSource: session, subagentCatalog: children, hhpiDiscovery: discovery } }
       projectionsBySession[id] = { values: byId[id]!.projectionValues!, state: 'ready', error: null }
     }
@@ -1003,7 +1050,7 @@ export class RemoteSessions implements ISessions {
         // History disposal clears this subscription with its accepted cache.
         const observedHistory = history
         history.subscribeSession(session => {
-          if (this.lifetime.signal.aborted || observedHistory.metadataFromCache) return
+          if (this.lifetime.signal.aborted || observedHistory.metadataFromCache || this.revokedReadingSources.has(session.id)) return
           const changed = JSON.stringify(this.metadata.get(target)) !== JSON.stringify(session)
           this.acceptedState.observe(session)
           this.metadata.set(target, session)

@@ -1,10 +1,12 @@
-/** Decorate the official assistant registration while retaining its plugin child slots. */
+/** Decorate the official conversation rows while preserving their original plugin slots. */
 import { createElement, useMemo, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PropsRuntime, PropsRenderSlots, PropsRenderFactories, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
-import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
+import type { TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-attachment/client'
-import { isSourceSessionId } from '../remote/protocol.ts'
+import { isSourceSessionId, parseSourceSessionId } from '../remote/protocol.ts'
+import { ANTIGRAVITY_CARDS_DATA, AntigravityStepCards, antigravityTurnCardsDefinition } from './antigravity-cards.tsx'
+import { sourceToolBlocks } from './source-command-model.ts'
 import { useLiveDisclosure } from './live-disclosure.ts'
 import { SourcePlanActions, proposedPlanText } from './source-plan.tsx'
 import type { SourceFileClient } from './source-workspace-provider.ts'
@@ -37,38 +39,73 @@ export function NativeQuestionHistoryActions({ ctx, sessionId, session, messageI
     })}</div>
 }
 
+type ToolProps = PropsRuntime<'conversation.chat.node', 'tool-call'>
+
+function antigravitySession(id: SessionId): boolean {
+    if (!isSourceSessionId(id)) return false
+    try { return parseSourceSessionId(id).engine === 'antigravity' } catch { return false }
+}
+
 export function installSourceTranscript(ctx: Context, client?: SourceFileClient): () => void {
-    return ctx.slots.inject('conversation.chat.node', () => {
-        let original: StoredEntry | undefined, remove: (() => void) | undefined, updating = false
-        const own = new Set<unknown>()
-        const reconcile = () => {
-            if (updating) return
-            const entry = ctx.slots.entries('conversation.chat.node').find(value => value.options.key === 'assistant-step' && !own.has(value.component))
-            if (entry === original) return
-            updating = true
-            try {
-                remove?.(); remove = undefined; original = entry
-                if (!entry) return
-                const Official = entry.component as ComponentType<OfficialProps>
-                function SourceNode(props: Props) {
-                    const source = isSourceSessionId(props.sessionId), running = props.node.data.status === 'running'
-                    const useDisclosure = useMemo(() => function useSourceDisclosure() {
-                        return useLiveDisclosure(props.useDisclosure, running)
-                    }, [props.useDisclosure, running])
-                    const plan = source && props.groupPart !== 'reasoning' ? proposedPlanText(props.node.data.blocks) : null
-                    return <>{createElement(Official, { ...props as OfficialProps, useDisclosure: source ? useDisclosure : props.useDisclosure })}
-                        {plan && !running && <SourcePlanActions key={`${props.sessionId}:${props.node.key}`} ctx={ctx} sessionId={props.sessionId} planId={props.node.key} text={plan}
-                            session={props.sessionBinding?.session as import('./remote-sessions.ts').RemoteSourceSession | undefined}/>}
-                        {source && props.groupPart !== 'reasoning' && <NativeQuestionHistoryActions ctx={ctx} sessionId={props.sessionId}
-                            session={props.sessionBinding?.session as RemoteSourceSession | undefined} messageId={props.node.data.finalNode?.messageId}/>}
-                    </>
-                }
-                own.add(SourceNode)
-                remove = ctx.slots.register({ name: 'conversation.chat.node', key: 'assistant-step', priority: (entry.options.priority ?? 0) - 1,
-                    delegate: entry }, SourceNode)
-            } finally { updating = false }
+    type TailProps = PropsRuntime<'conversation.chat.turnTail'> & TurnTailOwnerProps
+    function TurnCards(props: TailProps) {
+        const stream = props.turn.data.source(ANTIGRAVITY_CARDS_DATA)
+        const blocks = useSyncExternalStore(stream.subscribe, stream.getSnapshot)
+        return blocks?.length ? <AntigravityStepCards ctx={ctx} sessionId={props.sessionId} blocks={blocks}
+            session={props.sessionBinding?.session as RemoteSourceSession | undefined}/> : null
+    }
+    const stopDefinition = ctx.uiConversation?.events.register(antigravityTurnCardsDefinition)
+    const stopTail = ctx.slots.inject('conversation.chat.turnTail', () => ctx.slots.register({
+        name: 'conversation.chat.turnTail', id: 'hhpi.antigravity-turn-cards', order: 15,
+    }, (props: TailProps) => antigravitySession(props.sessionId) ? <TurnCards {...props}/> : null))
+    const stopNodes = ctx.slots.inject('conversation.chat.node', () => {
+        const decorate = (key: 'assistant-step' | 'tool-call', register: (entry: StoredEntry) => () => void) => {
+            let original: StoredEntry | undefined, remove: (() => void) | undefined, updating = false
+            const reconcile = () => {
+                if (updating) return
+                const entry = ctx.slots.entries('conversation.chat.node').find(value => value.options.key === key && !(original && value.delegate === original))
+                if (entry === original) return
+                updating = true
+                try {
+                    remove?.(); original = entry; remove = entry ? register(entry) : undefined
+                } finally { updating = false }
+            }
+            const stop = ctx.slots.subscribe('conversation.chat.node', reconcile); reconcile()
+            return () => { stop(); remove?.() }
         }
-        const stop = ctx.slots.subscribe('conversation.chat.node', reconcile); reconcile()
-        return () => { stop(); remove?.() }
+        const assistant = decorate('assistant-step', entry => {
+            const Official = entry.component as ComponentType<OfficialProps>
+            function SourceNode(props: Props) {
+                const source = isSourceSessionId(props.sessionId), running = props.node.data.status === 'running'
+                const useDisclosure = useMemo(() => function useSourceDisclosure() {
+                    return useLiveDisclosure(props.useDisclosure, running)
+                }, [props.useDisclosure, running])
+                const body = source && props.groupPart !== 'reasoning', blocks = props.node.data.blocks
+                const plan = body ? proposedPlanText(blocks) : null
+                const session = props.sessionBinding?.session as RemoteSourceSession | undefined
+                return <>{createElement(Official, { ...props as OfficialProps, useDisclosure: source ? useDisclosure : props.useDisclosure })}
+                    {plan && !running && <SourcePlanActions key={`${props.sessionId}:${props.node.key}`} ctx={ctx} sessionId={props.sessionId} planId={props.node.key} text={plan} session={session}/>}
+                    {body && <NativeQuestionHistoryActions ctx={ctx} sessionId={props.sessionId} session={session} messageId={props.node.data.finalNode?.messageId}/>}
+                </>
+            }
+            return ctx.slots.register({ name: 'conversation.chat.node', key: 'assistant-step', priority: (entry.options.priority ?? 0) - 1, delegate: entry }, SourceNode)
+        })
+        const tool = decorate('tool-call', entry => {
+            const Official = entry.component as ComponentType<ToolProps>
+            function SourceToolNode(props: ToolProps) {
+                const { root } = props.node.data
+                if (!antigravitySession(props.sessionId)) return <Official {...props}/>
+                // The existing DSH send_message registration wins over source aliases.
+                // Supply its native view with the AGY recipient on this source only.
+                if (root.name === 'send_message') {
+                    const adapted = sourceToolBlocks(root, 'send_message')[0] ?? root
+                    return <Official {...props} node={{ ...props.node, data: { ...props.node.data, root: adapted } }}/>
+                }
+                return <Official {...props}/>
+            }
+            return ctx.slots.register({ name: 'conversation.chat.node', key: 'tool-call', priority: (entry.options.priority ?? 0) - 1, delegate: entry }, SourceToolNode)
+        })
+        return () => { tool(); assistant() }
     })
+    return () => { stopNodes(); stopTail(); stopDefinition?.() }
 }

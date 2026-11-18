@@ -60,3 +60,15 @@ test('cancelled catalog reads do not create an unavailable status', async () => 
         accept: () => assert.fail('cancelled read must not publish'), failed: () => { failures++ } })
     await refresh.refresh(); assert.equal(failures, 0); refresh.dispose()
 })
+
+test('known Runner errors describe the user impact and unsupported attention reads stay silent', () => {
+    for (const [reason, expected] of [
+        ['The paired source Runner is unavailable', '远端节点当前离线或连接已断开，请稍后重试。'],
+        ['Source reader failed: TARGET_UNAVAILABLE', '无法读取会话历史，该会话可能尚未生成记录或远端已离线。'],
+        ['The native transcript is unavailable', '无法读取会话历史，该会话可能尚未生成记录或远端已离线。'],
+        ['This source no longer permits sending', '当前会话暂时无法发送消息，已为你保留草稿。'],
+        ['The saved-message queue is full', '待发送队列已满，已为你保留草稿。'],
+    ] as const) assert.equal(noticeText(new Error('client api: hhpi/operate failed: ' + reason)), expected)
+    assert.equal(classifyClientError(new Error('The original Runner attention service refused the read (404).')), 'cancel')
+    assert.equal(classifyClientError(new Error('The original Runner attention service refused the read (403).')), 'auth')
+})

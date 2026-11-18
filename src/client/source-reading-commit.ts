@@ -6,6 +6,7 @@ import type { AppReadPosition } from '../workspace/app-service-types.ts'
 import { isSourceSessionId } from '../remote/protocol.ts'
 import type { WorkspacePaneNavigation } from './pane-navigation.ts'
 import { resolveMountedChatForPane, subscribePaneMountedChat, type MountedChatControlV1 } from './mounted-chat-control.ts'
+import { sourceReadingIndex } from './remote-history.ts'
 
 export interface SourceReadingCommit {
     hostId: string
@@ -30,24 +31,24 @@ export class SourceReadCommits {
     dispose(): void { this.closed = true; this.listeners.clear() }
 }
 
-function bodySequence(node: ChatConversationViewNode, entries: readonly SessionEventLikeEntry[]): number | undefined {
+function bodySequence(node: ChatConversationViewNode, callSeqByCallId: ReadonlyMap<string, number>): number | undefined {
     // These are public Chat payload identities, not their fractional ordering anchors.
     const data = node.data as { seq?: number; finalNode?: { seq: number }; root?: { kind?: string; seq?: number; callId: string } }
     if (node.kind === 'assistant-step') return data.finalNode?.seq
     if (node.kind === 'user' || node.kind === 'steering' || node.kind === 'context' || node.kind === 'turn-trigger') return data.seq
     if (node.kind !== 'tool-call' || !data.root) return undefined
     if (data.root.kind === 'tool-result') return data.root.seq
-    const call = entries.find(entry => entry.type === 'event' && entry.event.type === 'tool/call' && entry.event.data.callId === data.root!.callId)
-    return call?.event.seq
+    return callSeqByCallId.get(data.root.callId)
 }
 
 /** Source identity must be backed by an actual event in this reader's accepted window. */
 export function sourceReadingPosition(binding: SessionBinding, node: ChatConversationViewNode,
     entries: readonly SessionEventLikeEntry[], version?: string | null): { position: AppReadPosition; at: number } | undefined {
     if (node.visibility !== 'visible') return undefined
-    const seq = bodySequence(node, entries)
+    const index = sourceReadingIndex(entries)
+    const seq = bodySequence(node, index.callSeqByCallId)
     if (seq === undefined || !Number.isSafeInteger(seq) || seq < 0) return undefined
-    const entry = entries.find(entry => entry.type === 'event' && entry.event.seq === seq)
+    const entry = index.bySeq.get(seq)
     if (!entry || !Number.isSafeInteger(entry.event.time) || entry.event.time < 0) return undefined
     if (!isSourceSessionId(binding.sessionId)) return { position: { kind: 'dsh', seq }, at: entry.event.time }
     const source = binding.session as typeof binding.session & {
@@ -88,22 +89,22 @@ export function bindSourceReadingCommits(ctx: Context, target: HTMLElement, refe
         const port = target.querySelector<HTMLElement>('[data-conversation-scroll]')
         if (!port || port.clientHeight <= 0 || port.clientWidth <= 0) return
         const box = port.getBoundingClientRect()
+        const top = Math.max(0, box.top), bottom = Math.min(window.innerHeight, box.bottom)
+        const left = Math.max(0, box.left), right = Math.min(window.innerWidth, box.right)
         // DOM rows prove that content, rather than a pre-read or catalog entry,
         // reached this viewport. Position remains owned by the official reader.
-        const rows = [...port.querySelectorAll<HTMLElement>('[data-chat-node-key]')]
+        const rows = port.querySelectorAll<HTMLElement>('[data-chat-node-key]')
         let greatest: { position: AppReadPosition; at: number } | undefined
-        for (const row of rows) {
-            if (row.closest('[hidden],[aria-hidden="true"],[data-turn-process-hidden="true"]') || !row.getClientRects().length
-                || window.getComputedStyle(row).visibility !== 'visible') continue
-            const rect = row.getBoundingClientRect()
-            if (rect.height <= 0 || rect.width <= 0 || rect.bottom <= Math.max(0, box.top)
-                || rect.top >= Math.min(window.innerHeight, box.bottom) || rect.right <= Math.max(0, box.left)
-                || rect.left >= Math.min(window.innerWidth, box.right)) continue
+        for (let i = rows.length - 1; i >= 0; i--) {
+            const row = rows[i]!
             const key = row.dataset.chatNodeKey, node = key && snapshot.nodes.get(key)
-            if (!node || control.renderedNode(node.key) !== node) continue
+            if (!node || node.visibility !== 'visible' || control.renderedNode(node.key) !== node) continue
             const read = sourceReadingPosition(binding, node, entries, view?.version)
-            if (!read) continue
-            if (!greatest || read.position.seq > greatest.position.seq) greatest = read
+            if (!read || (greatest && read.position.seq <= greatest.position.seq)) continue
+            if (row.closest('[hidden],[aria-hidden="true"],[data-turn-process-hidden="true"]')) continue
+            const rect = row.getBoundingClientRect()
+            if (rect.height <= 0 || rect.width <= 0 || rect.bottom <= top || rect.top >= bottom || rect.right <= left || rect.left >= right) continue
+            if (window.getComputedStyle(row).visibility === 'visible') greatest = read
         }
         if (greatest) {
             const identity = JSON.stringify([greatest.position, greatest.at])

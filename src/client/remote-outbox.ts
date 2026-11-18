@@ -194,7 +194,7 @@ export class RemoteOutbox {
     this.kick()
   }
   updateSession(session: SourceSession): void {
-    if (!this.sessions.has(session.id)) return
+    if (this.disposed || !this.ready) return
     this.sessions.set(session.id, session); this.kick()
   }
   view(sessionId: string): SourceDeliveryStore {

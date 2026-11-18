@@ -71,10 +71,15 @@ function fixture(t: TestContext, options: { hostId?: string; paneId?: string; fo
             facts.renderRevision += 1
         }
     }
-    const append = (event: SessionEventLikeEntry) => { entries.push(event); assembler.append(event); assembler.flush(); events.set({ ...events.getSnapshot(), revision: events.getSnapshot().revision + 1 }); render() }
+    const append = (event: SessionEventLikeEntry) => {
+        assembler.append(event); assembler.flush()
+        const previous = events.getSnapshot()
+        events.set({ ...previous, entries: [...previous.entries, event], revision: previous.revision + 1, change: { kind: 'append', entries: [event] } })
+        render()
+    }
     const commit = (event: SessionEvent) => { append({ type: 'event', event }); return event }
     const user = (text = 'original source body') => commit(native.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text }] }), { surfaceOp: 'append' }))
-    return { binding, reference, navigation, native, commits, facts, entries, target, port, rendered, append, commit, user, mount,
+    return { binding, reference, navigation, native, commits, facts, target, port, rendered, append, commit, user, mount,
         frame() { const pending = [...frames.values()]; frames.clear(); for (const callback of pending) callback(0) },
         notify() { for (const listener of [...notices]) listener() },
         visible(value: string) { visibility = value; document.dispatchEvent(new window.Event('visibilitychange')) },
@@ -136,6 +141,45 @@ test('an anchored viewport records its greatest actually visible body position, 
     const f = fixture(t); f.user('top body'); const last = f.user('last visible body')
     f.facts.following = false; f.facts.anchor = { key: f.port.firstElementChild!.getAttribute('data-chat-node-key')!, top: 20 }
     f.frame(); assert.equal(f.commits.length, 1); assert.equal(f.commits[0]!.position.seq, last.seq)
+})
+
+test('bottom-up sampling skips a hidden or offscreen tool call and measures no row older than the visible call', t => {
+    const f = fixture(t)
+    f.commit(f.native.append('turn/start', { turn: 1 }))
+    f.commit(f.native.append('step/start', { turn: 1, step: 1 }))
+    f.user('older message')
+    const call = (id: string) => f.commit(f.native.append('tool/call', {
+        turn: 1, step: 1, callId: ToolCallId(id), name: 'fixture_tool', arguments: '{}',
+    }))
+    const first = call('first-call'), second = call('second-call')
+    const rows = [...f.port.querySelectorAll<HTMLElement>('[data-chat-node-key]')]
+    const kind = (row: HTMLElement) => f.rendered.getSnapshot().nodes.get(row.dataset.chatNodeKey!)?.kind
+    const older = rows.find(row => kind(row) === 'user')!
+    const calls = rows.filter(row => kind(row) === 'tool-call')
+    assert.equal(calls.length, 2)
+    const visible = calls[0]!, bottom = calls[1]!
+    f.port.replaceChildren(older, visible, bottom)
+    const olderAncestorCheck = t.mock.method(older, 'closest')
+    const olderBounds = t.mock.method(older, 'getBoundingClientRect')
+    const visibleBounds = t.mock.method(visible, 'getBoundingClientRect')
+    const styles = t.mock.method(f.port.ownerDocument.defaultView!, 'getComputedStyle')
+
+    bottom.style.visibility = 'hidden'
+    f.frame()
+    assert.deepEqual(styles.mock.calls.map(call => call.arguments[0]), [bottom, visible])
+    bottom.style.visibility = 'visible'
+    f.notify(); f.frame()
+    bottom.getBoundingClientRect = () => ({ top: 500, bottom: 600, left: 0, right: 800, width: 800, height: 100 }) as DOMRect
+    styles.mock.resetCalls()
+    f.notify(); f.frame()
+
+    assert.deepEqual(f.commits.map(commit => [commit.position.seq, commit.at]), [
+        [first.seq, first.time], [second.seq, second.time], [first.seq, first.time],
+    ])
+    assert.deepEqual(styles.mock.calls.map(call => call.arguments[0]), [visible], 'offscreen rows need no style query')
+    assert.equal(visibleBounds.mock.callCount(), 2)
+    assert.equal(olderAncestorCheck.mock.callCount(), 0)
+    assert.equal(olderBounds.mock.callCount(), 0)
 })
 
 test('warm Assistant and tool-result rows commit original event identities rather than fractional anchors', t => {

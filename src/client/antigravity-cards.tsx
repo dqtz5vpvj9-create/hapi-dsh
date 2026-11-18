@@ -1,0 +1,216 @@
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import type { Context } from '@deepseek-ai/cordis'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { AssistantBlock, ConversationMatch, ConversationNodeDefinition } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
+import { Button, MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { isAbsoluteWorkspacePath, sessionFileAddress, workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
+import { sourceIsOffline } from '../shared/source-connectivity.ts'
+import { randomId } from './random-id.ts'
+import type { RemoteSourceSession } from './remote-sessions.ts'
+import { sourceMarkdownLabels } from './source-markdown.tsx'
+
+type Artifact = { kind: 'artifact'; callId: string; path: string; summary: string; text?: string; excerpt: boolean }
+type Question = { kind: 'question'; callId: string; index: number; question: string; options: string[]; multi: boolean }
+type Card = Artifact | Question
+const brainDocument = /[/\\]\.gemini[/\\]antigravity-cli[/\\]brain[/\\][^/\\]+[/\\][^/\\]+\.md$/i
+const noUpdates = () => () => {}, noMetadata = () => undefined
+const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
+
+export function cardTool(name: string): boolean {
+    return name === 'write_file' || name === 'edit_file' || name === 'ask_question'
+}
+
+export const ANTIGRAVITY_CARDS_DATA = 'hhpi-antigravity-cards'
+declare module '@deepseek-ai/dsh-client-ui-conversation/client' {
+    interface ConversationTurnDataMap { 'hhpi-antigravity-cards': readonly AssistantBlock[] }
+}
+
+function collectTurnCalls(state: readonly AssistantBlock[], { event }: ConversationMatch): readonly AssistantBlock[] {
+    let blocks: AssistantBlock[] | undefined
+    function add(callId: string, name: string, argsRaw: string) {
+        if (!cardTool(name)) return
+        const current = blocks ?? state
+        const index = current.findIndex(block => block.kind === 'tool-call' && block.callId === callId)
+        const previous = current[index]
+        if (previous?.kind === 'tool-call' && previous.name === name && previous.argsRaw === argsRaw) return
+        blocks ??= [...state]
+        blocks[index < 0 ? blocks.length : index] = { kind: 'tool-call', callId, name, argsRaw }
+    }
+    if (event.type === 'tool/call') {
+        const { callId, name, arguments: argsRaw } = event.data
+        add(callId, name, argsRaw)
+    } else if (event.type === 'assistant/message') {
+        for (const block of event.data.message.content) {
+            if (block.type === 'tool-call') add(block.id, block.name, block.arguments)
+        }
+    }
+    return blocks ?? state
+}
+
+export const antigravityTurnCardsDefinition: ConversationNodeDefinition<readonly AssistantBlock[]> = {
+    kind: ANTIGRAVITY_CARDS_DATA,
+    match(event) {
+        if (event.type === 'tool/call' && cardTool(event.data.name)
+            || event.type === 'assistant/message' && event.data.message.content.some(b => b.type === 'tool-call' && cardTool(b.name))) {
+            return { id: String(event.data.turn), role: 'start' }
+        }
+        return null
+    },
+    start(_context, match) { return collectTurnCalls([], match) },
+    update(context, match) { return collectTurnCalls(context.state, match) },
+    buildLocationData(context, scope, previous) {
+        if (scope !== 'turn') return null
+        const value = context.state ?? context.matches.reduce(collectTurnCalls, [] as readonly AssistantBlock[])
+        if (!value.length) return null
+        if (previous?.kind === 'turn' && previous.key === ANTIGRAVITY_CARDS_DATA && previous.value === value) return previous
+        return { kind: 'turn', turn: Number(context.id), key: ANTIGRAVITY_CARDS_DATA, value }
+    },
+}
+
+function unwrapCompactValue(value: unknown, prefix: '"' | '{' | '['): unknown {
+    if (typeof value !== 'string') return value
+    const trimmed = value.trim()
+    if (!trimmed.startsWith(prefix) || (prefix === '"' && !trimmed.endsWith('"'))) return value
+    try { return JSON.parse(trimmed) } catch { return value }
+}
+
+function stepCards(blocks: readonly AssistantBlock[]): Card[] {
+    const cards = new Map<string, Card>()
+    for (const block of blocks) {
+        if (block.kind !== 'tool-call' || !cardTool(block.name)) continue
+        let args: unknown
+        try { args = JSON.parse(block.argsRaw) } catch { continue }
+        if (!record(args)) continue
+        if (block.name === 'ask_question') {
+            const questions = unwrapCompactValue(args.questions, '[')
+            if (!Array.isArray(questions)) continue
+            questions.forEach((item: unknown, index: number) => {
+                if (!record(item) || typeof item.question !== 'string' || !item.question.trim()) return
+                const options = Array.isArray(item.options) ? item.options.filter((option): option is string => typeof option === 'string' && !!option.trim()) : []
+                cards.set(JSON.stringify([block.callId, index]), { kind: 'question', callId: block.callId, index,
+                    question: item.question, options: [...new Set(options)], multi: item.is_multi_select === true })
+            })
+            continue
+        }
+        const path = unwrapCompactValue(args.Path, '"')
+        if (typeof path !== 'string' || !path.trim()) continue
+        const previous = cards.get(path)
+        const meta = unwrapCompactValue(args.ArtifactMetadata, '{')
+        if (!record(meta) && !brainDocument.test(path) && previous?.kind !== 'artifact') continue
+        const summary = record(meta) && typeof meta.Summary === 'string' ? meta.Summary : previous?.kind === 'artifact' ? previous.summary : ''
+        const excerpt = block.name === 'edit_file'
+        const content = unwrapCompactValue(excerpt ? args.Replacement : args.Content, '"')
+        cards.set(path, { kind: 'artifact', callId: block.callId, path, summary, excerpt, ...(typeof content === 'string' ? { text: content } : {}) })
+    }
+    return [...cards.values()]
+}
+
+function insideWorkspace(path: string, cwd?: string): boolean {
+    if (!cwd || !isAbsoluteWorkspacePath(cwd) || path.split(/[/\\]/).includes('..') || /[\u0000-\u001f]/.test(path)) return false
+    const windows = /^(?:[a-z]:[/\\]|[/\\]{2})/i.test(cwd)
+    const normalize = (value: string) => windows ? value.replaceAll('\\', '/').toLowerCase() : value
+    if (!isAbsoluteWorkspacePath(path)) return !/^(?:[a-z]:|\\)/i.test(path)
+    return normalize(path).startsWith(normalize(cwd).replace(/\/+$/, '') + '/')
+}
+
+function ArtifactCard({ card, sessionId, ctx, cwd, language }: {
+    card: Artifact; sessionId: SessionId; ctx: Context; cwd: string | undefined; language: string
+}) {
+    const [preview, setPreview] = useState(false), [error, setError] = useState('')
+    const zh = language.startsWith('zh'), title = workspaceTitleOf(card.path)
+    return <section className="hhpi-agy-artifact-card" aria-label={title}>
+        <header><small>{zh ? '文档产物' : 'Artifact'}</small><strong>{title}</strong></header>
+        {card.summary && <p>{card.summary}</p>}
+        <div className="hhpi-agy-card-actions">
+            <Button size="sm" variant="outline" disabled={card.text === undefined} onClick={() => setPreview(true)}>{zh ? '预览文档' : 'Preview'}</Button>
+            <Button size="sm" variant="ghost" onClick={async () => {
+                try { await navigator.clipboard.writeText(card.path); setError('') }
+                catch { setError(zh ? '复制失败，请手动复制路径。' : 'Copy failed. Copy the path manually.') }
+            }}>{zh ? '复制路径' : 'Copy path'}</Button>
+            {insideWorkspace(card.path, cwd) && <Button size="sm" variant="ghost" onClick={() => ctx.sidebarRight.openResourceIn(sessionId, sessionFileAddress(sessionId, card.path))}>
+                {zh ? '在侧栏打开' : 'Open in sidebar'}</Button>}
+        </div>
+        {error && <p role="alert">{error} <code>{card.path}</code></p>}
+        {preview && <Modal open onClose={() => setPreview(false)} title={title} closeLabel={zh ? '关闭' : 'Close'}
+            contentClassName="hhpi-agy-preview" {...(card.excerpt ? { description: zh ? '本次编辑的替换内容' : 'Replacement from this edit' } : {})}>
+            <MarkdownText text={card.text ?? ''} labels={sourceMarkdownLabels(language)} />
+        </Modal>}
+    </section>
+}
+
+// All pane bindings of one native session share its metadata owner. Keep the
+// admission through row virtualization and through a tool-to-reply handoff.
+type Answer = { choices: readonly string[]; waitingFor?: string; rejected?: boolean; error?: string }
+const answers = new WeakMap<RemoteSourceSession['metadata'], Map<string, SnapshotStore<Answer | null>>>()
+function questionAnswer(owner: RemoteSourceSession['metadata'] | undefined, key: string) {
+    if (!owner) return undefined
+    let questions = answers.get(owner)
+    if (!questions) { questions = new Map(); answers.set(owner, questions) }
+    let answer = questions.get(key)
+    if (!answer) { answer = createSnapshotStore<Answer | null>(null); questions.set(key, answer) }
+    return answer
+}
+
+function QuestionCard({ card, session, sessionId, questionKey, canSend, zh }: {
+    card: Question; session: RemoteSourceSession | undefined; sessionId: SessionId; questionKey: string; canSend: boolean; zh: boolean
+}) {
+    const [selection, select] = useState<string[]>([]), [reply, setReply] = useState('')
+    const owner = session?.metadata
+    const answer = useMemo(() => questionAnswer(owner, questionKey), [owner, questionKey])
+    const attempt = useSyncExternalStore(answer?.subscribe ?? noUpdates, answer?.getSnapshot ?? noMetadata)
+    // An uncertain transport receipt can settle after this row moves to another pane.
+    useEffect(() => {
+        const deliveries = session?.deliveries
+        if (!answer || !attempt?.waitingFor || !deliveries) return
+        const reconcile = () => {
+            if (answer.getSnapshot() !== attempt) return
+            const entry = deliveries.getSnapshot().find(item => item.operation.operationId === attempt.waitingFor)
+            if (entry?.state === 'rejected') answer.set({ choices: attempt.choices, rejected: true, error: entry.message })
+            else if (!entry || entry.state === 'accepted' || entry.state === 'owner-accepted') answer.set({ choices: attempt.choices })
+        }
+        const stop = deliveries.subscribe(reconcile)
+        reconcile()
+        return stop
+    }, [session, answer, attempt])
+    const submitted = attempt && !attempt.rejected ? attempt : undefined
+    const disabled = !canSend || !!submitted
+    const send = async (choices: string[]) => {
+        const previous = answer?.getSnapshot()
+        if (!session || !canSend || !answer || (previous && !previous.rejected) || !choices.length) return
+        answer.set({ choices })
+        try {
+            const operationId = randomId()
+            const receipt = await session.operate({ sessionId, operationId, kind: 'send', text: choices.join(', ') })
+            if (receipt.status === 'indeterminate') answer.set({ choices, waitingFor: operationId, error: receipt.message })
+            if (receipt.status === 'rejected') answer.set({ choices, rejected: true, error: receipt.message })
+        } catch (cause) { answer.set({ choices, rejected: true, error: cause instanceof Error ? cause.message : String(cause) }) }
+    }
+    return <section className="hhpi-agy-question-card" aria-label={card.question}>
+        <strong>{card.question}</strong>
+        <div className="hhpi-agy-card-actions">{card.options.map(option => <Button key={option} size="sm" variant="outline"
+            aria-pressed={(submitted?.choices ?? selection).includes(option)} disabled={disabled} onClick={() => {
+                if (card.multi) select(previous => previous.includes(option) ? previous.filter(value => value !== option) : [...previous, option])
+                else { select([option]); void send([option]) }
+            }}>{option}</Button>)}</div>
+        {!card.options.length && <input aria-label={card.question} value={submitted?.choices[0] ?? reply} disabled={disabled} onChange={event => setReply(event.target.value)}/>}
+        {(card.multi || !card.options.length) && <Button size="sm" variant="primary" disabled={disabled || !(card.options.length ? selection.length : reply.trim())}
+            onClick={() => void send(card.options.length ? selection : [reply.trim()])}>{zh ? '发送回答' : 'Send answer'}</Button>}
+        {attempt?.error && <p role="alert">{attempt.error}</p>}
+    </section>
+}
+
+export function AntigravityStepCards({ ctx, sessionId, session, blocks, toolCallId }: {
+    ctx: Context; sessionId: SessionId; session?: RemoteSourceSession | undefined; blocks: readonly AssistantBlock[]; toolCallId?: string
+}) {
+    const cards = useMemo(() => stepCards(blocks), [blocks])
+    const language = useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active)
+    const metadata = useSyncExternalStore(session?.metadata.subscribe ?? noUpdates, session?.metadata.getSnapshot ?? noMetadata)
+    const canSend = metadata?.id === sessionId && metadata.capabilities.send && !sourceIsOffline(metadata)
+    return <>{cards.filter(card => toolCallId === undefined || toolCallId === card.callId).map(card => {
+        if (card.kind === 'artifact') return <ArtifactCard key={card.path} card={card} ctx={ctx} sessionId={sessionId}
+            cwd={metadata?.id === sessionId ? metadata.cwd : undefined} language={language}/>
+        const key = JSON.stringify([sessionId, card.callId, card.index, card.question, card.options, card.multi])
+        return <QuestionCard key={key} questionKey={key} card={card} session={session} sessionId={sessionId} canSend={canSend} zh={language.startsWith('zh')}/>
+    })}</>
+}

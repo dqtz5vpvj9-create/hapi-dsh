@@ -138,6 +138,12 @@ html,body {overscroll-behavior-y:none}
 .hapi-engine {font:var(--hapi-font-small);line-height:1.3;padding:1px 4px;border-radius:3px;background:var(--hapi-muted);color:var(--hapi-secondary);flex:0 0 auto}.hapi-engine-codex {color:var(--hapi-accent);background:color-mix(in srgb,var(--hapi-accent) 10%,transparent)}
 .hapi-session-menu {margin-top:5px;opacity:0}.hapi-session-row:hover>.hapi-session-menu,.hapi-session-row:focus-within>.hapi-session-menu,.hapi-session-menu[open] {opacity:1}.hapi-session-menu .hapi-menu-content {z-index:60}
 .hapi-ellipsis {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hapi-archived-toggle {display:flex;align-items:center;gap:6px;padding:5px 4px;font:var(--hapi-font-small);color:var(--hapi-secondary);cursor:pointer}.hapi-archived-toggle>input {accent-color:var(--hapi-accent)}
+.hapi-session-quick-actions {display:none}
+@media (hover:hover) and (pointer:fine) {
+ .hapi-session-row:is(:hover,:focus-within) .hapi-session-title {padding-inline-end:74px}
+ .hapi-session-row:is(:hover,:focus-within)>.hapi-session-quick-actions {position:absolute;inset-inline-end:25px;top:4px;z-index:2;display:flex;align-items:center;padding:1px;border-radius:4px;background:var(--hapi-bg);box-shadow:-8px 0 8px var(--hapi-hover),0 0 0 1px var(--hapi-border)}
+ .hapi-session-quick-actions>.hapi-icon-button {width:24px;height:24px;padding:4px}
+}
 .hapi-session-rail {display:flex;flex-direction:column;align-items:center;gap:6px;padding:10px 0;color:var(--hapi-secondary)}.hapi-session-rail>span {font:var(--hapi-font-small)}
 .hapi-dialog {width:min(420px,calc(100vw - 36px));max-height:80vh;overflow:auto;box-sizing:border-box;border:1px solid var(--hapi-border);border-radius:var(--dsw-radius-md,12px);padding:16px;background:var(--hapi-bg);box-shadow:0 15px 70px #0004;color:var(--hapi-fg);font:var(--hapi-font-body)}
 .hapi-dialog:has(.hhpi-source-create) {width:min(480px,calc(100vw - 36px))}
@@ -175,6 +181,12 @@ html,body {overscroll-behavior-y:none}
 .hhpi-plan-actions {display:flex;flex-direction:column;gap:8px;margin-top:10px;padding-top:10px;border-top:1px solid var(--dsw-alias-border-l2,#d8dedf)}
 .hhpi-plan-actions>div {display:flex;flex-wrap:wrap;gap:8px}
 .hhpi-plan-actions>p {margin:0}
+.hhpi-agy-artifact-card,.hhpi-agy-question-card {display:grid;justify-items:start;gap:8px;min-width:0;margin-block:8px;padding:12px;border:1px solid var(--hapi-border);border-radius:8px;overflow-wrap:anywhere}
+.hhpi-agy-artifact-card header,.hhpi-agy-card-actions {display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.hhpi-agy-artifact-card small {background:var(--hapi-muted);color:var(--hapi-secondary);border-radius:4px;padding:2px 5px;font:var(--hapi-font-small)}
+.hhpi-agy-artifact-card p,.hhpi-agy-question-card p {margin:0}
+.hhpi-agy-question-card button[aria-pressed=true] {color:var(--hapi-accent);box-shadow:inset 0 0 0 1px currentColor}
+.hhpi-agy-preview {overflow:auto;max-height:70vh;overflow-wrap:anywhere}
 [data-hhpi-tool-detail] pre {padding:10px 12px;border-radius:8px;background:var(--dsw-alias-bg-layer-2,#f6f7f8);border:1px solid var(--dsw-alias-border-l2,#d8dedf);font:12px/1.55 var(--ds-font-family-code,ui-monospace,monospace)}
 @media(pointer:coarse) {.hhpi-approval-actions>button {min-height:44px}}
 .hapi-shortcuts {font:var(--hapi-font-chrome)}.hapi-shortcuts>div {display:flex;align-items:center;gap:16px;margin:9px 0}.hapi-shortcuts dt {width:82px;flex:0 0 auto}.hapi-shortcuts dd {margin:0}.hapi-shortcuts kbd {background:var(--hapi-muted);border:1px solid var(--hapi-border);border-radius:4px;padding:3px 7px;font:11px ui-monospace,monospace}
@@ -361,12 +373,16 @@ html,body {overscroll-behavior-y:none}
 .hapi-directory-create:hover {background:var(--hapi-hover)}
 .hapi-sidebar-scope {display:flex;flex-wrap:wrap;align-items:center;gap:4px;flex:none;min-width:0;padding:2px 0 8px}
 .hapi-sidebar-scope>select,.hapi-sidebar-scope>button {min-height:32px;border:0;border-radius:6px;padding:4px 6px;font:var(--hapi-font-small);color:var(--hapi-secondary);background:transparent;cursor:pointer}
-.hapi-sidebar-scope>select {flex:1;max-width:70%;color:var(--hapi-fg);min-width:0}
+.hapi-sidebar-scope>select {flex:1;max-width:70%;color:var(--hapi-fg);min-width:6em}
 .hapi-sidebar-scope>select option {background:var(--hapi-bg);color:var(--hapi-fg)}
 .hapi-sidebar-scope>button {display:flex;flex:none;align-items:center;gap:6px;white-space:nowrap}
 .hapi-sidebar-scope>select:hover,.hapi-sidebar-scope>button:hover {background:var(--hapi-hover)}
 .hapi-sidebar-scope>button[aria-pressed=true] {color:var(--hapi-accent);background:var(--hapi-hover)}
 .hapi-sidebar-scope>.hapi-mark-all-read {font-size:11px;padding-inline:5px}
+.hapi-sidebar-mode-switch {display:inline-flex;flex:none;align-items:center;background:var(--hapi-muted);padding:2px;border-radius:6px}
+.hapi-sidebar-mode-switch>button {border:0;border-radius:4px;padding:3px 7px;min-height:24px;color:var(--hapi-secondary);background:transparent;font:var(--hapi-font-small);cursor:pointer}
+.hapi-sidebar-mode-switch>button[aria-pressed=true] {background:var(--hapi-bg);color:var(--hapi-fg);box-shadow:0 0 0 1px var(--hapi-border)}
+.hapi-sidebar-mode-switch>button:focus-visible {outline:2px solid var(--hapi-accent);outline-offset:-2px}
 .hapi-engine-pills {display:flex;flex:0 0 100%;gap:4px;min-width:0;max-width:100%;overflow-x:auto;overscroll-behavior-x:contain;scrollbar-width:thin;padding:2px 0}
 .hapi-engine-pills>button {flex:none;min-height:26px;border:1px solid var(--hapi-border);border-radius:999px;padding:3px 9px;background:transparent;color:var(--hapi-secondary);font:var(--hapi-font-small);white-space:nowrap;cursor:pointer}
 .hapi-engine-pills>button:hover {background:var(--hapi-hover);color:var(--hapi-fg)}
@@ -380,7 +396,7 @@ html,body {overscroll-behavior-y:none}
 .hapi-session-picker .hapi-search {background:var(--hapi-muted);border:1px solid var(--hapi-border);border-radius:9px;padding:0 10px;min-height:44px}
 .hapi-session-picker .hapi-search input {min-width:0;min-height:42px;background:transparent}
 .hapi-session-picker .hapi-sidebar-scope {border-bottom:1px solid var(--hapi-border)}
-.hapi-session-picker .hapi-sidebar-scope>select,.hapi-session-picker .hapi-sidebar-scope>button {min-height:44px;font-size:13px}
+.hapi-session-picker .hapi-sidebar-scope>select,.hapi-session-picker .hapi-sidebar-scope>button,.hapi-session-picker .hapi-sidebar-mode-switch>button {min-height:44px;font-size:13px}
 .hapi-session-picker .hapi-session-row {border-radius:0;border-bottom:1px solid var(--hapi-border)}
 .hapi-session-picker .hapi-session-open {padding:14px 4px 14px 6px}
 .hapi-session-picker .hapi-session-meta {font-size:12px;padding-top:5px}

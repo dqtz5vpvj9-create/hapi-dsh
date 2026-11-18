@@ -31,6 +31,20 @@ function history(id: string): SourceEntry[] {
     source: { kind: 'user-rpc', rpcId: id }, content: [{ type: 'text', text: 'Saved text' }] } } }] as SourceEntry[]
 }
 
+test('a new session can send its first message after an empty catalog', { timeout: 3000 }, async t => {
+  const calls: SourceOperation[] = []
+  const outbox = new RemoteOutbox(async value => { calls.push(value); return accepted(value) })
+  t.after(() => outbox.dispose())
+  outbox.setStorage({ storage: new BrowserStorage(), scope: 'new-session' })
+  outbox.acceptCatalog([])
+  outbox.updateSession(metadata)
+  const request = operation('new-session-first-message')
+  outbox.enqueue(request)
+  outbox.start(request.operationId)
+  await when(outbox.view(metadata.id), () => outbox.get(request.operationId)?.state === 'accepted')
+  assert.deepEqual(calls, [request])
+})
+
 test('a large image-only message survives reload through the transactional payload without filling the text journal', { timeout: 5000 }, async t => {
   const storage = new BrowserStorage(), access = { storage, scope: 'large-image' }, calls: SourceOperation[] = []
   const set = storage.setItem.bind(storage)
@@ -230,6 +244,30 @@ before(async () => {
   const module = { exports: {} as { RemoteSessions: typeof RemoteSessions } }
   new Function('require', 'module', 'exports', output.outputFiles[0]!.text)(require, module, module.exports)
   Sessions = module.exports.RemoteSessions
+})
+
+test('resolving a deep link dispatches its queued message after the first authenticated catalog', { timeout: 3000 }, async t => {
+  const access = { storage: new BrowserStorage(), scope: 'resolved-source' }
+  const saved = operation('first-message')
+  const journal = new RemoteOutbox(async () => assert.fail('The scope has not been admitted'))
+  journal.setStorage(access); journal.enqueue(saved); journal.start(saved.operationId)
+  journal.updateSession(metadata); journal.dispose()
+
+  const ctx = new Context(), called = Promise.withResolvers<SourceOperation>()
+  let catalogs = 0
+  const api = {
+    catalog: async () => { catalogs++; return { ok: true, value: { protocol: 1, storageScope: access.scope, legacyHapi: false, sources: [], sessions: [] } } },
+    resolve: async () => ({ ok: true, value: metadata }),
+    operate: async (request: SourceOperation) => { called.resolve(request); return { ok: true, value: accepted(request) } },
+  } as unknown as HhpiRemoteApi
+  const original = { list: { getSnapshot: () => ({ ids: [], byId: {}, projectionsBySession: {}, phase: 'ready' }), subscribe: () => () => {} },
+    refresh: async () => {} } as unknown as ISessions
+  const sessions = new Sessions(ctx, original, api, access)
+  t.after(async () => { sessions.dispose(); await ctx.fiber.dispose() })
+  await sessions.refresh()
+  await sessions.resolveSession(metadata.id as SessionId, new AbortController().signal)
+  assert.deepEqual(await called.promise, saved)
+  assert.equal(catalogs, 1)
 })
 
 test('public source Session accepts locally while offline, preserves quota-failed drafts, and completes delivery after its Pane closes', { timeout: 3000 }, async t => {
