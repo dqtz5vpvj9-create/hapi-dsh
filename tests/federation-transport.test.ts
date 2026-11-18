@@ -369,7 +369,7 @@ test('a Runner whose runtime identity differs is rejected before any business fr
     const secondId = 'fixture-machine-b';
     const secondToken = await addPairing(fixture.credentialsFile, secondId, 'Second workstation');
     const config = createRunnerConfig(fixture.base, { id: secondId, name: 'Second workstation', token: secondToken });
-    const identity = { ...runtimeIdentity({ dshVersion: DSH_VERSION }), upstreamCommit: 'f'.repeat(40) };
+    const identity = { ...runtimeIdentity({ dshVersion: DSH_VERSION }), upstreamVersion: '0.0.0-incompatible' };
     const runner = new RunnerClient({ config, origin: fixture.origin,
         authenticatedUrl: (local) => `${local}/?token=fixture-launch`, identity });
     const forwardedBefore = fixture.upstreamHeaders.length;

@@ -85,11 +85,11 @@ test('doctor fails when a live Host identity differs from the active release', a
         let result = await runDoctor(harness)
         assert.equal(check(result, 'release-identity').status, 'pass')
 
-        await writeFile(runtimeFile, JSON.stringify({ role: 'host', pid: process.pid, startedAt: new Date().toISOString(), busySessions: 0, identity: { ...identity, upstreamCommit: 'f'.repeat(40) } }))
+        await writeFile(runtimeFile, JSON.stringify({ role: 'host', pid: process.pid, startedAt: new Date().toISOString(), busySessions: 0, identity: { ...identity, upstreamVersion: '0.0.0-mismatch' } }))
         result = await runDoctor(harness)
         const mismatch = check(result, 'release-identity')
         assert.equal(mismatch.status, 'fail')
-        assert.match(mismatch.detail, /upstreamCommit/)
+        assert.match(mismatch.detail, /upstreamVersion/)
         assert.equal(result.ok, false)
         assert.ok(!JSON.stringify(result).includes(harness.dshHome))
     } finally {
@@ -116,7 +116,7 @@ test('doctor reports Host and Runner identity drift recorded in one DSH home', a
         assert.equal(check(result, 'host-runner-identity').status, 'pass')
 
         const driftedManifest = structuredClone(manifest)
-        driftedManifest.release.extRelease = '0.2.2-rc.1.ext.drifted'
+        driftedManifest.release.upstreamVersion = '0.0.0-drifted'
         driftedManifest.releaseId = release.computeReleaseId(driftedManifest)
         state = await release.readBundleState(harness.dshHome)
         state = release.commitActivation(state, 'hapi-runner', {
@@ -128,7 +128,7 @@ test('doctor reports Host and Runner identity drift recorded in one DSH home', a
         result = await runDoctor(harness)
         const drift = check(result, 'host-runner-identity')
         assert.equal(drift.status, 'fail')
-        assert.match(drift.detail, /extRelease/)
+        assert.match(drift.detail, /upstreamVersion/)
         assert.equal(result.ok, false)
     } finally {
         await rm(harness.root, { recursive: true, force: true })

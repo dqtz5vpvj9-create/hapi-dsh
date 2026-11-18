@@ -485,8 +485,8 @@ export class FederationHub {
                     application.status = frame.status;
                 } else if (frame.type === 'data' && frame.lane === 'response') {
                     if (application.status === undefined) throw new Error('The source application sent bytes before response headers.');
-                    if (application.bytes + Buffer.byteLength(frame.data, 'base64') > APPLICATION_MAX_BYTES) throw new Error('The source attention response exceeded 1 MiB.');
-                    const data = Buffer.from(frame.data, 'base64'); application.bytes += data.length; application.chunks.push(data);
+                    if (application.bytes + frame.data.byteLength > APPLICATION_MAX_BYTES) throw new Error('The source attention response exceeded 1 MiB.');
+                    application.bytes += frame.data.byteLength; application.chunks.push(frame.data);
                 } else if (frame.type === 'http-end' && frame.lane === 'response') {
                     if (application.status === undefined) throw new Error('The source application ended without response headers.');
                     const channel = this.removeApplication(frame.id)!;
@@ -516,7 +516,7 @@ export class FederationHub {
         } else if (frame.type === 'data' && frame.lane === 'response' && http) {
             http.timer.refresh();
             if (!http.response.headersSent) throw new Error('Runner sent body before response headers');
-            const chunk = Buffer.from(frame.data, 'base64');
+            const chunk = frame.data;
             if (http.cacheKey && http.cacheChunks) {
                 const nextBytes = (http.cacheBytes ?? 0) + chunk.length;
                 if (nextBytes <= PLUGIN_CACHE_MAX_ENTRY_BYTES) { http.cacheChunks.push(chunk); http.cacheBytes = nextBytes; }
@@ -547,7 +547,7 @@ export class FederationHub {
         } else if (frame.type === 'data' && frame.lane === 'socket' && socket) {
             const browser = socket.socket;
             if (browser?.readyState === WebSocket.OPEN) await new Promise<void>((resolve, reject) => {
-                browser.send(Buffer.from(frame.data, 'base64'), { binary: frame.binary === true }, (error) => error ? reject(error) : resolve());
+                browser.send(frame.data, { binary: frame.binary === true }, (error) => error ? reject(error) : resolve());
             });
         } else if (frame.type === 'ws-close' && socket) {
             if (socket.socket) socket.socket.close(safeSocketClose(frame.code), frame.reason);

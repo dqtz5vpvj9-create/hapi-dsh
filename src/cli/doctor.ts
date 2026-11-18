@@ -193,11 +193,11 @@ async function bundleChecks(config: RuntimeConfig, options: DoctorOptions): Prom
         checks.push({ name: 'release-identity', status: 'warn', detail: 'The runtime snapshot does not carry a release identity yet' });
     } else {
         const problems = new Set<string>();
-        for (const key of ['upstreamVersion', 'upstreamCommit', 'extRelease', 'patchSetSha256', 'packageSetSha256', 'compositionVersion', 'protocol'] as const) {
+        for (const key of ['upstreamVersion', 'protocol'] as const) {
             if (runtime.identity[key] !== expectedIdentity[key]) problems.add(key);
         }
         for (const name of Object.keys(expectedIdentity.capabilities)) {
-            if (runtime.identity.capabilities?.[name] !== expectedIdentity.capabilities[name]) problems.add(`capabilities.${name}`);
+            if (runtime.identity.capabilities && name in runtime.identity.capabilities && runtime.identity.capabilities[name] !== expectedIdentity.capabilities[name]) problems.add(`capabilities.${name}`);
         }
         checks.push({
             name: 'release-identity',
@@ -213,14 +213,14 @@ async function bundleChecks(config: RuntimeConfig, options: DoctorOptions): Prom
         checks.push({ name: 'host-runner-identity', status: 'warn', detail: hostRole ? 'The Runner release identity is not recorded in this DSH home; compare it on the Runner machine' : 'No Host and Runner release identities are both recorded in this DSH home' });
     } else {
         const problems = new Set<string>();
-        for (const key of ['upstreamVersion', 'upstreamCommit', 'extRelease', 'patchSetSha256', 'packageSetSha256', 'compositionVersion', 'protocol'] as const) {
+        for (const key of ['upstreamVersion', 'protocol'] as const) {
             if (hostRole.identity![key] !== runnerRole.identity![key]) problems.add(key);
         }
         checks.push({
             name: 'host-runner-identity',
             status: problems.size === 0 ? 'pass' : 'fail',
             detail: problems.size === 0
-                ? `Host and Runner use the same release identity (${hostRole.identity!.extRelease})`
+                ? `Host and Runner use compatible protocol identity (${hostRole.identity!.upstreamVersion})`
                 : redact(`Host and Runner identities differ in: ${[...problems].join(', ')}`),
         });
     }

@@ -143,3 +143,15 @@ test('retaining one source updates only its lease row while real lineage and sou
   assert.equal(changed.byId[peer.id as SessionId]!.projectionValues!.hhpiSource!.status, 'offline')
   assert.equal(changed.byId[peer.id as SessionId]!.projectionValues!.hhpiSource!.capabilities.send, false)
 })
+
+test('online catalog refresh clears stale offline connection state without resurrecting reconnect banners', async t => {
+  const a = source('acp-session'), f = await fixture(t, [a], true)
+  const ref = f.sessions.retain(a.id as SessionId, { source: 'hapiWorkspace' }); t.after(() => ref.release())
+  await ref.ready
+  f.connection(false); f.advertise([])
+  await f.sessions.refresh()
+  assert.equal(ref.binding.session.metadata.getSnapshot().connection?.state, 'offline')
+  f.connection(true); f.advertise([{ ...a }])
+  await f.sessions.refresh()
+  assert.notEqual(ref.binding.session.metadata.getSnapshot().connection?.state, 'offline', 'an online advertised session must not retain stale offline connection metadata')
+})

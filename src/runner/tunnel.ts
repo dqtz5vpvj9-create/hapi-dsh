@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import WebSocket, { type RawData } from 'ws';
-import { MAX_FRAME_BYTES, parseFrame, type DataLane, type FederationFrame } from './protocol.ts';
+import { MAX_FRAME_BYTES, encodeDataFrame, parseDataFrame, parseFrame, type DataLane, type FederationFrame } from './protocol.ts';
 
 export function bytes(data: RawData): Buffer {
     return Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data instanceof ArrayBuffer ? new Uint8Array(data) : data);
@@ -15,10 +15,11 @@ export class Tunnel {
 
     constructor(readonly socket: WebSocket, private readonly receive: (frame: FederationFrame) => Promise<void> | void, private readonly ended: () => void) {
         socket.on('message', (data, binary) => {
-            if (binary) { this.close(1002); return; }
             let frame: FederationFrame;
-            try { frame = parseFrame(bytes(data).toString('utf8')); }
-            catch { this.close(1002); return; }
+            try {
+                const buf = bytes(data);
+                frame = binary ? parseDataFrame(buf) : parseFrame(buf.toString('utf8'));
+            } catch { this.close(1002); return; }
             if (frame.type === 'ack') {
                 const waiter = this.pending.get(frame.ticket);
                 if (waiter) { clearTimeout(waiter.timer); this.pending.delete(frame.ticket); waiter.resolve(); }
@@ -43,6 +44,14 @@ export class Tunnel {
 
     async send(frame: FederationFrame): Promise<void> {
         if (!this.isOpen) throw new Error('Runner connection is unavailable');
+        if (frame.type === 'data') {
+            const payload = encodeDataFrame(frame);
+            if (payload.byteLength > MAX_FRAME_BYTES || this.socket.bufferedAmount > MAX_FRAME_BYTES) {
+                throw new Error('Runner transport buffer limit exceeded');
+            }
+            await new Promise<void>((resolve, reject) => this.socket.send(payload, { binary: true }, (error) => error ? reject(error) : resolve()));
+            return;
+        }
         const text = JSON.stringify(frame);
         if (Buffer.byteLength(text) > MAX_FRAME_BYTES || this.socket.bufferedAmount > MAX_FRAME_BYTES) {
             throw new Error('Runner transport buffer limit exceeded');
@@ -61,8 +70,7 @@ export class Tunnel {
         }, 60_000);
         timer.unref();
         this.pending.set(ticket, { resolve: settle, reject, timer });
-        // Attach the rejection observer before send can yield to a physical disconnect.
-        const delivery = this.send({ type: 'data', id, lane, data: data.toString('base64'), ticket, ...(binary === undefined ? {} : { binary }) });
+        const delivery = this.send({ type: 'data', id, lane, data, ticket, ...(binary === undefined ? {} : { binary }) });
         try { await Promise.all([delivery, acknowledged]); }
         finally { clearTimeout(timer); this.pending.delete(ticket); }
     }

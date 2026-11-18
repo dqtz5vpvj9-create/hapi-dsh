@@ -1,19 +1,20 @@
-import { createHash } from 'node:crypto';
-import { readFile, readdir } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { readFile, readdir, stat } from 'node:fs/promises';
 
-/** Source identity shared by full builds and client-only development rebuilds. */
+/** Lightweight build stamp without reading source bytes or SHA256-hashing lockfiles. */
 export async function buildIdentity() {
-    const fingerprint = createHash('sha256');
-    async function includeSources(directory) {
-        for (const name of (await readdir(directory, { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-            const path = `${directory}/${name.name}`;
-            if (name.isDirectory()) await includeSources(path);
-            else if (name.isFile()) { fingerprint.update(path); fingerprint.update(await readFile(path)); }
+    const pkg = JSON.parse(await readFile('package.json', 'utf8'));
+    let latestMs = 0;
+    async function walkMtime(directory) {
+        for (const entry of await readdir(directory, { withFileTypes: true })) {
+            const path = `${directory}/${entry.name}`;
+            if (entry.isDirectory()) await walkMtime(path);
+            else if (entry.isFile()) latestMs = Math.max(latestMs, Math.trunc((await stat(path)).mtimeMs));
         }
     }
-    await includeSources('src'); await includeSources('config');
-    for (const path of ['package.json', 'package-lock.json', 'scripts/build.mjs', 'scripts/build-identity.mjs', 'scripts/client-bundle.mjs']) {
-        fingerprint.update(path); fingerprint.update(await readFile(path));
-    }
-    return JSON.stringify(fingerprint.digest('hex'));
+    await walkMtime('src');
+    await walkMtime('config');
+    let rev = 'local';
+    try { rev = execFileSync('git', ['rev-parse', '--short=10', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim() || 'local'; } catch {}
+    return JSON.stringify(`${pkg.version}-${rev}-${latestMs.toString(36)}`);
 }

@@ -24,11 +24,13 @@ export class RemoteSessionState {
   }
   hint(session: SourceSession): SourceSession {
     const previous = this.sessions.get(session.id)
-    const accepted = previous && this.authoritative.has(session.id) ? { ...session, ...previous, ...((session.connection ?? previous.connection) ? { connection: session.connection ?? previous.connection } : {}), updatedAt: Math.max(previous.updatedAt, session.updatedAt),
+    const connection = session.connection ?? (session.status !== 'offline' && previous?.connection?.state === 'offline' ? undefined : previous?.connection)
+    const accepted = previous && this.authoritative.has(session.id) ? { ...session, ...previous, ...(connection ? { connection } : {}), updatedAt: Math.max(previous.updatedAt, session.updatedAt),
       status: previous.status === 'offline' && !previous.activeTurnId && !previous.pendingRequests.length ? session.status : previous.status, activeTurnId: previous.activeTurnId, pendingRequests: previous.pendingRequests,
       capabilities: Object.fromEntries(Object.entries(previous.capabilities).map(([key, value]) =>
         [key, value && session.capabilities[key as keyof SourceSession['capabilities']]])) as unknown as SourceSession['capabilities'],
     } : session
+    if (!connection && 'connection' in accepted) delete accepted.connection
     this.sessions.set(session.id, accepted); return accepted
   }
   forget(id: string): void { this.sessions.delete(id); this.authoritative.delete(id) }
