@@ -35,7 +35,7 @@ const expectedHostBuildId = host ? JSON.parse(await buildIdentity()) : undefined
 if (host) { await assertIdle(); run('systemctl', ['--user', 'restart', 'hapi-dsh-host.service']) }
 let ready = false
 let verification
-for (let attempt = 0; attempt < 45; attempt++) {
+for (let attempt = 0; attempt < 180; attempt++) {
     try {
         verification = await verifyDeploymentBuild({ launch, headers, localClient, expectedHostBuildId })
         if (verification.ready) { ready = true; break }
@@ -43,8 +43,8 @@ for (let attempt = 0; attempt < 45; attempt++) {
         if (error instanceof DeploymentBuildMismatch) throw error
         // The display Host may still be starting.
     }
-    if (attempt % 5 === 0) process.stdout.write('Waiting for the display Host HTTP endpoint…\n')
-    await new Promise(resolve => setTimeout(resolve, 2_000))
+    if (attempt % 20 === 0) process.stdout.write('Waiting for the display Host HTTP endpoint…\n')
+    await new Promise(resolve => setTimeout(resolve, 250))
 }
 if (!ready) throw new Error('Build finished, but the HTTP endpoint did not become ready; inspect the service log')
 // HTTP readiness cannot detect an authority-bound cookie lost by a WS proxy.

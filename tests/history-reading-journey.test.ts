@@ -72,3 +72,29 @@ test('two current reading occurrences keep independent historical windows over o
   assert.notEqual(h.pane.binding, other.binding)
   assert.equal(h.pane.binding.sessionId, other.binding.sessionId)
 })
+
+test('a resident turn selection survives a superseded around response in the official reader', { timeout: 8000 }, async t => {
+  const h = await readingJourney(t)
+  const resident = h.seq(30, 'question'), historical = h.seq(2, 'question')
+  const turns = h.session.turnDirectory.getSnapshot()
+  assert.ok(turns.some(turn => turn.anchorSeq === resident && turn.title === 'Question 30'))
+  const initial = h.snapshot()
+  const started = Promise.withResolvers<void>(), released = Promise.withResolvers<void>()
+  const api = h.remote.api, read = api.read.bind(api)
+  t.mock.method(api, 'read', async (...args: Parameters<typeof read>) => {
+    const reply = await read(...args)
+    if (args[0].around === historical) { started.resolve(); await released.promise }
+    return reply
+  })
+  const first = h.session.loadThrough(historical)
+  try {
+    await started.promise
+    const requests = h.calls.length
+    await h.session.loadThrough(resident)
+    assert.equal(h.calls.length, requests, 'a published body row needs no second source read')
+  } finally { released.resolve() }
+  await assert.rejects(first, { name: 'AbortError' })
+  await new Promise(resolve => setImmediate(resolve))
+  assert.equal(h.snapshot().version, initial.version)
+  assert.ok(h.body().includes('Question 30'))
+})

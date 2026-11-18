@@ -22,6 +22,7 @@ import type { WorkspacePaneNavigation } from '../pane-navigation.ts'
 import { WorkspacePaneProvider } from './pane-context.tsx'
 import { installSharedRightbar } from './shared-rightbar.tsx'
 import { installSourceWindowNavigation } from './source-window-navigation.tsx'
+import { SourceTurnTimeline } from '../source-transcript.tsx'
 import { bindPaneReading } from '../reading-view.ts'
 import { bindRemotePaneReading } from '../remote-reading.ts'
 import { bindSourceReadingCommits, type SourceReadingCommitListener } from '../source-reading-commit.ts'
@@ -616,6 +617,8 @@ const SessionOccurrence = memo(function SessionOccurrence({ ctx, entry, candidat
                         {renderSlot('hapi.workspace.shared-rightbar', {})}
                     </SessionProvider>
                 </div>}
+                {entry.phase === 'ready' && isSourceSessionId(entry.reference.sessionId) &&
+                    <SourceTurnTimeline ctx={ctx} reference={entry.reference} owner={entry.target}/>}
             </ViewFrame>
         </ViewBoundary>
         </PreparationContext.Provider>

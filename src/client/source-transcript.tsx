@@ -16,6 +16,18 @@ import type { RemoteSourceSession } from './remote-sessions.ts'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type {} from '@deepseek-ai/dsh-client-ui-tool/client'
 
+import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { RemotePaneSession } from './remote-reading-session.ts'
+import { TurnTimelineScrubber } from './turn-timeline-scrubber.tsx'
+
+/** The displayed occurrence owns both the committed source window and the mounted Chat. */
+export function SourceTurnTimeline({ ctx, reference, owner }: { ctx: Context; reference: SessionReference; owner: HTMLElement }) {
+    const language = useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active)
+    const session = reference.binding.session as RemotePaneSession
+    return session.turnDirectory && session.readingView ? <TurnTimelineScrubber session={session} owner={owner}
+        language={language} t={ctx.locale.bind('hapiWorkspace')}/> : null
+}
+
 type Props = PropsRuntime<'conversation.chat.node', 'assistant-step'> & PropsRenderFactories
 type OfficialProps = Props
     & Pick<PropsRenderSlots<'conversation.chat.reasoning.body' | 'conversation.chat.message.images'>, 'renderSlot'>

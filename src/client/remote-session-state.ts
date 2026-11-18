@@ -1,6 +1,17 @@
 /** Versioned source observations; directory hints never establish active execution facts. */
 import type { SourceChanges, SourceEntry, SourcePage, SourceSession } from '../remote/protocol.ts'
 
+/** A dependency in one page can be an ordinary body row in another. */
+export function mergedContext(pages: readonly { entries: readonly { event: { seq: number } }[]; context: Iterable<number> }[]): Set<number> {
+  const sources = pages.map(page => ({ entries: page.entries, context: new Set(page.context) }))
+  const result = new Set(sources.flatMap(page => [...page.context]))
+  for (const page of sources) {
+    if (!result.size) break
+    for (const { event } of page.entries) if (!page.context.has(event.seq)) result.delete(event.seq)
+  }
+  return result
+}
+
 export class RemoteSessionState {
   private readonly journal: Array<{ change: SourceChanges; bytes: number }> = []
   private snapshots = 0
@@ -72,7 +83,7 @@ export class RemoteSessionState {
     const entries = new Map<number, SourceEntry>()
     for (const page of normalized) for (const entry of page.entries) entries.set(entry.event.seq, entry)
     return { ...last, before: first.before, hasBefore: first.hasBefore,
-      entries: [...entries.values()].sort((a, b) => a.event.seq - b.event.seq), context: [...new Set(normalized.flatMap(page => page.context))] }
+      entries: [...entries.values()].sort((a, b) => a.event.seq - b.event.seq), context: [...mergedContext(normalized)] }
   }
   private stale(): Error { return Object.assign(new Error('The recovery journal no longer covers this page. A fresh baseline is required.'), { code: 'STALE_VERSION' }) }
 }

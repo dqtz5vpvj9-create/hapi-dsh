@@ -3,10 +3,13 @@ import type { Budget, HistoryDeltaV1, HistoryFeedV1, HistoryReadV1, HistorySnaps
 import type { SourceChanges, SourceChangesRequest, SourceEntry, SourcePage, SourceReadRequest, SourceSession } from '../remote/protocol.ts'
 import { sourceRetentionPlan } from './source-window-retention.ts'
 import { RemoteRecovery } from './remote-recovery.ts'
-import { RemoteSessionState } from './remote-session-state.ts'
+import { SourceTurnDirectory, type SourceTurnSummary } from './source-turn-summaries.ts'
+import { RemoteSessionState, mergedContext } from './remote-session-state.ts'
 import { HistoryPublication, type PublishedWindow } from './history-publication.ts'
 import { boundedSourceRead, recoverableSourceRead, revokedSourceRead, sourceReadFailureCode, waitForSourceReadRecovery } from './remote-read-recovery.ts'
 import type { SourceReadingCache, SourceReadingCheckpoint } from './remote-reading-cache.ts'
+
+export type { SourceTurnSummary } from './source-turn-summaries.ts'
 
 export interface RemoteHistoryTransport {
   read(request: SourceReadRequest, signal?: AbortSignal): Promise<SourcePage>
@@ -85,7 +88,7 @@ function parseCursor(value: string, epoch: string): number {
   return parsed[1] as number
 }
 interface CachedPage { readonly page: Omit<SourcePage, 'entries'>; readonly seqs: readonly number[]; used: number }
-interface CachedEntry { entry: SourceEntry; version: number; used: number }
+interface CachedEntry { entry: SourceEntry; body: boolean; version: number; used: number }
 interface PendingRead { promise: Promise<HistorySnapshotV1>; abort: AbortController; users: number; settled: boolean }
 interface PendingPage { promise: Promise<SourcePage>; abort: AbortController; users: number; settled: boolean }
 interface WindowMetadata { epoch: string; navigation: number; context: readonly number[]; budget: Budget }
@@ -99,6 +102,7 @@ export class RemoteSourceHistory {
   private generation = 0
   private metadataVersion = -1
   private readonly entries = new Map<number, CachedEntry>()
+  readonly turnDirectory = new SourceTurnDirectory(() => this.entries.values())
   private readonly removed = new Map<number, number>()
   private readonly pages = new Map<string, CachedPage>()
   private readonly reads = new Map<string, PendingPage>()
@@ -130,9 +134,15 @@ export class RemoteSourceHistory {
     this.epoch = saved.epoch; this.version = saved.version; this.lastSession = saved.session; this.metadataVersion = saved.version
     this.cachedOpening = saved.head
     for (const window of saved.windows) this.cachedWindows.set(window.viewId, window.page)
-    for (const page of [saved.head, ...saved.windows.map(window => window.page)]) for (const entry of page.entries) {
-      const prior = this.entries.get(entry.event.seq)
-      if (!prior || prior.version <= page.version) this.entries.set(entry.event.seq, { entry, version: page.version, used: ++this.clock })
+    for (const page of [saved.head, ...saved.windows.map(window => window.page)]) {
+      this.turnDirectory.accept(page)
+      const context = new Set(page.context)
+      for (const entry of page.entries) {
+        const prior = this.entries.get(entry.event.seq)
+        const body = Boolean(prior?.body) || !context.has(entry.event.seq)
+        if (!prior || prior.version <= page.version) this.entries.set(entry.event.seq, { entry, body, version: page.version, used: ++this.clock })
+        else prior.body = body
+      }
     }
   }
   subscribeSession(listener: (session: SourceSession) => void): () => void {
@@ -160,6 +170,11 @@ export class RemoteSourceHistory {
   acceptedReadingPosition(viewId: string, version: string, seq: number): AcceptedReadingPosition | undefined {
     if (this.lifetime.signal.aborted) return undefined
     return this.windows.get(viewId)?.acceptedReadingPosition(version, seq)
+  }
+  isWindowBodySeq(viewId: string, version: string, seq: number): boolean {
+    const record = this.windows.get(viewId)?.publication.published
+    return !!record && record.metadata.epoch === this.epoch && record.snapshot.version === version
+      && !record.metadata.context.includes(seq) && sourceReadingIndex(record.snapshot.entries).bySeq.has(seq)
   }
   get retainedBytes(): number {
     let total = 0
@@ -213,7 +228,7 @@ export class RemoteSourceHistory {
     const baseline = this.windows.size === 0 && (!this.connection || this.connection.signal.aborted)
     if (baseline) { this.connection?.abort(); this.connection = undefined }
     const saved = intent.kind === 'latest' ? this.cachedOpening : [...this.cachedWindows.values(), ...(this.cachedOpening ? [this.cachedOpening] : [])]
-      .find(page => page.entries.some(entry => entry.event.seq === intent.seq))
+      .find(page => !page.context.includes(intent.seq) && page.entries.some(entry => entry.event.seq === intent.seq))
     try {
       const page = await this.fetchPage({ sessionId: this.sessionId, limit: PAGE_EVENTS,
         ...(intent.kind === 'around' ? { around: intent.seq } : {}) }, baseline, true, signal, Boolean(saved))
@@ -281,9 +296,13 @@ export class RemoteSourceHistory {
       if (!this.epoch || baseline) {
         if (this.epoch === page.epoch && page.version < this.version) throw new RemoteHistoryError('STALE_VERSION', 'The source returned an older opening baseline.')
         if (this.epoch && (page.epoch !== this.epoch || page.version !== this.version)) {
-          if (page.epoch !== this.epoch) this.cache?.remove(this.sessionId)
+          if (page.epoch !== this.epoch) {
+            this.cache?.remove(this.sessionId)
+            this.entries.clear()
+            this.turnDirectory.reset()
+          }
           ++this.generation
-          this.pages.clear(); if (page.epoch !== this.epoch) this.entries.clear(); this.removed.clear(); this.metadataVersion = -1; this.cachedOpening = undefined; this.cachedWindows.clear()
+          this.pages.clear(); this.removed.clear(); this.metadataVersion = -1; this.cachedOpening = undefined; this.cachedWindows.clear()
         }
         if (this.windows.size === 0) { this.entries.clear(); this.pages.clear() }
         this.epoch = page.epoch; this.version = page.version; this.connectionError = undefined
@@ -293,17 +312,21 @@ export class RemoteSourceHistory {
         const present = new Set<number>(page.entries.map(entry => entry.event.seq))
         for (const seq of this.entries.keys()) if (seq >= page.before && !present.has(seq)) this.entries.delete(seq)
       }
+      this.turnDirectory.accept(received)
+      const context = new Set(page.context)
       for (const entry of page.entries) {
         if ((this.removed.get(entry.event.seq) ?? -1) >= page.version) continue
         const previous = this.entries.get(entry.event.seq)
         if (!previous || previous.version <= page.version) this.entries.set(entry.event.seq, {
           entry: previous && (previous.entry === entry || serializedOf(previous.entry) === serializedOf(entry)) ? previous.entry : entry,
-          version: page.version, used: ++this.clock,
+          body: Boolean(previous?.body) || !context.has(entry.event.seq), version: page.version, used: ++this.clock,
         })
       }
+      this.turnDirectory.invalidate()
       this.acceptSession(page.session, page.version)
       this.notifyEntries(page.entries.flatMap(entry => { const value = this.entries.get(entry.event.seq); return value ? [value.entry] : [] }))
-      const { entries: _entries, ...metadata } = page
+      // Keep one directory per source, independent of the number of cached page cursors.
+      const { entries: _entries, turns: _turns, ...metadata } = page as SourcePage & { turns?: SourceTurnSummary[] }
       this.pages.set(this.key({ ...request, epoch: page.epoch }), { page: metadata,
         seqs: page.entries.filter(entry => this.entries.has(entry.event.seq)).map(entry => entry.event.seq), used: ++this.clock })
       if (request.before === undefined && request.after === undefined && request.around === undefined) {
@@ -355,10 +378,15 @@ export class RemoteSourceHistory {
                 ++this.generation
                 this.accepted.reset()
                 this.epoch = change.epoch; this.version = change.version; this.metadataVersion = -1
+                this.turnDirectory.reset()
                 if (replaced) this.entries.clear()
                 this.pages.clear(); this.removed.clear(); this.cachedOpening = undefined; this.cachedWindows.clear()
-                for (const entry of change.upserts) if (this.entries.has(entry.event.seq)) this.entries.set(entry.event.seq, { entry, version: change.version, used: ++this.clock })
+                for (const entry of change.upserts) {
+                  const resident = this.entries.get(entry.event.seq)
+                  if (resident) this.entries.set(entry.event.seq, { ...resident, entry, version: change.version, used: ++this.clock })
+                }
                 this.acceptSession(change.session, change.version)
+                this.turnDirectory.invalidate()
                 this.notifyEntries(change.upserts)
                 for (const window of this.windows.values()) void window.recover().catch(error => { window.fail(error) })
                 this.notifyVersion(); continue
@@ -376,12 +404,13 @@ export class RemoteSourceHistory {
                 if (resident && resident.version > change.version) return entry
                 const accepted = previous && (previous === entry || serializedOf(previous) === serializedOf(entry)) ? previous : entry
                 if (resident || retainedUpdates.has(entry.event.seq)) {
-                  this.entries.set(entry.event.seq, { entry: accepted, version: change.version, used: ++this.clock })
+                  this.entries.set(entry.event.seq, { entry: accepted, body: resident?.body ?? true, version: change.version, used: ++this.clock })
                 }
                 return accepted
               })
               this.accepted.record(change)
               this.version = change.version; this.acceptSession(change.session, change.version)
+              if (change.removed.length || acceptedUpserts.length) this.turnDirectory.invalidate()
               this.notifyEntries(acceptedUpserts)
               if (this.cachedOpening?.epoch === change.epoch && this.cachedOpening.version <= change.version) {
                 const head = this.cachedOpening, seqs = head.entries.map(entry => entry.event.seq)
@@ -475,6 +504,7 @@ export class RemoteSourceHistory {
   discardReconciledEntries(previous: readonly number[], page: SourcePage): void {
     const present = new Set<number>(page.entries.map(entry => entry.event.seq))
     for (const seq of previous) if (!present.has(seq)) this.entries.delete(seq)
+    this.turnDirectory.invalidate()
   }
   currentEntries(seqs: readonly number[]): SessionEventLikeEntry[] {
     return seqs.flatMap(seq => { const value = this.entries.get(seq); if (!value) return []; value.used = ++this.clock; return [value.entry] })
@@ -511,6 +541,7 @@ export class RemoteSourceHistory {
       if (used <= this.limits.bytes && this.entries.size <= this.limits.events) break
       this.entries.delete(seq); used -= size(value.entry)
     }
+    this.turnDirectory.invalidate()
     for (const [key, page] of this.pages) if (page.seqs.some(seq => !this.entries.has(seq))) this.pages.delete(key)
   }
   release(window: RemoteHistoryWindow): void {
@@ -537,7 +568,7 @@ export class RemoteSourceHistory {
     if (this.releaseTimer !== undefined) clearTimeout(this.releaseTimer)
     ++this.generation; this.lifetime.abort(); this.connection?.abort(); this.connection = undefined
     for (const window of [...this.windows.values()]) window.release()
-    this.entries.clear(); this.pages.clear(); this.removed.clear(); this.observers.clear(); this.entryObservers.clear(); this.notifyVersion()
+    this.entries.clear(); this.turnDirectory.reset(); this.pages.clear(); this.removed.clear(); this.observers.clear(); this.entryObservers.clear(); this.notifyVersion()
   }
 }
 
@@ -668,8 +699,7 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
       throw new RemoteHistoryError('CAPACITY_EXCEEDED', 'This source page and its dependencies exceed the reading admission budget.')
     }
     let entries = entriesBySeq(extending ? [...this.state.entries, ...page.entries] : page.entries)
-    const nextContext = new Set(extending ? [...this.context, ...page.context] : page.context)
-    for (const entry of page.entries) if (!page.context.includes(entry.event.seq)) nextContext.delete(entry.event.seq)
+    const nextContext = extending ? mergedContext([{ entries: this.state.entries, context: this.context }, page]) : new Set(page.context)
     let hasBefore = request.kind === 'after' ? this.state.hasBefore : page.hasBefore
     let hasAfter = request.kind === 'before' ? this.state.hasAfter : page.hasAfter
     let before = request.kind === 'after' && this.state.before ? parseCursor(this.state.before, epoch) : page.before

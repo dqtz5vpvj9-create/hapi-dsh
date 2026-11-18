@@ -130,15 +130,15 @@ export async function main(args = process.argv.slice(2), root = path.resolve(fil
         { name: 'node', files: plan.node, args: ['--import', 'tsx', '--test', '--test-isolation=none',
           `--test-reporter=${pathToFileURL(path.join(root, 'scripts/test-suite.mjs')).href}`, ...plan.node] },
         { name: 'experience', files: plan.experience, args: [path.join(root, 'node_modules/vitest/vitest.mjs'), 'run', '--config', 'vitest.config.ts', ...plan.experience] },
-      ]
-      for (const phase of phases) {
-        if (!phase.files.length) continue
-        console.log(`[${phase.name}] running ${phase.files.length} files`)
-        const outcome = await runStage(phase.name, phase.args, { root, files: phase.files,
-          timeoutMs: options.timeoutMs ?? (options.mode === 'full' || plan.selection === 'full' ? 300_000 : 120_000) })
+      ].filter(phase => phase.files.length > 0)
+      for (const phase of phases) console.log(`[${phase.name}] running ${phase.files.length} files`)
+      const outcomes = await Promise.all(phases.map(phase =>
+        runStage(phase.name, phase.args, { root, files: phase.files,
+          timeoutMs: options.timeoutMs ?? (options.mode === 'full' || plan.selection === 'full' ? 300_000 : 120_000) })))
+      for (const outcome of outcomes) {
         report.phases.push(outcome)
-        console.log(`[${phase.name}] ${(outcome.durationMs / 1000).toFixed(2)}s, exit ${outcome.exitCode}${outcome.timedOut ? ' (timeout; not retried)' : ''}`)
-        if (outcome.exitCode !== 0) { exitCode = outcome.exitCode; break }
+        console.log(`[${outcome.name}] ${(outcome.durationMs / 1000).toFixed(2)}s, exit ${outcome.exitCode}${outcome.timedOut ? ' (timeout; not retried)' : ''}`)
+        if (outcome.exitCode !== 0 && exitCode === 0) exitCode = outcome.exitCode
       }
       report.status = exitCode ? 'failed' : 'passed'
     }

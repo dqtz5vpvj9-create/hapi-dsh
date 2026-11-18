@@ -55,8 +55,8 @@ export default defineConfig({
     environment: 'jsdom',
     environmentOptions: { jsdom: { url: 'https://experience.invalid/' } },
     setupFiles: ['tests/experience/setup.ts'],
-    // Deterministic interaction tests, not CPU benchmarks. Bound worker memory.
-    maxWorkers: 2,
+    // Deterministic interaction tests with parallel workers.
+    maxWorkers: 6,
     testTimeout: 5_000,
     hookTimeout: 10_000,
     retry: 0,

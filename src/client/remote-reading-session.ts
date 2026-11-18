@@ -40,6 +40,7 @@ export class RemotePaneSession implements SessionFace {
   private cacheId: string
   private openingIntent: RemoteReadingIntent = { kind: 'latest' }
   private savedReading: { epoch: string; seq: number } | undefined
+  private navigationAbort: AbortController | undefined
   private olderRevision = 0
   private olderRead: { abort: AbortController; promise: Promise<void> } | undefined
   private progress: SourceWindowProgress & { hasMoreAfter: boolean } = { before: null, hasMoreAfter: false }
@@ -69,6 +70,7 @@ export class RemotePaneSession implements SessionFace {
     void this.ready.catch(() => {})
   }
 
+  get turnDirectory() { return this.owner.history.turnDirectory }
   get readingView(): ConversationHistoryViewV1 | undefined { return this.window }
   /** Coordinates and time belong to this accepted Pane window's source generation. */
   readingWindowPosition(version: string, seq: number): AcceptedReadingPosition | undefined {
@@ -181,14 +183,24 @@ export class RemotePaneSession implements SessionFace {
     await view.read({ kind: 'after', cursor: state.after }, this.abort.signal)
     return true
   }
-  async loadThrough(seq: Parameters<SessionFace['loadThrough']>[0]): Promise<void> {
+  private beginNavigation(signal?: AbortSignal): AbortSignal {
+    this.cancelOlderPage()
+    this.navigationAbort?.abort()
+    this.navigationAbort = new AbortController()
+    return AbortSignal.any([this.navigationAbort.signal, this.abort.signal, ...(signal ? [signal] : [])])
+  }
+  async loadThrough(seq: Parameters<SessionFace['loadThrough']>[0], signal?: AbortSignal): Promise<void> {
+    const navigation = this.beginNavigation(signal)
+    navigation.throwIfAborted()
     const view = this.reader(), state = view.snapshot.getSnapshot()
-    if (state.entries.some(entry => entry.event.seq === seq)) return
-    await view.read({ kind: 'around', target: { key: String(seq), seq } }, this.abort.signal)
+    if (state.version && this.owner.history.isWindowBodySeq(view.viewId, state.version, seq)) return
+    await view.read({ kind: 'around', target: { key: String(seq), seq } }, navigation)
+    navigation.throwIfAborted()
   }
   async returnToLive(signal?: AbortSignal): Promise<boolean> {
-    this.cancelOlderPage()
-    await this.reader().read({ kind: 'latest' }, signal ? AbortSignal.any([signal, this.abort.signal]) : this.abort.signal)
+    const navigation = this.beginNavigation(signal)
+    await this.reader().read({ kind: 'latest' }, navigation)
+    navigation.throwIfAborted()
     return true
   }
   beginSubmission(...args: Parameters<SessionFace['beginSubmission']>): ReturnType<SessionFace['beginSubmission']> {

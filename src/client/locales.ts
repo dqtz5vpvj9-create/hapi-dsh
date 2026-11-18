@@ -1,4 +1,6 @@
 export const en = {
+    timelineLabel: 'Turn timeline', timelineTurn: 'Turn {n}', timelinePosition: 'Turn {n}/{total}',
+    timelineTools: '✦ {n} tool calls', timelineLatest: 'Latest', timelineSeekError: 'Could not reach this position. Select a turn to try again.',
     exportSavedReference: 'Export saved reference',
     completedResult: 'Completed', latestResult: 'Latest completed result',
     sourceDisconnected: 'The source is disconnected. Sending becomes available when it reconnects.',
@@ -100,6 +102,8 @@ export const en = {
 } as const
 
 export const zh: Record<keyof typeof en, string> = {
+    timelineLabel: '回合时间轴', timelineTurn: '回合 {n}', timelinePosition: '回合 {n}/{total}',
+    timelineTools: '✦ {n} 次工具调用', timelineLatest: '回到最新', timelineSeekError: '未能跳转到该位置，请重新选择回合。',
     exportSavedReference: '导出已保存的引用',
     completedResult: '已完成', latestResult: '最新完成的结果',
     sourceDisconnected: '源端连接已断开，连接恢复后可发送。',

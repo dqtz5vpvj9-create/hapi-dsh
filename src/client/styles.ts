@@ -2,6 +2,20 @@
 import { COMPACT_WORKSPACE_QUERY } from '../workspace/viewport.ts'
 
 export const workspaceStyles = String.raw`
+.hhpi-turn-timeline {position:absolute;inset-block-start:8px;inset-inline-end:14px;z-index:3;display:flex;flex-direction:column;align-items:flex-end;max-height:calc(100% - 16px);max-width:calc(100% - 28px);color:var(--hapi-fg);font:var(--hapi-font-chrome)}
+.hhpi-turn-toggle,.hhpi-turn-popover {background:var(--hapi-bg);border:1px solid var(--hapi-border)}
+.hhpi-turn-toggle {display:block;margin-inline-start:auto;border-radius:99px;color:var(--hapi-secondary);padding:3px 9px;font:inherit;cursor:pointer}
+.hhpi-turn-popover {width:17rem;max-width:100%;box-sizing:border-box;margin-top:4px;border-radius:var(--hapi-radius);padding:12px;box-shadow:0 4px 20px #0002;display:flex;flex-direction:column;gap:6px;overflow:auto;overscroll-behavior:contain}
+.hhpi-turn-heading {display:flex;align-items:baseline;justify-content:space-between;gap:8px}
+.hhpi-turn-heading time,.hhpi-turn-popover small {color:var(--hapi-secondary)}
+.hhpi-turn-popover p {margin:0;overflow-wrap:anywhere}
+.hhpi-turn-popover input {width:100%;margin:4px 0;accent-color:var(--hapi-accent)}
+.hhpi-turn-list {list-style:none;overflow:auto;overscroll-behavior:contain;max-height:9rem;margin:0;padding:0}
+.hhpi-turn-list button,.hhpi-turn-latest {width:100%;font:inherit;border:0;background:transparent;color:inherit;cursor:pointer;text-align:start;padding:4px 6px;border-radius:4px}
+.hhpi-turn-list button {display:block;white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.hhpi-turn-list span {color:var(--hapi-secondary);margin-inline-end:4px}
+.hhpi-turn-list button:hover,.hhpi-turn-latest:hover,.hhpi-turn-toggle:hover {background:var(--hapi-hover)}
+.hhpi-turn-latest {color:var(--hapi-accent)}
 /* A transcript reaching its edge must not become Chrome's page refresh.
    Preserve native panning and pinch zoom; only stop vertical scroll chaining. */
 html,body {overscroll-behavior-y:none}
