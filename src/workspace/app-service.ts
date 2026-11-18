@@ -33,12 +33,21 @@ export class AppServicesController extends TypertRemoteService {
         if (!invocation) throw new RemoteError('remote-access/denied', 'An authenticated application connection is required.', { action: 'appServices', reason: 'no-allow' });
         const lifetime = AbortSignal.any([this.lifetime.signal, invocation.signal, invocation.peer.signal, ...(signal ? [signal] : [])]);
         lifetime.throwIfAborted();
-        const context = this.options.context(invocation.peer.principal);
-        const value = await action({ scope: context.scope, authorizeSource: async source => {
-            lifetime.throwIfAborted();
-            await context.authorizeSource(source);
-            lifetime.throwIfAborted();
-        } });
+        const context = this.options.context(invocation.peer.principal) as AppServiceContext & { authorizeSources?(sources: readonly import('./app-service-types.ts').AppSourceRoute[]): Promise<void> };
+        const wrapped: AppServiceContext & { authorizeSources?(sources: readonly import('./app-service-types.ts').AppSourceRoute[]): Promise<void> } = {
+            scope: context.scope,
+            authorizeSource: async source => {
+                lifetime.throwIfAborted();
+                await context.authorizeSource(source);
+                lifetime.throwIfAborted();
+            },
+            ...(context.authorizeSources ? { authorizeSources: async sources => {
+                lifetime.throwIfAborted();
+                await context.authorizeSources!(sources);
+                lifetime.throwIfAborted();
+            } } : {}),
+        };
+        const value = await action(wrapped);
         lifetime.throwIfAborted(); return value;
     }
     @Remote('appNotificationSettings')

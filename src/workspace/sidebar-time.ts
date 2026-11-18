@@ -17,22 +17,31 @@ export class SidebarRecency {
     timeFor(row: TimedSession): number { return this.times.get(row.id) ?? row.updatedAt }
 }
 
+let cachedDay: { start: number; end: number; key: string } | undefined
 export function localDayKey(time: number): string {
+    if (cachedDay && time >= cachedDay.start && time < cachedDay.end) return cachedDay.key
     const date = new Date(time)
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
+    const year = date.getFullYear(), month = date.getMonth(), day = date.getDate()
+    const key = `${year}-${String(month + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`
+    if (Number.isFinite(time)) {
+        cachedDay = { start: new Date(year, month, day).getTime(), end: new Date(year, month, day + 1).getTime(), key }
+    }
+    return key
 }
 
 let dayFormatter: { locale: string | undefined; format: Intl.DateTimeFormat } | undefined
 export function sidebarDayLabel(time: number, previousTime: number | undefined, labels: { today: string; yesterday: string }, locale?: string, now = Date.now()): string | null {
-    const date = new Date(time)
-    if (!Number.isFinite(date.getTime()) || previousTime !== undefined && localDayKey(previousTime) === localDayKey(time)) return null
-    const today = new Date(now), yesterday = new Date(now); yesterday.setDate(today.getDate() - 1)
-    if (localDayKey(time) === localDayKey(today.getTime())) return labels.today
-    if (localDayKey(time) === localDayKey(yesterday.getTime())) return labels.yesterday
+    if (!Number.isFinite(time)) return null
+    const key = localDayKey(time)
+    if (previousTime !== undefined && localDayKey(previousTime) === key) return null
+    const today = new Date(now)
+    if (key === localDayKey(today.getTime())) return labels.today
+    today.setDate(today.getDate() - 1)
+    if (key === localDayKey(today.getTime())) return labels.yesterday
     // Reuse ICU setup across day headings and catalog updates. The large
     // production catalog otherwise creates hundreds of formatters at boot.
     if (!dayFormatter || dayFormatter.locale !== locale) dayFormatter = { locale, format: new Intl.DateTimeFormat(locale, { month: 'short', day: 'numeric' }) }
-    return dayFormatter.format.format(date)
+    return dayFormatter.format.format(new Date(time))
 }
 
 export function parseLocalDate(value: string): Date | null {

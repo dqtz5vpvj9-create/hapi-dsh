@@ -598,7 +598,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                     activePanes.delete(paneId)
                     void result.stop().catch(workspace.report)
                 }
-            }, 1_000)
+            }, 120_000)
         }
         const navigationAllowed = (): boolean => !disposed && !retired && workspace.store.getSnapshot().windows
             .flatMap(window => panes(window.root)).some(pane => pane.id === paneId && pane.resource.kind !== 'empty' && pane.resource.sessionId === resourceId)
@@ -1273,7 +1273,7 @@ export function installFederation(ctx: Context, workspace: WorkspaceController, 
     })
     const unrefresh = workspace.installCatalogRefresh(catalogRefresh.refresh)
     void catalogRefresh.refresh()
-    const timer = setInterval(() => { void catalogRefresh.refresh() }, 3000)
+    const timer = setInterval(() => { void catalogRefresh.refresh() }, 10_000)
     return async () => {
         lifetime.abort(); catalogRefresh.dispose(); unrefresh(); clearInterval(timer); unprioritize(); boots.dispose(); activity.dispose()
         unresolveSource()

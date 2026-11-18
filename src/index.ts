@@ -41,7 +41,7 @@ export async function apply(ctx: Context, input: Config): Promise<void> {
     if (config.server.loginPasswordFile) ctx.effect(() => mountPasswordLogin({ webServer: ctx.webServer, connection: ctx.connection, onLogout: request => appNotifications?.logout(request) }, config.server.loginPasswordFile!), 'hapi-dsh: password login');
     const dataDirectory = join(config.dsh.home, 'profiles', config.dsh.profile, 'data', 'hapi-dsh');
     const federation = new FederationHub({ credentialsFile: config.federation?.credentialsFile ?? join(dataDirectory, 'machines.json'),
-        identity: runtimeIdentity({ dshVersion: DSH_VERSION, dshHome: config.dsh.home, profile: config.dsh.profile }) });
+        identity: runtimeIdentity({ dshVersion: DSH_VERSION, dshHome: config.dsh.home, profile: config.dsh.profile }), prewarmRunner: true });
     installRemoteWebSource(ctx, runtimeIdentity({ dshVersion: DSH_VERSION, dshHome: config.dsh.home, profile: config.dsh.profile }));
     if (config.remote?.hosts.length) ctx.inject(['dshRemoteClient'], scope => {
         const client = scope.get('dshRemoteClient') as Parameters<FederationHub['bindRemote']>[1];
@@ -73,10 +73,32 @@ export async function apply(ctx: Context, input: Config): Promise<void> {
     const appDirectory = join(dataDirectory, 'application');
     const pushTransport = await applicationPushTransport(appDirectory, appOrigin);
     const foreignAttention = createSourceAttentionClient(federation);
+    const foreignAuthCache = new Map<string, number>();
+    ctx.effect(() => federation.subscribe(() => {
+        const online = new Set(federation.listMachines().filter(m => m.online).map(m => m.id));
+        for (const key of foreignAuthCache.keys()) {
+            const hostId = key.split('\0', 1)[0]!;
+            if (!online.has(hostId)) foreignAuthCache.delete(key);
+        }
+    }), 'hhpi: foreign source authorization cache');
+    const foreignCacheKey = (source: { hostId: string; kind: string; sessionId: string }) => `${source.hostId}\0${source.kind}\0${source.sessionId}`;
     appNotifications = new AppNotificationHost(ctx, { directory: appDirectory, origin: appOrigin, gateway, sources: config.sources ?? [],
         foreign: { machines: () => federation.listMachines(), subscribe: listener => federation.subscribe(listener),
             listSources: foreignAttention.listSources, feed: foreignAttention.feed },
-        authorizeForeign: (_principal, source) => foreignAttention.authorize(source.hostId, source, appNotifications!.lifetime.signal),
+        authorizeForeign: async (_principal, source) => {
+            const key = foreignCacheKey(source), now = Date.now(), expires = foreignAuthCache.get(key);
+            if (expires !== undefined && expires > now) return;
+            await foreignAttention.authorize(source.hostId, source, appNotifications!.lifetime.signal);
+            foreignAuthCache.set(key, Date.now() + 20_000);
+        },
+        authorizeForeignMany: async (_principal, hostId, sources) => {
+            const now = Date.now();
+            const uncached = sources.filter(source => (foreignAuthCache.get(foreignCacheKey(source)) ?? 0) <= now);
+            if (!uncached.length) return;
+            await foreignAttention.authorizeMany!(hostId, uncached, appNotifications!.lifetime.signal);
+            const exp = Date.now() + 20_000;
+            for (const source of uncached) foreignAuthCache.set(foreignCacheKey(source), exp);
+        },
         foreignRequestState: (target, signal) => foreignAttention.requestState(target.source.hostId, target, signal),
         ...(pushTransport ? { transport: pushTransport } : {}) });
     const appShares = new ShareService({ path: join(appDirectory, 'shares.sqlite') });

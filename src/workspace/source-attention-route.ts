@@ -84,7 +84,7 @@ export function mountSourceAttentionRoutes(services: SourceAttentionRouteService
         } else if (isSourceDisplayId(source.sessionId)) throw failAccess();
         current.throwIfAborted(); if (!sessionAccess(principal, source)) throw failAccess();
     };
-    const register = (name: 'catalog' | 'poll' | 'authorize' | 'locate' | 'request') => services.webServer.register({ kind: 'exact', path: `${SOURCE_ATTENTION_PATH}/${name}`, async handler(request, response) {
+    const register = (name: 'catalog' | 'poll' | 'authorize' | 'authorize-many' | 'locate' | 'request') => services.webServer.register({ kind: 'exact', path: `${SOURCE_ATTENTION_PATH}/${name}`, async handler(request, response) {
         const closed = new AbortController(), current = AbortSignal.any([signal, closed.signal]);
         const close = () => { if (!response.writableEnded) closed.abort(new Error('The attention reader disconnected.')); };
         response.once('close', close);
@@ -99,12 +99,19 @@ export function mountSourceAttentionRoutes(services: SourceAttentionRouteService
                     .map(source => ({ id: source.id, machineId: source.machineId, engine: source.engine, routeKind: 'hhpi' as const }))];
                 checkConnection(); send(response, 200, attentionCatalogSchema.parse({ sources })); return;
             }
+            if (name === 'authorize-many') {
+                const sources = z.array(appSourceRouteSchema).max(32).parse(query(request, ['sources']).sources);
+                await Promise.all(sources.map(source => authorize(source, principal, current)));
+                checkConnection(); send(response, 200, { allowed: true }); return;
+            }
             if (name === 'authorize' || name === 'locate') {
                 const source = appSourceRouteSchema.parse(query(request, ['source']).source);
                 await authorize(source, principal, current);
-                if (name === 'locate' && source.kind === 'local-dsh'
-                    && !await options.nativeSessionExists?.(source.sessionId, current)) throw new RouteError(404, 'The original native session is unavailable.');
-                await authorize(source, principal, current); checkConnection();
+                if (name === 'locate') {
+                    if (source.kind === 'local-dsh' && !await options.nativeSessionExists?.(source.sessionId, current)) throw new RouteError(404, 'The original native session is unavailable.');
+                    await authorize(source, principal, current);
+                }
+                checkConnection();
                 send(response, 200, name === 'locate' ? { source } : { allowed: true }); return;
             }
             if (name === 'request') {

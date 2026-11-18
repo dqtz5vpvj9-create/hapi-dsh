@@ -226,22 +226,31 @@ export interface SessionLocation {
     nativeId?: string
 }
 
+const locationMemo = new WeakMap<object, { hostId: unknown; hostLabel: unknown; id: unknown; value: SessionLocation }>()
+
 /** Unknown upstream/custom projections must never be treated as trusted UI records. */
 export function sessionLocation(summary: Pick<SessionSummary, 'projectionValues'> | undefined): SessionLocation {
     const hostId: unknown = summary && Reflect.get(summary, 'hostId')
     const hostLabel: unknown = summary && Reflect.get(summary, 'hostLabel')
+    const id: unknown = summary && (Reflect.get(summary, 'sourceSessionId') ?? Reflect.get(summary, 'id'))
+    if (summary) {
+        const hit = locationMemo.get(summary)
+        if (hit && hit.hostId === hostId && hit.hostLabel === hostLabel && hit.id === id) return hit.value
+    }
     const fallback: SessionLocation = {
         engine: 'dsh',
         ...(typeof hostId === 'string' && hostId !== 'local' ? { machineId: hostId } : {}),
         ...(typeof hostLabel === 'string' && hostId !== 'local' ? { machineName: hostLabel } : {}),
     }
-    const id: unknown = summary && (Reflect.get(summary, 'sourceSessionId') ?? Reflect.get(summary, 'id'))
-    if (typeof id !== 'string' || !isSourceSessionId(id)) return fallback
-    try {
-        const source = parseSourceSessionId(id)
-        return { ...fallback, engine: source.engine, machineId: source.machineId, sourceId: source.sourceId, nativeId: source.nativeId }
-    } catch { return fallback }
-
+    let resolved = fallback
+    if (typeof id === 'string' && isSourceSessionId(id)) {
+        try {
+            const source = parseSourceSessionId(id)
+            resolved = { ...fallback, engine: source.engine, machineId: source.machineId, sourceId: source.sourceId, nativeId: source.nativeId }
+        } catch { /* fallback */ }
+    }
+    if (summary) locationMemo.set(summary, { hostId, hostLabel, id, value: resolved })
+    return resolved
 }
 
 export function filterSessions<T extends SessionSummary>(rows: readonly T[], query: string, engine = '', machine = '', searchIndex?: SidebarSearchIndex): T[] {

@@ -581,6 +581,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
     const [optionsOpen, setOptionsOpen] = useState(false)
     const [dateFrom, setDateFrom] = useState(''), [dateThrough, setDateThrough] = useState('')
     const [recency] = useState(() => new SidebarRecency())
+    const [reseedEpoch, setReseedEpoch] = useState(0)
     const [bookmarks] = useState(() => new SidebarBookmarks())
     const [previewCounts, setPreviewCounts] = useState<ReadonlyMap<string, number>>(() => new Map())
     const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
@@ -592,63 +593,76 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
     const input = useRef<HTMLInputElement>(null)
     const pickerBack = useRef<HTMLButtonElement>(null)
     const rows = useMemo(() => showRows ? snapshot.catalog.ids.map(id => snapshot.catalog.byId[id]).filter(row => row !== undefined) : [], [snapshot.catalog, showRows])
-    const orderedIds = showRows ? recency.reconcile(rows) : []
+    const orderedIds = useMemo(() => (void reseedEpoch, showRows ? recency.reconcile(rows) : []), [rows, showRows, recency, reseedEpoch])
     const searchIndex = useMemo(() => buildSidebarSearchIndex(rows, query, sessionLocation), [rows, query])
     const activityDates = useMemo(() => new Set(showRows ? rows.map(row => localDayKey(row.updatedAt)) : []), [rows, showRows])
     const hasQuery = Boolean(query.trim())
-    const timeRange = sidebarTimeRange(dateFrom, dateThrough)
+    const timeRange = useMemo(() => sidebarTimeRange(dateFrom, dateThrough), [dateFrom, dateThrough])
     const bookmarkScope = JSON.stringify([query.trim().toLocaleLowerCase(), engine, machine, filter, archived, dateFrom, dateThrough, showActiveSessionsOnly])
     const revealSidebar = useRef(expandSidebar)
     revealSidebar.current = expandSidebar
-    const locations = rows.map(sessionLocation)
-    const engines = [...new Set(locations.flatMap(location => location.engine ? [location.engine] : []))].sort()
-    const machines = [...new Map(locations.flatMap(location => {
-        const id = location.machineId ?? location.machineName
-        return id ? [[id, location.machineName ?? id] as const] : []
-    })).entries()].sort((a, b) => a[1].localeCompare(b[1]))
-    const archivedIds = new Set<string>([...workspaces.archivedSessionIds, ...rows.filter(row => row.archived).map(row => row.id)])
-    const pinnedIds = new Set<string>([...workspaces.pinnedSessionIds, ...rows.filter(row => row.pinned).map(row => row.id)])
+    const { engines, machines } = useMemo(() => {
+        const locations = rows.map(sessionLocation)
+        return {
+            engines: [...new Set(locations.flatMap(l => l.engine ? [l.engine] : []))].sort(),
+            machines: [...new Map(locations.flatMap(l => {
+                const id = l.machineId ?? l.machineName
+                return id ? [[id, l.machineName ?? id] as const] : []
+            })).entries()].sort((a, b) => a[1].localeCompare(b[1])),
+        }
+    }, [rows])
+    const archivedIds = useMemo(() => new Set<string>([...workspaces.archivedSessionIds, ...rows.filter(row => row.archived).map(row => row.id)]), [workspaces.archivedSessionIds, rows])
+    const pinnedIds = useMemo(() => new Set<string>([...workspaces.pinnedSessionIds, ...rows.filter(row => row.pinned).map(row => row.id)]), [workspaces.pinnedSessionIds, rows])
     const globalPinnedIds = pinnedIds
     const selected = controller.store.focusedPane().resource
     const selectedId = selected.kind === 'empty' ? undefined : selected.sessionId
-    const destinations = sessionDestinations(snapshot.layout)
-    const matching = filterSessions(rows, query, engine, machine, searchIndex).filter(row => (archived ? archivedIds.has(row.id) : !archivedIds.has(row.id)) && matchesSidebarTime(row.updatedAt, timeRange))
-    const matchingIds = new Set(matching.map(row => row.id as string))
-    const matchingTree = sidebarTree(hasQuery ? matching : orderedIds.filter(id => matchingIds.has(id)).map(id => snapshot.catalog.byId[id]!))
-    const branchFacts = sidebarBranchFacts(matchingTree, selectedId)
-    const scopedTree = showActiveSessionsOnly ? sidebarActiveRoots(matchingTree, branchFacts) : matchingTree
-    const counts = {
-        all: scopedTree.length,
-        running: scopedTree.filter(({ row }) => sessionActivity(row).running).length,
-        attention: scopedTree.filter(({ row }) => ['error', 'permission', 'input'].includes(sessionActivity(row).kind) || branchFacts.get(row.id)?.pending).length,
-        unread: scopedTree.filter(({ row }) => controller.sidebar.isUnread(row.id, row.updatedAt)).length,
-    }
-    const tree = scopedTree.filter(({ row }) => {
-        const activity = sessionActivity(row)
-        return filter === 'all' || (filter === 'running' && activity.running)
-            || (filter === 'attention' && (['error', 'permission', 'input'].includes(activity.kind) || branchFacts.get(row.id)?.pending))
-            || (filter === 'unread' && (controller.sidebar.isUnread(row.id, row.updatedAt) || branchFacts.get(row.id)?.selected))
-    })
-    const expandedIds = new Set(expanded)
-    const showChildren = (branch: SidebarBranch): boolean => {
+    const destinations = useMemo(() => sessionDestinations(snapshot.layout), [snapshot.layout])
+    const { matching, matchingTree } = useMemo(() => {
+        const filtered = filterSessions(rows, query, engine, machine, searchIndex).filter(row => (archived ? archivedIds.has(row.id) : !archivedIds.has(row.id)) && matchesSidebarTime(row.updatedAt, timeRange))
+        const matchingIds = new Set(filtered.map(row => row.id as string))
+        return { matching: filtered, matchingTree: sidebarTree(hasQuery ? filtered : orderedIds.filter(id => matchingIds.has(id)).map(id => snapshot.catalog.byId[id]!)) }
+    }, [rows, query, engine, machine, searchIndex, archived, archivedIds, timeRange, hasQuery, orderedIds, snapshot.catalog.byId])
+    const branchFacts = useMemo(() => sidebarBranchFacts(matchingTree, selectedId), [matchingTree, selectedId])
+    const { counts, tree } = useMemo(() => {
+        void sidebar
+        const scoped = showActiveSessionsOnly ? sidebarActiveRoots(matchingTree, branchFacts) : matchingTree
+        let running = 0, attention = 0, unread = 0
+        const filtered: SidebarBranch[] = []
+        for (const branch of scoped) {
+            const { row } = branch, activity = sessionActivity(row)
+            const needsAttention = ['error', 'permission', 'input'].includes(activity.kind) || Boolean(branchFacts.get(row.id)?.pending)
+            const isUnread = controller.sidebar.isUnread(row.id, row.updatedAt)
+            if (activity.running) running++
+            if (needsAttention) attention++
+            if (isUnread) unread++
+            if (filter === 'all' || (filter === 'running' && activity.running) || (filter === 'attention' && needsAttention)
+                || (filter === 'unread' && (isUnread || branchFacts.get(row.id)?.selected))) filtered.push(branch)
+        }
+        return { counts: { all: scoped.length, running, attention, unread }, tree: filtered }
+    }, [matchingTree, branchFacts, showActiveSessionsOnly, filter, sidebar, controller])
+    const expandedIds = useMemo(() => new Set(expanded), [expanded])
+    const showChildren = useCallback((branch: SidebarBranch): boolean => {
         const facts = branchFacts.get(branch.row.id)
         return Boolean(query.trim()) || Boolean(timeRange) || expandedIds.has(branch.row.id)
             || facts?.pendingDescendant === true || facts?.selected === true && selectedId !== branch.row.id
-    }
-    let previousRootTime: number | undefined
-    const recentRoots = tree.map(branch => ({ time: recency.timeFor(branch.row),
-        items: projectSidebarRows([branch], showChildren).map(item => ({ kind: 'display' as const, item })) }))
-    const recentRows = recentRoots.flatMap(root => root.items.map(value => {
-        const item = value.item
-        const time = root.time, followingDay = previousRootTime !== undefined
-        const heading = item.depth === 0 ? sidebarDayLabel(time, previousRootTime, { today: t('today'), yesterday: t('yesterday') }, document.documentElement.lang || undefined) : null
-        if (item.depth === 0) previousRootTime = time
-        return { ...value, id: item.id, heading, followingDay, day: localDayKey(time) }
-    }))
+    }, [branchFacts, query, timeRange, expandedIds, selectedId])
+    const recentRows = useMemo(() => {
+        if (mode !== 'recent') return []
+        let previousRootTime: number | undefined
+        return tree.flatMap(branch => {
+            const time = recency.timeFor(branch.row)
+            return projectSidebarRows([branch], showChildren).map(item => {
+                const followingDay = previousRootTime !== undefined
+                const heading = item.depth === 0 ? sidebarDayLabel(time, previousRootTime, { today: t('today'), yesterday: t('yesterday') }, language || undefined) : null
+                if (item.depth === 0) previousRootTime = time
+                return { kind: 'display' as const, item, id: item.id, heading, followingDay, day: localDayKey(time) }
+            })
+        })
+    }, [mode, tree, recency, showChildren, t, language])
     const action = (id: string, kind: 'pin' | 'unpin' | 'archive' | 'unarchive' | 'fork'): void => {
         void controller.sessionAction(id, kind).catch(controller.report)
     }
-    const reseed = (): void => { recency.reconcile(rows, true) }
+    const reseed = (): void => { recency.reconcile(rows, true); setReseedEpoch(v => v + 1) }
     useEffect(() => {
         if (!snapshot.pickingSession) return
         if (!mobile) revealSidebar.current()
@@ -740,31 +754,35 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         {item.heading && <div className="hapi-session-date" data-session-scroll-anchor={`day:${item.day}:${item.id}`} data-following-day={item.followingDay || undefined}>{item.heading}</div>}
         {renderRow(item.item)}
     </>
-    const pinned = tree.filter(({ row }) => globalPinnedIds.has(row.id))
-    const unpinned = tree.filter(({ row }) => !globalPinnedIds.has(row.id))
-    const buckets = sidebarActivityBuckets(unpinned, pinInProgressSessions, pinnedIds)
-    const floated = new Set(Object.values(buckets).flat().map(branch => branch.row.id))
-    const groups = new Map<string, { path: string; machine: string; children: SidebarBranch[]; sourceRow: WorkspaceCatalogRow; updatedAt: number }>()
-    for (const branch of unpinned) {
-        const folder = sessionFolder(branch.row)
-        const group = groups.get(folder.key) ?? { ...folder, children: [], sourceRow: branch.row, updatedAt: 0 }
-        if (!floated.has(branch.row.id)) {
-            group.children.push(branch)
-            group.updatedAt = Math.max(group.updatedAt, branch.row.updatedAt)
+    const { pinned, buckets, groups, groupKeys } = useMemo(() => {
+        if (mode === 'recent') return { pinned: [] as SidebarBranch[], buckets: sidebarActivityBuckets([], pinInProgressSessions, pinnedIds), groups: new Map<string, { path: string; machine: string; children: SidebarBranch[]; sourceRow: WorkspaceCatalogRow; updatedAt: number }>(), groupKeys: [] as string[] }
+        const pinnedRows = tree.filter(({ row }) => globalPinnedIds.has(row.id))
+        const unpinned = tree.filter(({ row }) => !globalPinnedIds.has(row.id))
+        const activityBuckets = sidebarActivityBuckets(unpinned, pinInProgressSessions, pinnedIds)
+        const floated = new Set(Object.values(activityBuckets).flat().map(branch => branch.row.id))
+        const folderGroups = new Map<string, { path: string; machine: string; children: SidebarBranch[]; sourceRow: WorkspaceCatalogRow; updatedAt: number }>()
+        for (const branch of unpinned) {
+            const folder = sessionFolder(branch.row)
+            const group = folderGroups.get(folder.key) ?? { ...folder, children: [], sourceRow: branch.row, updatedAt: 0 }
+            if (!floated.has(branch.row.id)) {
+                group.children.push(branch)
+                group.updatedAt = Math.max(group.updatedAt, branch.row.updatedAt)
+            }
+            folderGroups.set(folder.key, group)
         }
-        groups.set(folder.key, group)
-    }
-    const rank = (row: WorkspaceCatalogRow): number => sidebarSessionActive(row) ? sessionActivity(row).pending ? 0 : 1 : 2
-    for (const group of groups.values()) group.children.sort((left, right) => Number(pinnedIds.has(right.row.id)) - Number(pinnedIds.has(left.row.id))
-        || (hasQuery ? compareSidebarSearch(left.row, right.row, searchIndex) : rank(left.row) - rank(right.row)) || right.row.updatedAt - left.row.updatedAt)
-    const orderedFolders = new Set(folderOrder)
-    const remainingFolders = [...groups.keys()].filter(key => !orderedFolders.has(key))
-    if (!hasQuery) remainingFolders.sort((a, b) => groups.get(b)!.updatedAt - groups.get(a)!.updatedAt)
-    const groupKeys = [...folderOrder.filter(key => groups.has(key)), ...remainingFolders]
-    if (hasQuery) {
-        const score = new Map([...groups].map(([key, group]) => [key, Math.max(0, ...group.children.map(branch => searchIndex.scores.get(branch.row.id) ?? 0))]))
-        groupKeys.sort((left, right) => score.get(right)! - score.get(left)!)
-    }
+        const rank = (row: WorkspaceCatalogRow): number => sidebarSessionActive(row) ? sessionActivity(row).pending ? 0 : 1 : 2
+        for (const group of folderGroups.values()) group.children.sort((left, right) => Number(pinnedIds.has(right.row.id)) - Number(pinnedIds.has(left.row.id))
+            || (hasQuery ? compareSidebarSearch(left.row, right.row, searchIndex) : rank(left.row) - rank(right.row)) || right.row.updatedAt - left.row.updatedAt)
+        const orderedFolders = new Set(folderOrder)
+        const remainingFolders = [...folderGroups.keys()].filter(key => !orderedFolders.has(key))
+        if (!hasQuery) remainingFolders.sort((a, b) => folderGroups.get(b)!.updatedAt - folderGroups.get(a)!.updatedAt)
+        const keys = [...folderOrder.filter(key => folderGroups.has(key)), ...remainingFolders]
+        if (hasQuery) {
+            const score = new Map([...folderGroups].map(([key, group]) => [key, Math.max(0, ...group.children.map(branch => searchIndex.scores.get(branch.row.id) ?? 0))]))
+            keys.sort((left, right) => score.get(right)! - score.get(left)!)
+        }
+        return { pinned: pinnedRows, buckets: activityBuckets, groups: folderGroups, groupKeys: keys }
+    }, [mode, tree, globalPinnedIds, pinInProgressSessions, pinnedIds, hasQuery, searchIndex, folderOrder])
     const moveFolder = (key: string, delta: -1 | 1): void => {
         const index = groupKeys.indexOf(key), next = [...groupKeys]
         const target = index + delta

@@ -25,22 +25,22 @@ export interface FederationMount {
 }
 
 interface RunnerState { machine: FederatedMachine; tunnel: WebTransport; credentialHash: string; remote?: true }
-interface CachedPluginArtifact { headers: string[]; body: Buffer }
+interface CachedPluginArtifact { headers: string[]; body: Buffer; expiresAt?: number }
 interface HttpChannel {
     owner: WebTransport; request: IncomingMessage; response: ServerResponse; writer: ResponseWriter; timer: ReturnType<typeof setTimeout>; done: boolean;
-    cacheKey?: string; cacheStatus?: number; cacheHeaders?: string[]; cacheChunks?: Buffer[]; cacheBytes?: number;
+    cacheKey?: string; cacheImmutable?: boolean; cacheExpiresAt?: number; cacheStatus?: number; cacheHeaders?: string[]; cacheChunks?: Buffer[]; cacheBytes?: number;
 }
 const PLUGIN_CACHE_MAX_ENTRY_BYTES = 4 * 1024 * 1024;
 const PLUGIN_CACHE_MAX_TOTAL_BYTES = 32 * 1024 * 1024;
 const PLUGIN_CACHE_MAX_ENTRIES = 96;
-export interface ApplicationReadResponse { status: number; body: Uint8Array<ArrayBuffer> }
+export interface ApplicationReadResponse { status: number; body: Uint8Array<ArrayBuffer>; headers?: WireHeaders }
 interface ApplicationChannel {
-    owner: WebTransport; machineId: string; status?: number; chunks: Buffer[]; bytes: number;
+    owner: WebTransport; machineId: string; status?: number; headers?: WireHeaders; maxBytes?: number; chunks: Buffer[]; bytes: number;
     resolve(value: ApplicationReadResponse): void; reject(error: unknown): void;
     timer: ReturnType<typeof setTimeout>; cleanup(): void;
 }
 const APPLICATION_MAX_BYTES = 1024 * 1024;
-const APPLICATION_PATHS = new Set(['catalog', 'poll', 'authorize', 'locate', 'request'].map(name => `/hapi-dsh/application/attention/${name}`));
+const APPLICATION_PATHS = new Set(['catalog', 'poll', 'authorize', 'authorize-many', 'locate', 'request'].map(name => `/hapi-dsh/application/attention/${name}`));
 interface SocketChannel {
     owner: WebTransport;
     request: IncomingMessage;
@@ -123,7 +123,7 @@ export class FederationHub {
     private readonly remoteHosts = new Set<string>();
     private readonly remoteLifetime = new AbortController();
 
-    constructor(private readonly options: { credentialsFile: string; httpIdleTimeoutMs?: number; applicationTimeoutMs?: number; identity?: RuntimeIdentityV1 }) {
+    constructor(private readonly options: { credentialsFile: string; httpIdleTimeoutMs?: number; applicationTimeoutMs?: number; identity?: RuntimeIdentityV1; prewarmRunner?: boolean }) {
         this.identity = options.identity ?? runtimeIdentity({ dshVersion: DSH_VERSION });
     }
 
@@ -218,6 +218,8 @@ export class FederationHub {
                         socketUrl: `${SOCKET_PATH}?machine=${encodeURIComponent(paired.id)}` };
                     this.runners.set(paired.id, { machine, tunnel, credentialHash: paired.tokenHash });
                     await tunnel.send({ type: 'welcome', protocol: RUNTIME_PROTOCOL, identity: this.identity });
+                    this.evictTransientCache(paired.id);
+                    if (this.options.prewarmRunner) void this.warmRunner(paired.id, tunnel);
                     this.changed();
                     return;
                 }
@@ -278,6 +280,8 @@ export class FederationHub {
                             baseUrl: `${MACHINE_PREFIX}/${encodeURIComponent(binding.hostId)}/`,
                             socketUrl: `${SOCKET_PATH}?machine=${encodeURIComponent(binding.hostId)}` };
                         this.runners.set(binding.hostId, { machine, tunnel: transport, credentialHash: '', remote: true });
+                        this.evictTransientCache(binding.hostId);
+                        if (this.options.prewarmRunner) void this.warmRunner(binding.hostId, transport);
                         failures = 0; this.changed();
                         await disconnected;
                     } catch { transport?.close(); }
@@ -332,6 +336,83 @@ export class FederationHub {
         });
     }
 
+    private evictTransientCache(machineId: string): void {
+        const prefix = `${machineId}:`;
+        for (const [key, entry] of this.pluginCache) {
+            if (key.startsWith(prefix) && entry.expiresAt !== undefined) {
+                this.pluginCacheBytes -= entry.body.length;
+                this.pluginCache.delete(key);
+            }
+        }
+    }
+
+    private storeCacheEntry(cacheKey: string, headers: string[], body: Buffer, expiresAt?: number): void {
+        if (body.length > PLUGIN_CACHE_MAX_ENTRY_BYTES || body.length > PLUGIN_CACHE_MAX_TOTAL_BYTES) return;
+        const prev = this.pluginCache.get(cacheKey);
+        if (prev) { this.pluginCacheBytes -= prev.body.length; this.pluginCache.delete(cacheKey); }
+        while ((this.pluginCache.size >= PLUGIN_CACHE_MAX_ENTRIES || this.pluginCacheBytes + body.length > PLUGIN_CACHE_MAX_TOTAL_BYTES) && this.pluginCache.size > 0) {
+            const oldestKey = this.pluginCache.keys().next().value!;
+            this.pluginCacheBytes -= this.pluginCache.get(oldestKey)!.body.length;
+            this.pluginCache.delete(oldestKey);
+        }
+        this.pluginCache.set(cacheKey, { headers, body, ...(expiresAt !== undefined ? { expiresAt } : {}) });
+        this.pluginCacheBytes += body.length;
+    }
+
+    private fetchInternalRunnerGet(machineId: string, owner: WebTransport, path: string, maxBytes: number): Promise<ApplicationReadResponse> {
+        if (this.closed || this.runners.get(machineId)?.tunnel !== owner || !owner.isOpen) return Promise.reject(new Error('Runner disconnected'));
+        if (this.channels(owner) >= Math.floor(MAX_CHANNELS / 2)) return Promise.reject(new Error('Runner busy'));
+        const id = randomUUID();
+        return new Promise<ApplicationReadResponse>((resolve, reject) => {
+            const cancel = (error: unknown): void => {
+                this.failApplication(id, error);
+                void owner.send({ type: 'http-cancel', id }).catch(() => {});
+            };
+            const timer = setTimeout(() => cancel(new Error('Prewarm timeout')), 20_000);
+            timer.unref();
+            this.application.set(id, { owner, machineId, maxBytes, chunks: [], bytes: 0, resolve, reject, timer, cleanup: () => {} });
+            void (async () => {
+                if (!this.application.has(id)) return;
+                await owner.send({ type: 'http-open', id, method: 'GET', path, headers: [['accept', '*/*']] });
+                if (this.application.has(id)) await owner.send({ type: 'http-end', id, lane: 'request' });
+            })().catch(error => cancel(error));
+        });
+    }
+
+    private async warmRunner(machineId: string, owner: WebTransport): Promise<void> {
+        try {
+            const warmOne = async (path: string, immutable: boolean, ttlMs?: number): Promise<Buffer | undefined> => {
+                const cacheKey = `${machineId}:${path}`;
+                const existing = this.pluginCache.get(cacheKey);
+                if (existing && (existing.expiresAt === undefined || existing.expiresAt > Date.now())) return existing.body;
+                const res = await this.fetchInternalRunnerGet(machineId, owner, path, PLUGIN_CACHE_MAX_ENTRY_BYTES);
+                if (res.status !== 200 || !res.headers || res.headers.some(([n]) => n.toLowerCase() === 'content-encoding')) return undefined;
+                const filtered = filterHeaders(res.headers, 'response').filter(([n]) => !['content-length', ...(immutable ? ['cache-control'] : [])].includes(n.toLowerCase()));
+                if (immutable) filtered.push(['cache-control', 'private, max-age=31536000, immutable']);
+                const body = Buffer.from(res.body);
+                this.storeCacheEntry(cacheKey, filtered.flat(), body, ttlMs !== undefined ? Date.now() + ttlMs : undefined);
+                return body;
+            };
+            const [bootBytes] = await Promise.all([
+                warmOne('/hapi-dsh/bootstrap', false, 15_000).catch(() => undefined),
+                warmOne('/open-in-app/apps', false, 180_000).catch(() => undefined),
+            ]);
+            if (!bootBytes || this.runners.get(machineId)?.tunnel !== owner) return;
+            const parsed = JSON.parse(bootBytes.toString('utf8')) as { graph?: { batches?: Array<{ url?: string }>; entries?: Array<{ url?: string }> } };
+            const urls = [...(parsed.graph?.batches ?? []), ...(parsed.graph?.entries ?? [])]
+                .map(row => typeof row?.url === 'string' ? (row.url.startsWith('/') ? row.url : `/${row.url}`) : '')
+                .filter(u => u.startsWith('/plugins/') && !u.startsWith('/plugins/events') && /[?&]rev=[0-9a-f]{8,}\b/i.test(u));
+            const unique = [...new Set(urls)];
+            let idx = 0;
+            await Promise.all(Array.from({ length: Math.min(4, unique.length) }, async () => {
+                while (idx < unique.length && this.runners.get(machineId)?.tunnel === owner && !this.closed) {
+                    const target = unique[idx++]!;
+                    await warmOne(target, true).catch(() => {});
+                }
+            }));
+        } catch { /* Best-effort background prewarm never disturbs the Runner. */ }
+    }
+
     private async proxyHttp(request: IncomingMessage, response: ServerResponse): Promise<void> {
         const url = new URL(request.url ?? '/', 'http://hub.local');
         const relative = url.pathname.slice(MACHINE_PREFIX.length + 1);
@@ -342,22 +423,26 @@ export class FederationHub {
         const state = this.runners.get(id);
         if (!state) { response.writeHead(this.paired.has(id) ? 503 : 404, { 'cache-control': 'no-store' }); response.end('Runner is offline'); return; }
         const path = validateUpstreamPath(`${slash < 0 ? '/' : relative.slice(slash)}${url.search}`);
-        const cacheable = (request.method ?? 'GET') === 'GET' && path.startsWith('/plugins/') && !path.startsWith('/plugins/events') && /[?&]rev=[0-9a-f]{8,}\b/i.test(path);
+        const isGetter = (request.method ?? 'GET') === 'GET';
+        const cacheImmutable = isGetter && path.startsWith('/plugins/') && !path.startsWith('/plugins/events') && /[?&]rev=[0-9a-f]{8,}\b/i.test(path);
+        const cacheTtlMs = !cacheImmutable && isGetter ? (path === '/open-in-app/apps' ? 180_000 : this.options.prewarmRunner && path === '/hapi-dsh/bootstrap' ? 15_000 : 0) : 0;
+        const cacheable = cacheImmutable || cacheTtlMs > 0;
         const cacheKey = cacheable ? `${id}:${path}` : undefined;
         if (cacheKey) {
             const hit = this.pluginCache.get(cacheKey);
-            if (hit) {
+            if (hit && (hit.expiresAt === undefined || hit.expiresAt > Date.now())) {
                 this.pluginCache.delete(cacheKey); this.pluginCache.set(cacheKey, hit);
                 response.writeHead(200, hit.headers);
                 response.end(hit.body);
                 return;
             }
+            if (hit) { this.pluginCacheBytes -= hit.body.length; this.pluginCache.delete(cacheKey); }
         }
         if (this.channels(state.tunnel) >= MAX_CHANNELS) { response.writeHead(429); response.end(); return; }
         const channelId = randomUUID();
         response.on('error', () => {});
         const channel: HttpChannel = { owner: state.tunnel, request, response, writer: new ResponseWriter(response), done: false,
-            ...(cacheKey ? { cacheKey, cacheChunks: [], cacheBytes: 0 } : {}),
+            ...(cacheKey ? { cacheKey, cacheImmutable, ...(cacheTtlMs > 0 ? { cacheExpiresAt: Date.now() + cacheTtlMs } : {}), cacheChunks: [], cacheBytes: 0 } : {}),
             timer: setTimeout(() => {
             this.failHttp(channelId, 504);
             void state.tunnel.send({ type: 'http-cancel', id: channelId }).catch(() => {});
@@ -483,14 +568,16 @@ export class FederationHub {
                 if (frame.type === 'http-head') {
                     if (application.status !== undefined) throw new Error('The source application sent duplicate response headers.');
                     application.status = frame.status;
+                    application.headers = frame.headers;
                 } else if (frame.type === 'data' && frame.lane === 'response') {
                     if (application.status === undefined) throw new Error('The source application sent bytes before response headers.');
-                    if (application.bytes + frame.data.byteLength > APPLICATION_MAX_BYTES) throw new Error('The source attention response exceeded 1 MiB.');
+                    const limit = application.maxBytes ?? APPLICATION_MAX_BYTES;
+                    if (application.bytes + frame.data.byteLength > limit) throw new Error('The source application response exceeded 1 MiB.');
                     application.bytes += frame.data.byteLength; application.chunks.push(frame.data);
                 } else if (frame.type === 'http-end' && frame.lane === 'response') {
                     if (application.status === undefined) throw new Error('The source application ended without response headers.');
                     const channel = this.removeApplication(frame.id)!;
-                    channel.resolve({ status: application.status, body: new Uint8Array(Buffer.concat(application.chunks, application.bytes)) });
+                    channel.resolve({ status: application.status, ...(application.headers ? { headers: application.headers } : {}), body: new Uint8Array(Buffer.concat(application.chunks, application.bytes)) });
                 } else if (frame.type === 'http-error') throw new Error(`The source application request failed (${frame.code}).`);
                 else throw new Error('Unexpected source application response frame.');
             } catch (error) {
@@ -509,10 +596,16 @@ export class FederationHub {
                 return [name, value];
             });
             if (http.cacheKey && frame.status === 200 && !headers.some(([n]) => n.toLowerCase() === 'content-encoding')) {
+                const cachedHeaders: Array<[string, string]> = http.cacheImmutable
+                    ? [...headers.filter(([n]) => !['content-length', 'cache-control'].includes(n.toLowerCase())), ['cache-control', 'private, max-age=31536000, immutable']]
+                    : headers.filter(([n]) => n.toLowerCase() !== 'content-length');
                 http.cacheStatus = 200;
-                http.cacheHeaders = headers.filter(([n]) => n.toLowerCase() !== 'content-length').flat();
-            } else delete http.cacheKey;
-            http.response.writeHead(frame.status, headers.flat());
+                http.cacheHeaders = cachedHeaders.flat();
+                http.response.writeHead(frame.status, http.cacheHeaders);
+            } else {
+                delete http.cacheKey;
+                http.response.writeHead(frame.status, headers.flat());
+            }
         } else if (frame.type === 'data' && frame.lane === 'response' && http) {
             http.timer.refresh();
             if (!http.response.headersSent) throw new Error('Runner sent body before response headers');
@@ -526,17 +619,7 @@ export class FederationHub {
         } else if (frame.type === 'http-end' && frame.lane === 'response' && http) {
             if (http.cacheKey && http.cacheStatus === 200 && http.cacheHeaders && http.cacheChunks) {
                 const body = Buffer.concat(http.cacheChunks, http.cacheBytes ?? 0);
-                const prev = this.pluginCache.get(http.cacheKey);
-                if (prev) { this.pluginCacheBytes -= prev.body.length; this.pluginCache.delete(http.cacheKey); }
-                while ((this.pluginCache.size >= PLUGIN_CACHE_MAX_ENTRIES || this.pluginCacheBytes + body.length > PLUGIN_CACHE_MAX_TOTAL_BYTES) && this.pluginCache.size > 0) {
-                    const oldestKey = this.pluginCache.keys().next().value!;
-                    this.pluginCacheBytes -= this.pluginCache.get(oldestKey)!.body.length;
-                    this.pluginCache.delete(oldestKey);
-                }
-                if (body.length <= PLUGIN_CACHE_MAX_TOTAL_BYTES) {
-                    this.pluginCache.set(http.cacheKey, { headers: http.cacheHeaders, body });
-                    this.pluginCacheBytes += body.length;
-                }
+                this.storeCacheEntry(http.cacheKey, http.cacheHeaders, body, http.cacheExpiresAt);
             }
             this.removeHttp(frame.id);
             http.response.end();

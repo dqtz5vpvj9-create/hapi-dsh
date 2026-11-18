@@ -11,6 +11,7 @@ export interface SourceAttentionClient {
     listSources(hostId: string, signal: AbortSignal): Promise<AttentionSource[]>;
     feed(hostId: string, source: AttentionSource): SourceAttentionSourceFeed;
     authorize(hostId: string, source: AppSourceRoute, signal: AbortSignal): Promise<void>;
+    authorizeMany?(hostId: string, sources: readonly AppSourceRoute[], signal: AbortSignal): Promise<void>;
     locate(hostId: string, source: AppSourceRoute, signal: AbortSignal): Promise<AppSourceRoute | null>;
     requestState(hostId: string, target: Extract<AppNotificationTarget, { kind: 'request' }>, signal: AbortSignal): Promise<'pending' | 'settled'>;
 }
@@ -67,6 +68,14 @@ export function createSourceAttentionClient(reader: Pick<FederationHub, 'readApp
             const response = await read(hostId, path('authorize', { source: wireSource(hostId, source) }), signal);
             if (response.status !== 200) throw new Error('The original Runner did not confirm source authorization.');
             allowedSchema.parse(json(response.body));
+        },
+        async authorizeMany(hostId, sources, signal) {
+            for (let i = 0; i < sources.length; i += 20) {
+                const chunk = sources.slice(i, i + 20).map(source => wireSource(hostId, source));
+                const response = await read(hostId, path('authorize-many', { sources: chunk }), signal);
+                if (response.status !== 200) throw new Error('The original Runner did not confirm batch source authorization.');
+                allowedSchema.parse(json(response.body));
+            }
         },
         async locate(hostId, source, signal) {
             const expected = wireSource(hostId, source);

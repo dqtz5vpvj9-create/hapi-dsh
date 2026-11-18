@@ -31,6 +31,7 @@ export interface AppNotificationHostOptions {
     sources?: readonly { id: string; machineId: string; engine: string }[];
     foreign?: ForeignAttentionCatalog;
     authorizeForeign?(principal: Principal, source: AppSourceRoute): Promise<void>;
+    authorizeForeignMany?(principal: Principal, hostId: string, sources: readonly AppSourceRoute[]): Promise<void>;
     foreignRequestState?(target: Extract<AppNotification['target'], { kind: 'request' }>, signal: AbortSignal): Promise<'pending' | 'settled'>;
     requestState?(context: AppServiceContext, target: Extract<AppNotification['target'], { kind: 'request' }>): Promise<'pending' | 'settled'>;
 }
@@ -76,7 +77,34 @@ export class AppNotificationHost {
         const scope = appAccountScopeSchema.parse({ accountId: sourceStorageScope(this.options.directory, principal), origin: this.options.origin });
         const key = appScopeKey(scope), existing = this.contexts.get(key);
         if (existing) return existing;
-        const context: AppServiceContext = { scope, authorizeSource: async raw => {
+        const authorizeMany = async (rawSources: readonly AppSourceRoute[]): Promise<void> => {
+            this.lifetime.signal.throwIfAborted();
+            const access = this.ctx.remoteAccess as unknown as RemoteAccessService;
+            const localHhpi: AppSourceRoute[] = [];
+            const foreignByHost = new Map<string, AppSourceRoute[]>();
+            for (const raw of rawSources) {
+                const source = appSourceRouteSchema.parse(raw);
+                if (access.decide({ principal, action: source.kind === 'hhpi' ? 'hhpi/resolve' : 'session/page',
+                    resources: [{ kind: 'session', id: source.sessionId as SessionId }] }).kind !== 'allow') throw new SourceAccessDenied();
+                if (source.hostId !== 'local') {
+                    let group = foreignByHost.get(source.hostId);
+                    if (!group) { group = []; foreignByHost.set(source.hostId, group); }
+                    group.push(source);
+                } else if (source.kind === 'hhpi') localHhpi.push(source);
+                else if (source.kind !== 'local-dsh') throw new SourceAccessDenied();
+            }
+            for (let i = 0; i < localHhpi.length; i += 16) {
+                await Promise.all(localHhpi.slice(i, i + 16).map(source => this.options.gateway.resolve(source.sessionId, this.access(principal), this.lifetime.signal)));
+            }
+            for (const [hostId, group] of foreignByHost) {
+                if (this.options.authorizeForeignMany) await this.options.authorizeForeignMany(principal, hostId, group);
+                else if (this.options.authorizeForeign) {
+                    for (let i = 0; i < group.length; i += 16) await Promise.all(group.slice(i, i + 16).map(s => this.options.authorizeForeign!(principal, s)));
+                } else throw new Error('The original remote Host is unavailable.');
+            }
+            this.lifetime.signal.throwIfAborted();
+        };
+        const context: AppServiceContext & { authorizeSources?(sources: readonly AppSourceRoute[]): Promise<void> } = { scope, authorizeSources: authorizeMany, authorizeSource: async raw => {
             this.lifetime.signal.throwIfAborted();
             const source = appSourceRouteSchema.parse(raw);
             const access = this.ctx.remoteAccess as unknown as RemoteAccessService;
