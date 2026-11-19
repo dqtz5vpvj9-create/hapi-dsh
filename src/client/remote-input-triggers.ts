@@ -27,13 +27,15 @@ export function codexInputSources(api: HhpiRemoteApi, sourceOf: (id: SessionId) 
   const metadataOf = (session: ClientSessionContext) => session.binding ? (session.binding.session as RemoteSourceSession).metadata?.getSnapshot() : sourceOf(session.sessionId)
   const ownerFor = (session: ClientSessionContext) => (session.binding?.session as RemoteSourceSession | undefined) ?? ownerOf(session.sessionId)
   const tr = (chinese: string, english: string) => zh() ? chinese : english
+  const hasNativeActions = (source: SourceSession | undefined): boolean =>
+    Boolean(source?.codex || source?.engine === 'antigravity' || source?.engine === 'claude')
   const claimOf = (session: ClientSessionContext, name: string): CommandClaim | undefined => {
     const id = session.sessionId
-    if (!Object.hasOwn(commands, name) || !metadataOf(session)?.codex) return undefined
+    if (!Object.hasOwn(commands, name) || !hasNativeActions(metadataOf(session))) return undefined
     return { name, token: `/${name} `, attachments: false, hint: commands[name as keyof typeof commands][zh() ? 0 : 1],
       async submit(args, _ctx, attachments) {
         const source = metadataOf(session)
-        if (!source?.codex || !api.nativeCall) return { kind: 'error', text: tr('原 Codex 会话不可用。草稿已保留。', 'The original Codex conversation is unavailable. Your draft was kept.') }
+        if (!hasNativeActions(source) || !source || !api.nativeCall) return { kind: 'error', text: tr('原会话不可用。草稿已保留。', 'The original conversation is unavailable. Your draft was kept.') }
         if (attachments.length) return { kind: 'error', text: tr('此命令不接受附件，请先移除附件。', 'Remove attachments before running this command.') }
         const sessionOwner = ownerFor(session), owner = sessionOwner?.nativeActions
         if (!owner || !sessionOwner) return { kind: 'error', text: tr('原生操作服务尚未接通，草稿已保留。', 'The native action service is unavailable. Your draft was kept.') }
@@ -44,9 +46,9 @@ export function codexInputSources(api: HhpiRemoteApi, sourceOf: (id: SessionId) 
           if (!value) return { kind: 'error', text: name === 'model' ? tr('请输入模型 ID，或使用输入框的模型选择器。', 'Enter a model ID or use the model picker.') : tr('请输入推理强度，或使用输入框的推理强度选择器。', 'Enter a reasoning effort or use the effort picker.') }
           method = 'thread/settings/update'; params = { [name === 'model' ? 'model' : 'effort']: value }
         } else if (name === 'plan') {
-          const mode = record(source.codex.settings?.collaborationMode) ? source.codex.settings.collaborationMode.mode : undefined
+          const mode = record(source.codex?.settings?.collaborationMode) ? source.codex?.settings?.collaborationMode.mode : undefined
           if (value && !['plan', 'default'].includes(value)) return { kind: 'error', text: tr('可选值为 plan 或 default。', 'Choose plan or default.') }
-          method = 'thread/settings/update'; params = { collaborationMode: { mode: value || (mode === 'plan' ? 'default' : 'plan'), settings: { model: source.codex.model, reasoning_effort: source.codex.reasoningEffort, developer_instructions: null } } }
+          method = 'thread/settings/update'; params = { collaborationMode: { mode: value || (mode === 'plan' ? 'default' : 'plan'), settings: { model: source.codex?.model ?? source.agent?.model ?? null, reasoning_effort: source.codex?.reasoningEffort ?? source.agent?.reasoningEffort ?? null, developer_instructions: null } } }
         } else {
           if (value) return { kind: 'error', text: tr('此命令不接受额外文字。草稿已保留。', 'This command accepts no additional text. Your draft was kept.') }
           method = name === 'compact' ? 'thread/compact/start' : name === 'review' ? 'review/start' : 'thread/fork'
@@ -73,7 +75,7 @@ export function codexInputSources(api: HhpiRemoteApi, sourceOf: (id: SessionId) 
   const referenceSource = (trigger: '/' | '@', name: string, namespace: string): InputTriggerSource => ({ trigger, name, order: -40,
     async candidates(session, request) {
       const metadata = metadataOf(session), directory = ownerFor(session)?.sourceDirectory()
-      if (!metadata?.codex || !directory || sourceIsOffline(metadata)) return []
+      if (!hasNativeActions(metadata) || !metadata || !directory || sourceIsOffline(metadata)) return []
       const references = await readNativeReferences(directory, metadata, namespace, request.signal)
       const query = request.query.toLowerCase()
       return references.filter(row => `${row.name} ${row.label} ${row.description}`.toLowerCase().includes(query))
@@ -85,7 +87,7 @@ export function codexInputSources(api: HhpiRemoteApi, sourceOf: (id: SessionId) 
       async serialize(ref, signal, session) {
         if (!session) throw new Error(tr('找不到此引用所属的会话。草稿已保留。', 'The exact reference Session is unavailable. Your draft has been kept.'))
         const metadata = metadataOf(session), directory = ownerFor(session)?.sourceDirectory()
-        if (!metadata?.codex || !directory) throw new Error(tr('原生引用服务不可用。草稿已保留。', 'The native reference source is unavailable. Your draft has been kept.'))
+        if (!hasNativeActions(metadata) || !metadata || !directory) throw new Error(tr('原生引用服务不可用。草稿已保留。', 'The native reference source is unavailable. Your draft has been kept.'))
         const references = await readNativeReferences(directory, metadata, namespace, signal)
         const selected = references.find(row => row.ref === ref)
         if (!selected) throw new Error(tr('所选技能或插件已不可用。草稿已保留。', 'The selected skill or plugin is no longer available. Your draft has been kept.'))
@@ -94,7 +96,7 @@ export function codexInputSources(api: HhpiRemoteApi, sourceOf: (id: SessionId) 
     },
   })
   return [{ trigger: '/', name: 'codex-native', order: -50,
-    candidates: async (session, request) => metadataOf(session)?.codex && request.position === 'leading'
+    candidates: async (session, request) => hasNativeActions(metadataOf(session)) && request.position === 'leading'
       ? Object.entries(commands).filter(([name, labels]) => `${name} ${labels.join(' ')}`.toLowerCase().includes(request.query.toLowerCase())).map(([name, labels]) => ({ name, description: labels[zh() ? 0 : 1] })) : [],
     onPick: pick => { const claim = claimOf(pick.session, pick.candidate.name); return claim ? { claim } : undefined },
     matchSpace: (session, token) => { const claim = claimOf(session, token.slice(1)); return claim ? { claim } : undefined },

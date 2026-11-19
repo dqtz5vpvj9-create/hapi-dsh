@@ -177,7 +177,7 @@ export function DirectSourceControls(entry: EntryProps) {
   }, [directory, visible])
   if (!session || !metadata || !api.nativeCall) return null
   if (metadata.codex) return <CodexControls key={metadata.id} {...entry} session={session} metadata={metadata} codex={metadata.codex}/>
-  return session.nativeActions && (metadata.agent || (directory && directory === modelDirectory)) ? <AcpControls key={metadata.id} {...entry} metadata={metadata} visible={visible} actions={session.nativeActions}/> : null
+  return session.nativeActions && (metadata.agent || (directory && directory === modelDirectory)) ? <AcpControls key={metadata.id} {...entry} session={session} metadata={metadata} visible={visible} actions={session.nativeActions}/> : null
 }
 function CodexControls({ ctx, api, props, session, metadata, codex }: EntryProps & { session: RemoteSourceSession; metadata: SourceSession; codex: NonNullable<SourceSession['codex']> }) {
   const settings = useMemo(() => new CodexSettingsController(api, metadata, session.nativeActions ? { actions: session.nativeActions, directory: () => session.sourceDirectory() } : undefined), [api, session])
@@ -196,9 +196,10 @@ interface Catalog { current: NonNullable<SourceSession['agent']>; routable: bool
   id: string; name: string; reasoning?: { defaultEffort?: string; efforts: Array<{ id: string; name?: string }> }
 }> }>; failures: Array<{ message?: string }> }
 
-function AcpControls({ ctx, api, props, metadata, actions, visible }: EntryProps & { metadata: SourceSession; visible: boolean; actions: NativeActionOwner }) {
+function AcpControls({ ctx, api, props, session, metadata, actions, visible }: EntryProps & { session: RemoteSourceSession; metadata: SourceSession; visible: boolean; actions: NativeActionOwner }) {
   const actionView = actions.view(metadata.id)
   const { pending: pendingAction, resumable, errorMessage } = projectNativeAction(useSyncExternalStore(actionView.subscribe, actionView.getSnapshot), 'settings')
+  const zh = useSyncExternalStore(listener => ctx.locale.subscribe?.(listener) ?? (() => {}), () => ctx.locale.getSnapshot().active).startsWith('zh')
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [loading, setLoading] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -224,7 +225,7 @@ function AcpControls({ ctx, api, props, metadata, actions, visible }: EntryProps
   const effectiveModelId = rawModel ?? models[0]?.id ?? null
   const selected = models.find(model => model.id === effectiveModelId)
   const effort = current?.reasoningEffort ?? selected?.reasoning?.defaultEffort ?? null
-  const locked = sourceIsOffline(metadata) || metadata.status === 'running'
+  const locked = sourceIsOffline(metadata)
   const writable = !!catalog?.routable && !locked && !pendingAction
   const data: PickerData | null = catalog ? {
     model: effectiveModelId, models: models.map(model => ({ value: model.id, label: model.name === 'host-settings' ? 'Default' : model.name })),
@@ -261,6 +262,7 @@ function AcpControls({ ctx, api, props, metadata, actions, visible }: EntryProps
   }
   return <SourceControls ctx={ctx} props={props}
     initial={{ model: effectiveModelId, effort, permission: null, serviceTier: null, collaboration: null }}
+    actionsContent={(onSubpageChange, actionsOpen) => <CodexActions key={metadata.id} ctx={ctx} session={session} metadata={metadata} zh={zh} onSubpageChange={onSubpageChange} actionsOpen={actionsOpen}/>}
     permissionCapable={false} data={data} loading={loading} busy={busy} pending={pendingAction ? {
       operationId: pendingAction.request.operationId, change: submittedChange.current?.operationId === pendingAction.request.operationId ? submittedChange.current.change
         : pendingAction.request.params?.model === effectiveModelId && typeof pendingAction.request.params.reasoningEffort === 'string'

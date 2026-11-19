@@ -13,9 +13,12 @@ export function installSourceTaskEntry(ctx: Context): () => void {
         const visible = useSyncExternalStore(listener => pane?.state.subscribe(listener) ?? (() => {}), () => pane?.state.getSnapshot().visible ?? true);
         const language = useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active);
         const session = (props.sessionBinding ?? ctx.sessions.binding(props.sessionId))?.session as RemoteSourceSession | undefined;
-        const codex = useSyncExternalStore(listener => session?.metadata?.subscribe(listener) ?? (() => {}),
-            () => !!session?.metadata?.getSnapshot()?.codex);
-        if (!visible || !codex || !session || !isSourceSessionId(props.sessionId)) return null;
+        const supported = useSyncExternalStore(listener => session?.metadata?.subscribe(listener) ?? (() => {}),
+            () => {
+                const meta = session?.metadata?.getSnapshot();
+                return Boolean(meta?.codex || meta?.engine === 'antigravity' || meta?.engine === 'claude');
+            });
+        if (!visible || !supported || !session || !isSourceSessionId(props.sessionId)) return null;
         return <RemoteTaskEntry session={session} api={ctx.remote.hhpi} language={language}/>;
     };
     const stop = ctx.slots.inject('hapi.source.composer-tools', () => ctx.slots.register({ name: 'hapi.source.composer-tools', id: 'hhpi.tasks', order: 30 }, Entry));

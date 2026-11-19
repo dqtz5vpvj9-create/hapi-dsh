@@ -35,7 +35,7 @@ export function pluginReferences(value: unknown): NativeReference[] {
     }) : [])
 }
 export async function readNativeReferences(directory: SourceDirectory, metadata: SourceSession, source: string, signal?: AbortSignal): Promise<NativeReference[]> {
-  if (!metadata.codex || !supportsCodexReference(source)) throw new Error('This source does not support the selected reference.')
+  if (!(metadata.codex || metadata.engine === 'antigravity' || metadata.engine === 'claude') || !supportsCodexReference(source)) throw new Error('This source does not support the selected reference.')
   const method = source === CODEX_SKILL_REFERENCE ? 'skills/list' : 'plugin/installed'
   const value = await directory.read(method, { cwds: [metadata.cwd] }, signal)
   return source === CODEX_SKILL_REFERENCE ? skillReferences(value) : pluginReferences(value)
