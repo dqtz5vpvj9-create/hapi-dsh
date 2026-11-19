@@ -143,6 +143,8 @@ const CONTENT_SELECTOR = '[data-conversation-content][data-conversation-session]
 const SCROLLER_SELECTOR = '[data-conversation-scroll]'
 const COLUMN_SELECTOR = '[data-chat-flow]:not([data-step-process-content])'
 const PANE_SELECTOR = '[data-pane-id]'
+const HISTORY_CONTAINER_SELECTOR = `${CONTENT_SELECTOR}, ${PANE_SELECTOR}`
+const LOCAL_CONTENT_SELECTOR = '[data-conversation-scroll], [data-composer-card], .hapi-recent-window'
 const TAIL_ATTRIBUTE = 'data-chat-following-tail'
 
 /** Cheap structural read of the current older-page request. */
@@ -1425,13 +1427,15 @@ export function installSeamlessHistory(root: Document, options: SeamlessHistoryO
                 }
                 continue
             }
+            let localParent: boolean | undefined
             for (const node of [...record.addedNodes, ...record.removedNodes]) {
                 if (!(node instanceof Element)) continue
-                if (node.matches(CONTENT_SELECTOR) || node.querySelector(CONTENT_SELECTOR) !== null
-                    || node.matches(PANE_SELECTOR) || node.querySelector(PANE_SELECTOR) !== null) {
-                    scan()
-                    return
-                }
+                if (node.matches(HISTORY_CONTAINER_SELECTOR)) { scan(); return }
+                if (!node.childElementCount) continue
+                // The mutation target also identifies the former parent of removed rows.
+                localParent ??= record.target instanceof Element && record.target.closest(LOCAL_CONTENT_SELECTOR) !== null
+                if (localParent || node.matches(LOCAL_CONTENT_SELECTOR)) continue
+                if (node.querySelector(HISTORY_CONTAINER_SELECTOR)) { scan(); return }
             }
         }
     })

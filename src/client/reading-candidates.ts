@@ -4,13 +4,11 @@ export function readingCandidates(port: HTMLElement): Iterable<HTMLElement> {
     if (view) {
         const top = Math.max(0, box.top), bottom = Math.min(view.innerHeight, box.bottom)
         const left = Math.max(0, box.left), right = Math.min(view.innerWidth, box.right)
-        for (const y of [top + 2, top + 18, top + 48]) {
-            if (y >= bottom) break
-            for (const x of [(left + right) / 2, left + 24, right - 24]) {
-                if (x <= left || x >= right) continue
-                const hit = doc.elementFromPoint(x, y)?.closest<HTMLElement>('[data-chat-node-key]')
-                if (hit && port.contains(hit) && !hit.closest('[hidden], [data-hapi-visible="false"]')) return [hit]
-            }
+        const x = (left + right) / 2
+        for (const y of [top + 18, top + 2]) {
+            if (left >= right || y >= bottom) continue
+            const hit = doc.elementFromPoint?.(x, y)?.closest<HTMLElement>('[data-chat-node-key]')
+            if (hit && port.contains(hit) && !hit.closest('[hidden], [data-hapi-visible="false"]')) return [hit]
         }
     }
     // A pointer over a process heading or a gap has no message ancestor.

@@ -336,6 +336,7 @@ export class WorkspaceController {
     private readonly hosts = new Map<string, WorkspaceHost>()
     private directoryDemand: { machineId: string; signal: AbortSignal } | undefined
     private readonly hostCatalogs = new Map<string, { label: string; catalog: SessionListState }>()
+    private readonly omittedSourceIds = new WeakMap<SessionListState, readonly SessionId[]>()
     private readonly hostUnsubscribers = new Map<string, Array<() => void>>()
     private readonly hostMainIds = new Map<string, string | undefined>()
     private legacyTitles: Record<string, string> = {}
@@ -859,8 +860,13 @@ export class WorkspaceController {
             const workspace = host?.workspaceState?.getSnapshot()
             // Omitted rows remain exact-addressable. An existing Pane or this
             // account's draft keeps its entry without re-advertising the source.
-            const kept = Object.keys(cached.catalog.byId).filter(id => !cached.catalog.ids.includes(id as SessionId)
-                && isSourceSessionId(id) && this.keepOmittedSource(hostId, id, opened))
+            let omitted = this.omittedSourceIds.get(cached.catalog)
+            if (!omitted) {
+                const listed = new Set(cached.catalog.ids)
+                omitted = (Object.keys(cached.catalog.byId) as SessionId[]).filter(id => !listed.has(id) && isSourceSessionId(id))
+                this.omittedSourceIds.set(cached.catalog, omitted)
+            }
+            const kept = omitted.filter(id => this.keepOmittedSource(hostId, id, opened))
             const inputs = [cached.catalog, cached.label, hostOnline, workspace, JSON.stringify(kept), this.sidebar.getSnapshot().pinned]
             const previous = this.aggregatedHosts.get(hostId)
             if (previous && inputs.every((value, index) => value === previous.inputs[index])) {

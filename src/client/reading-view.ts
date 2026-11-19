@@ -316,13 +316,13 @@ export function bindPaneReading(ctx: Context, root: HTMLElement, reference: Sess
         }
         scheduleSample()
     }
-    const deferSettlement = (): void => {
+    const deferSettlement = (scrollPort?: HTMLElement): void => {
         if (settleTimer !== undefined) window.clearTimeout(settleTimer)
         settleTimer = undefined
         if (settleFrame !== undefined) window.cancelAnimationFrame(settleFrame)
         settleFrame = undefined
         if (touchHeld || pointerHeld || !readerMoving) return
-        const port = root.querySelector<HTMLElement>('[data-conversation-scroll]')
+        const port = scrollPort ?? root.querySelector<HTMLElement>('[data-conversation-scroll]')
         // touchend/pointercancel are not the end of native inertial scrolling.
         // A short no-scroll grace handles taps and late first compositor events;
         // older browsers extend this fallback on every outer scroll instead.
@@ -335,15 +335,25 @@ export function bindPaneReading(ctx: Context, root: HTMLElement, reference: Sess
         else if ((event as PointerEvent).pointerType !== 'touch') pointerHeld = false
         deferSettlement()
     }
+    const conversationScrollPort = (event: Event): HTMLElement | undefined => {
+        const target = event.target
+        if (window.HTMLElement) return target instanceof window.HTMLElement && target.hasAttribute('data-conversation-scroll')
+            && root.contains(target) ? target : undefined
+        // DOM adapters without realm constructors can still identify the scrollport.
+        const element = target as HTMLElement | null
+        return element && element.closest?.('[data-conversation-scroll]') === element ? element : undefined
+    }
     const scroll = (event: Event): void => {
-        if (event.target === root.querySelector('[data-conversation-scroll]') && readerMoving) {
+        const port = conversationScrollPort(event)
+        if (!port) return
+        if (readerMoving) {
             readerScrolled = true
-            deferSettlement()
+            deferSettlement(port)
         }
         scheduleSample()
     }
     const scrollend = (event: Event): void => {
-        if (!readerMoving || event.target !== root.querySelector('[data-conversation-scroll]')) return
+        if (!readerMoving || !conversationScrollPort(event)) return
         if (settleTimer !== undefined) window.clearTimeout(settleTimer)
         settleTimer = undefined
         if (settleFrame !== undefined) window.cancelAnimationFrame(settleFrame)

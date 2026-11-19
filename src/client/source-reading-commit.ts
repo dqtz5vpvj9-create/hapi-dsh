@@ -43,9 +43,10 @@ function bodySequence(node: ChatConversationViewNode, callSeqByCallId: ReadonlyM
 
 /** Source identity must be backed by an actual event in this reader's accepted window. */
 export function sourceReadingPosition(binding: SessionBinding, node: ChatConversationViewNode,
-    entries: readonly SessionEventLikeEntry[], version?: string | null): { position: AppReadPosition; at: number } | undefined {
+    entries: readonly SessionEventLikeEntry[], version?: string | null,
+    readingIndex?: ReturnType<typeof sourceReadingIndex>): { position: AppReadPosition; at: number } | undefined {
     if (node.visibility !== 'visible') return undefined
-    const index = sourceReadingIndex(entries)
+    const index = readingIndex ?? sourceReadingIndex(entries)
     const seq = bodySequence(node, index.callSeqByCallId)
     if (seq === undefined || !Number.isSafeInteger(seq) || seq < 0) return undefined
     const entry = index.bySeq.get(seq)
@@ -94,12 +95,14 @@ export function bindSourceReadingCommits(ctx: Context, target: HTMLElement, refe
         // DOM rows prove that content, rather than a pre-read or catalog entry,
         // reached this viewport. Position remains owned by the official reader.
         const rows = port.querySelectorAll<HTMLElement>('[data-chat-node-key]')
+        let readingIndex: ReturnType<typeof sourceReadingIndex> | undefined
         let greatest: { position: AppReadPosition; at: number } | undefined
         for (let i = rows.length - 1; i >= 0; i--) {
             const row = rows[i]!
             const key = row.dataset.chatNodeKey, node = key && snapshot.nodes.get(key)
             if (!node || node.visibility !== 'visible' || control.renderedNode(node.key) !== node) continue
-            const read = sourceReadingPosition(binding, node, entries, view?.version)
+            readingIndex ??= sourceReadingIndex(entries)
+            const read = sourceReadingPosition(binding, node, entries, view?.version, readingIndex)
             if (!read || (greatest && read.position.seq <= greatest.position.seq)) continue
             if (row.closest('[hidden],[aria-hidden="true"],[data-turn-process-hidden="true"]')) continue
             const rect = row.getBoundingClientRect()
