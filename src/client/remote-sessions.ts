@@ -168,8 +168,8 @@ export class RemoteSourceSession implements SessionFace {
     }) ?? (() => {})
     this.syncDeliveries()
     this.update(metadata)
-    if (metadata.codex && directories && !sourceIsOffline(metadata)) void this.sourceDirectory()?.capabilities().catch(() => {})
-    if (metadata.codex && nativeActions && directories) {
+    if ((metadata.codex || metadata.engine === 'antigravity' || metadata.engine === 'claude') && directories && !sourceIsOffline(metadata)) void this.sourceDirectory()?.capabilities().catch(() => {})
+    if ((metadata.codex || metadata.engine === 'antigravity' || metadata.engine === 'claude') && nativeActions && directories) {
       this.nativeQueue = new RemoteNativeQueue(this, api, snapshot => this.publishNativeQueue(snapshot))
       this.stopQueueHistory = history.subscribeEntries(entries => { this.nativeQueue?.observe(entries) })
       void this.nativeQueue.refresh()
@@ -246,7 +246,8 @@ export class RemoteSourceSession implements SessionFace {
     const deliveries = all.filter(entry => !this.retiredDeliveries.has(entry.operation.operationId) && ['send', 'steer'].includes(entry.operation.kind)), prior = this.durableIds
     this.durableIds = new Set(deliveries.map(entry => entry.operation.operationId))
     const state = this.state.getSnapshot()
-    const nativeQueue = !!this.metadata.getSnapshot().codex && !!this.nativeActions && !!this.directories
+    const codexQueue = !!this.metadata.getSnapshot().codex && !!this.nativeActions && !!this.directories
+    const acpQueue = !!this.nativeQueue && !this.metadata.getSnapshot().codex && !!this.nativeActions && !!this.directories
     for (const entry of deliveries) {
       const id = entry.operation.operationId
       this.durableSubmissions.add(id)
@@ -262,13 +263,23 @@ export class RemoteSourceSession implements SessionFace {
     const visible = deliveries.filter(entry => entry.state !== 'rejected' && !(entry.state === 'confirming' && entry.retryAt === Infinity))
     this.state.set({ ...state, pendingSubmissions: [...state.pendingSubmissions.filter(entry => !this.durableIds.has(entry.requestId)
       && (!prior.has(entry.requestId) || this.submissions.has(entry.requestId))),
-      ...visible.map(entry => ({ requestId: entry.operation.operationId as SessionRequestId,
-        placement: entry.operation.kind === 'steer' ? 'steering' as const : nativeQueue ? 'queued' as const : 'transcript' as const,
-        time: entry.createdAt, text: entry.operation.text ?? '', attachments: this.submissions.get(entry.operation.operationId)!.attachments }))] })
+      ...visible.map(entry => {
+        const priorPlacement = state.pendingSubmissions.find(item => item.requestId === entry.operation.operationId)?.placement
+        const queuedInSource = codexQueue || acpQueue && (entry.state === 'owner-accepted'
+          || entry.receipt?.ownerAdmission?.state === 'queued'
+          || priorPlacement === 'queued'
+          || state.running && !entry.receipt)
+        return { requestId: entry.operation.operationId as SessionRequestId,
+          placement: entry.operation.kind === 'steer' ? 'steering' as const : queuedInSource ? 'queued' as const : 'transcript' as const,
+          time: entry.createdAt, text: entry.operation.text ?? '', attachments: this.submissions.get(entry.operation.operationId)!.attachments }
+      })] })
     for (const entry of deliveries) this.watchStructuredSubmission(entry.operation.operationId, entry.operation.operationId)
     this.reconcilePublishedSubmissions()
     if (this.state.getSnapshot().openState === 'open') this.checkRestoredDeliveries()
     this.nativeQueue?.pendingChanged()
+    if (acpQueue && deliveries.some(entry => entry.state === 'owner-accepted' || entry.state === 'accepted')) {
+      void this.nativeQueue?.refresh()
+    }
   }
   private checkRestoredDeliveries(refresh = false): void {
     if (refresh) this.checkedRestoredDeliveries.clear()
@@ -436,7 +447,11 @@ export class RemoteSourceSession implements SessionFace {
   }
   /** An explicit source-confirmed removal retires only that original queued occurrence. */
   retireQueuedSubmission(nativeId: string): void {
-    for (const id of this.nativeSubmissionAliases(nativeId)) this.retire(id, { reason: 'observed', attachments: [] })
+    void this.outbox?.discard(nativeId)
+    for (const id of this.nativeSubmissionAliases(nativeId)) {
+      void this.outbox?.discard(id)
+      this.retire(id, { reason: 'observed', attachments: [] })
+    }
   }
   /** A source-confirmed text edit updates the handoff fallback, never creates a new submission. */
   updateQueuedSubmissionText(requestId: string, text: string): void {

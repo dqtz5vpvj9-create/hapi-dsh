@@ -40,8 +40,7 @@ function formatDeliveryMessage(delivery: SourceDelivery, zh: boolean): string {
 }
 
 function canRemoveDelivery(delivery: SourceDelivery): boolean {
-  return delivery.state === 'rejected' || delivery.state === 'confirming' || delivery.state === 'owner-accepted'
-    || delivery.state === 'accepted' && !delivery.receipt?.observed
+  return delivery.state === 'rejected' || delivery.state === 'confirming'
 }
 
 export function SourceDeliveryStatus({ session, zh }: { session: Pick<RemoteSourceSession, 'deliveries' | 'discardSubmission'> & Partial<Pick<RemoteSourceSession, 'retrySubmission' | 'resendSubmission'>>; zh: boolean }) {
