@@ -27,7 +27,7 @@ interface PayloadReference { version: 2; operationId: string; sessionId: string 
 const MAX_ENTRIES = 256
 const MAX_BYTES = 4 * 1024 * 1024
 const MAX_OWNER_RECEIPTS = 128
-const EMPTY: readonly SourceDelivery[] = Object.freeze([])
+const EMPTY: readonly StoredDelivery[] = Object.freeze([])
 const prefixOf = (scope: string): string => `hhpi:outbox:v1:${scope}:`
 const fingerprint = (operation: SourceOperation): string => JSON.stringify([operation.sessionId, operation.operationId, operation.kind,
   operation.text ?? null, operation.turnId ?? null, operation.requestId ?? null, operation.decision ?? null, ...(operation.response === undefined ? [] : [operation.response]), ...(operation.images === undefined ? [] : [operation.images]), ...(operation.files === undefined ? [] : [operation.files])])
@@ -46,18 +46,20 @@ function assertOperation(operation: SourceOperation): void {
 function decode(value: string | null | undefined): StoredDelivery | undefined {
   if (!value) return undefined
   try {
-    const candidate = JSON.parse(value) as StoredDelivery
+    const candidate = JSON.parse(value) as Omit<StoredDelivery, 'retryAt'> & { retryAt: number | null }
+    // JSON serializes an infinite deadline as null. Only a parked receipt has this representation.
+    const parked = candidate.retryAt === null && candidate.state === 'confirming' && candidate.receipt?.status === 'indeterminate' && candidate.attempts >= 4
     const operation = operationSchema.safeParse(candidate.operation)
     if (candidate.version !== 1 || !operation.success || (['send', 'steer'].includes(operation.data.kind) && !operation.data.text?.trim() && !operation.data.images?.length && !operation.data.files?.length)
       || !Number.isSafeInteger(candidate.createdAt) || candidate.createdAt < 0
       || !['queued', 'sending', 'confirming', 'accepted', 'rejected', 'owner-accepted'].includes(candidate.state)
       || typeof candidate.message !== 'string' || !Number.isSafeInteger(candidate.attempts) || candidate.attempts < 0
-      || !Number.isFinite(candidate.retryAt)) return undefined
+      || (!parked && !Number.isFinite(candidate.retryAt))) return undefined
     if (candidate.receipt && (candidate.receipt.operationId !== operation.data.operationId || candidate.receipt.sessionId !== operation.data.sessionId)) return undefined
     if (candidate.state === 'owner-accepted' && (candidate.receipt?.status !== 'accepted'
       || candidate.receipt.ownerAdmission?.localId !== operation.data.operationId
       || !['queued', 'dispatching', 'indeterminate', 'consumed'].includes(candidate.receipt.ownerAdmission.state))) return undefined
-    return Object.freeze({ ...candidate, operation: Object.freeze(operation.data) })
+    return Object.freeze({ ...candidate, retryAt: candidate.retryAt ?? Infinity, operation: Object.freeze(operation.data) })
   } catch { return undefined }
 }
 
@@ -90,7 +92,7 @@ export class RemoteOutbox {
   private readonly sessions = new Map<string, SourceSession>()
   private readonly sourceRevocations = new Map<string, number>()
   private readonly listeners = new Map<string, Set<() => void>>()
-  private readonly snapshots = new Map<string, readonly SourceDelivery[]>()
+  private readonly snapshots = new Map<string, readonly StoredDelivery[]>()
   private readonly retireListeners = new Set<(id: string, observed: boolean, anonymous?: boolean) => void>()
   private readonly sending = new Set<string>()
   private readonly ownerChecks = new Map<string, Promise<void>>()
@@ -112,7 +114,7 @@ export class RemoteOutbox {
     const wake = (): void => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       if (this.restoreFailure) this.restoreStorage()
-      for (const [id, entry] of this.entries) if (entry.state === 'confirming' || entry.state === 'queued' || entry.state === 'accepted') this.entries.set(id, Object.freeze({ ...entry, retryAt: 0 }))
+      for (const [id, entry] of this.entries) if (entry.retryAt !== Infinity && (entry.state === 'confirming' || entry.state === 'queued' || entry.state === 'accepted')) this.entries.set(id, Object.freeze({ ...entry, retryAt: 0 }))
       this.publish(); this.kick()
     }
     const storageChanged = (): void => {
@@ -194,7 +196,7 @@ export class RemoteOutbox {
   acceptCatalog(sessions: readonly SourceSession[]): void {
     if (this.disposed) return
     if (!this.ready) {
-      for (const [id, entry] of this.entries) if (entry.state === 'confirming' || entry.state === 'accepted') this.entries.set(id, Object.freeze({ ...entry, retryAt: 0 }))
+      for (const [id, entry] of this.entries) if (entry.retryAt !== Infinity && (entry.state === 'confirming' || entry.state === 'accepted')) this.entries.set(id, Object.freeze({ ...entry, retryAt: 0 }))
       this.publish()
     }
     this.ready = true; this.sessions.clear()
@@ -343,18 +345,20 @@ export class RemoteOutbox {
     const entry = this.entries.get(operationId)
     if (!entry || entry.state === 'rejected' || entry.state === 'owner-accepted') return
     this.entries.set(operationId, Object.freeze({ ...entry, retryAt: 0 }))
-    this.start(operationId)
+    this.publish(); this.start(operationId)
   }
   /** Explicitly abandoning preparation may only remove work that has never left this device. */
   abandon(operationId: string): void {
     const entry = this.entries.get(operationId)
     if (entry?.state === 'queued' && entry.attempts === 0) this.retireConditional(entry, value => value.attempts === 0)
   }
-  discard(operationId: string): void {
+  async discard(operationId: string, forResend = false): Promise<boolean> {
     const entry = this.entries.get(operationId)
-    if (entry?.state === 'queued' && entry.operation.kind !== 'send' && entry.attempts === 0) { this.abandon(operationId); return }
-    const dismissible = (value: StoredDelivery): boolean => ['confirming', 'accepted', 'owner-accepted', 'rejected'].includes(value.state)
-    if (entry && dismissible(entry)) this.retireConditional(entry, dismissible)
+    if (!entry) return false
+    const eligible = (value: StoredDelivery): boolean => value.state === 'confirming' || value.state === 'rejected'
+      || !forResend && (value.state === 'accepted' || value.state === 'owner-accepted'
+        || value.state === 'queued' && value.operation.kind !== 'send' && value.attempts === 0)
+    return eligible(entry) && this.retireConditional(entry, eligible)
   }
   /** Only accepted source history is evidence that the transcript owns this echo. */
   observe(owner: string | SourceSession, entries: readonly SourceEntry[], epoch?: string, head?: number | null): void {
@@ -371,7 +375,7 @@ export class RemoteOutbox {
         if (entry?.operation.sessionId === sessionId) this.remove(source.rpcId, true)
         continue
       }
-      if (!session || session.codex) continue
+      if (!session || session.codex || session.engine === 'codex') continue
       const prior = this.anonymousUser.get(sessionId)
       if (prior && prior.epoch === (epoch ?? '') && prior.seq >= event.seq) continue
       const candidates = [...this.entries.values()].filter(entry => entry.operation.sessionId === sessionId
@@ -379,7 +383,7 @@ export class RemoteOutbox {
         && !this.matched.has(entry.operation.operationId)
         && (entry.baseline && entry.baseline.epoch === epoch ? event.seq > entry.baseline.seq : event.time >= entry.createdAt))
       const text = event.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
-      const matching = candidates.find(entry => entry.operation.text === text) ?? candidates[0]
+      const matching = candidates.find(entry => entry.operation.text === text) ?? candidates.find(entry => entry.state === 'accepted' || entry.state === 'owner-accepted')
       if (!matching) continue
       this.anonymousUser.set(sessionId, { epoch: epoch ?? '', seq: event.seq })
       this.matched.add(matching.operation.operationId)
@@ -390,7 +394,7 @@ export class RemoteOutbox {
   }
   private retireAnonymous(operationId: string): void {
     const entry = this.entries.get(operationId)
-    if (entry && this.matched.has(operationId) && ['accepted', 'owner-accepted'].includes(entry.state))
+    if (entry && this.matched.has(operationId) && ['accepted', 'owner-accepted', 'confirming'].includes(entry.state))
       this.remove(operationId, true, false, true)
   }
   revokeSession(sessionId: string): void {
@@ -436,20 +440,23 @@ export class RemoteOutbox {
     this.matched.delete(id); this.entries.delete(id); this.staged.delete(id); this.publish()
     for (const listener of this.retireListeners) listener(id, observed, anonymous)
   }
-  private retireConditional(entry: StoredDelivery, eligible: (value: StoredDelivery) => boolean): void {
+  private retireConditional(entry: StoredDelivery, eligible: (value: StoredDelivery) => boolean): Promise<boolean> {
     const generation = this.generation, access = this.access!, key = this.key(entry.operation.operationId)
-    void this.ledger!.transition(entry.operation.operationId, (value, terminal) => {
+    let retired = false
+    return this.ledger!.transition(entry.operation.operationId, (value, terminal) => {
       if (terminal) return null
       const current = decode(value) ?? entry
-      return eligible(current) ? null : JSON.stringify(current)
+      retired = eligible(current)
+      return retired ? null : JSON.stringify(current)
     }, value => { if (value === null) access.storage.removeItem(key); else this.persistImageJournal(access, key, value) }).then(value => {
-      if (generation !== this.generation || this.disposed) return
+      if (generation !== this.generation || this.disposed) return false
       if (value === null) {
         this.entries.delete(entry.operation.operationId); this.matched.delete(entry.operation.operationId); this.staged.delete(entry.operation.operationId)
         for (const listener of this.retireListeners) listener(entry.operation.operationId, false)
       } else this.entries.set(entry.operation.operationId, decode(value)!)
       this.publish()
-    }).catch(() => { /* Failed storage cannot prove that an admitted intent was abandoned. */ })
+      return retired
+    }).catch(() => false)
   }
   private publish(): void {
     const sessions = new Set([...this.snapshots.keys(), ...this.listeners.keys(), ...[...this.entries.values()].map(value => value.operation.sessionId)])
@@ -501,28 +508,34 @@ export class RemoteOutbox {
     if (!this.ready || !this.access || this.disposed || this.restoring || this.restoreFailure || typeof navigator !== 'undefined' && navigator.onLine === false) return
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
+    const now = Date.now()
     let next = Infinity
     for (const [sessionId, rows] of this.snapshots) {
       if (this.sending.has(sessionId)) continue
       const session = this.sessions.get(sessionId)
       if (!session) continue
-      const entry = (rows.find(value => value.state !== 'accepted' && value.state !== 'rejected' && value.state !== 'owner-accepted')
-        ?? (this.readAccepted ? rows.find(value => ['send', 'steer'].includes(value.operation.kind) && value.state === 'accepted' && value.retryAt <= Date.now()) : undefined)) as StoredDelivery | undefined
-      if (!entry && this.readAccepted) for (const value of rows) if (['send', 'steer'].includes(value.operation.kind) && value.state === 'accepted') next = Math.min(next, value.retryAt)
-      if (!entry) continue
-      if (this.staged.has(entry.operation.operationId)) continue
-      // Native execution can be offline while the Host still serves its local
-      // receipt/history. Only new writes require that execution connection.
-      if (sourceIsOffline(session) && entry.attempts === 0) continue
-      if (!this.maySend(entry) && entry.state === 'queued' && entry.attempts === 0) {
-        this.write({ ...entry, state: 'rejected', message: 'This source no longer permits sending. The saved message is retained.' })
-        continue
-      }
-      if (entry.retryAt > Date.now()) { next = Math.min(next, entry.retryAt); continue }
+      const offline = sourceIsOffline(session)
+      const ready = rows.filter(value => {
+        if (this.staged.has(value.operation.operationId) || (offline && value.attempts === 0)) return false
+        if (value.state === 'queued' && value.attempts === 0 && !this.maySend(value)) {
+          this.write({ ...value, state: 'rejected', message: 'This source no longer permits sending. The saved message is retained.' })
+          return false
+        }
+        if (value.state === 'rejected' || value.state === 'owner-accepted') return false
+        if (value.state === 'accepted' && !(this.readAccepted && ['send', 'steer'].includes(value.operation.kind))) return false
+        if (value.retryAt <= now) return true
+        next = Math.min(next, value.retryAt)
+        return false
+      })
+      const entry = ready.find(value => value.state === 'queued') ?? ready.find(value => value.state !== 'accepted') ?? ready[0]
+      if (!entry || this.sending.has(sessionId)) continue
       const generation = this.generation
       this.sending.add(sessionId)
       void this.dispatch(entry, generation).catch(() => {
-        if (this.owns(entry, generation)) this.entries.set(entry.operation.operationId, Object.freeze({ ...entry, retryAt: Date.now() + 5000 }))
+        if (this.owns(entry, generation)) {
+          this.entries.set(entry.operation.operationId, Object.freeze({ ...entry, retryAt: Date.now() + 5000 }))
+          this.publish()
+        }
       }).finally(() => {
         if (generation !== this.generation) return
         this.sending.delete(sessionId); this.kick()
@@ -558,6 +571,7 @@ export class RemoteOutbox {
       return
     }
     let state: DeliveryState, message: string, receipt: SourceReceipt | undefined = entry.receipt
+    let parkReceipt = false
     let phase: 'write' | 'lookup' | 'history' = 'lookup'
     try {
       if (!this.owns(entry, generation)) return
@@ -572,6 +586,7 @@ export class RemoteOutbox {
         if (receipt.status === 'rejected' && receipt.retryable === true && this.maySend(entry) && entry.attempts > 0) { phase = 'write'; receipt = await this.send(entry.operation) }
         if (!this.owns(entry, generation)) return
         if (receipt.operationId !== entry.operation.operationId || receipt.sessionId !== entry.operation.sessionId) throw new Error('The source returned an unrelated acknowledgement.')
+        parkReceipt = !firstDispatch && !!this.lookup && phase === 'lookup' && receipt.status === 'indeterminate' && attempt >= 4
         state = receipt.status === 'indeterminate' || receipt.retryable === true ? 'confirming' : receipt.status
         message = receipt.message
         if (receipt.status === 'accepted' && receipt.ownerAdmission?.localId === entry.operation.operationId) {
@@ -603,7 +618,7 @@ export class RemoteOutbox {
           : permanent && error instanceof Error ? error.message : 'Waiting to confirm delivery. The saved message will keep the same identity.'
     }
     if (!this.owns(entry, generation)) return
-    const retryAt = state === 'confirming' || state === 'accepted' ? Date.now() + Math.min(30_000, 1000 * 2 ** Math.min(attempt - 1, 5)) + Math.floor(Math.random() * 250) : 0
+    const retryAt = parkReceipt ? Infinity : state === 'confirming' || state === 'accepted' ? Date.now() + Math.min(30_000, 1000 * 2 ** Math.min(attempt - 1, 5)) + Math.floor(Math.random() * 250) : 0
     // If storage filled after dispatch, keep the original durable uncertainty
     // marker. A later retry/reload reconciles it; no new identity is invented.
     try {

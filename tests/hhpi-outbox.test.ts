@@ -544,3 +544,66 @@ test('an anonymous user turn arriving before the receipt retires a single send a
   outbox.discard(second.operationId)
   await when(outbox.view(session.id), () => !outbox.get(second.operationId))
 })
+
+const indeterminate = (request: SourceOperation): SourceReceipt => ({ ...accepted(request), status: 'indeterminate',
+  message: 'The source operation may have been dispatched. It will not be retried automatically.' })
+
+test('a receipt in backoff leaves the same session free to dispatch a new message immediately', { timeout: 3000 }, async t => {
+  const calls: string[] = [], lookups: string[] = []
+  const outbox = new RemoteOutbox(async request => {
+    calls.push(request.operationId)
+    return request.operationId === 'older' ? indeterminate(request) : accepted(request)
+  }, async request => { lookups.push(request.operationId); return indeterminate(request) })
+  t.after(() => outbox.dispose())
+  outbox.setStorage({ storage: new BrowserStorage(), scope: 'ready-queue' }); outbox.acceptCatalog([metadata])
+  outbox.enqueue(operation('older')); outbox.start('older')
+  const view = outbox.view(metadata.id)
+  await when(view, () => outbox.get('older')?.receipt?.status === 'indeterminate')
+  const deadline = outbox.get('older')!.retryAt
+  assert.ok(deadline > Date.now())
+  outbox.enqueue(operation('newer')); outbox.start('newer')
+  await when(view, () => outbox.get('newer')?.state === 'accepted')
+  assert.deepEqual(calls, ['older', 'newer']); assert.deepEqual(lookups, [])
+  assert.equal(outbox.get('older')?.retryAt, deadline)
+})
+
+test('anonymous history retires a confirming send only on exact text', { timeout: 3000 }, async t => {
+  const session = { ...metadata, engine: 'claude' as const, id: 'hhpi:machine:source:claude:thread' }
+  const outbox = new RemoteOutbox(async request => indeterminate(request))
+  t.after(() => outbox.dispose())
+  outbox.setStorage({ storage: new BrowserStorage(), scope: 'confirming-history' }); outbox.acceptCatalog([session])
+  outbox.observe(session, [], 'transcript', 0)
+  const request = { ...operation('uncertain', 'continue'), sessionId: session.id }
+  outbox.enqueue(request); outbox.start(request.operationId)
+  await when(outbox.view(session.id), () => outbox.get(request.operationId)?.state === 'confirming')
+  const event = history('ignored')[0]!.event
+  if (event.type !== 'user/message') throw new Error('Expected a user message')
+  const observe = (seq: number, text: string) => outbox.observe(session, [{ type: 'event', event: { ...event, seq: seq as typeof event.seq,
+    data: { ...event.data, source: { kind: 'user' }, content: [{ type: 'text', text }] } } }], 'transcript')
+  observe(1, 'continue later'); assert.equal(outbox.get(request.operationId)?.state, 'confirming')
+  observe(2, 'continue'); assert.equal(outbox.get(request.operationId), undefined)
+})
+
+test('the fourth indeterminate attempt parks polling across reload until an explicit retry', { timeout: 3000 }, async t => {
+  const access = { storage: new BrowserStorage(), scope: 'parked-receipt' }
+  const writes: string[] = [], lookups: string[] = []
+  const open = () => {
+    const outbox = new RemoteOutbox(async request => { writes.push(request.operationId); return indeterminate(request) },
+      async request => { lookups.push(request.operationId); return indeterminate(request) })
+    outbox.setStorage(access); outbox.acceptCatalog([metadata]); t.after(() => outbox.dispose())
+    return outbox
+  }
+  const first = open()
+  first.enqueue(operation('parked')); first.start('parked')
+  for (let attempt = 1; attempt <= 4; attempt++) {
+    if (attempt > 1) first.retry('parked')
+    await when(first.view(metadata.id), () => first.get('parked')?.attempts === attempt && first.get('parked')?.message === indeterminate(operation('parked')).message)
+  }
+  assert.equal(first.get('parked')?.retryAt, Infinity); first.dispose()
+  const restored = open()
+  assert.equal(restored.get('parked')?.retryAt, Infinity)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(lookups.length, 3); restored.retry('parked')
+  await when(restored.view(metadata.id), () => restored.get('parked')?.attempts === 5 && restored.get('parked')?.retryAt === Infinity && lookups.length === 4)
+  assert.deepEqual(writes, ['parked'])
+})

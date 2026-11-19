@@ -22,20 +22,39 @@ function awaitingControlReceipt(error: unknown): boolean {
   return http ? [408, 425, 429].includes(Number(http[1])) || Number(http[1]) >= 500 : /fetch|network|connection|socket|offline|timed? ?out/i.test(error.message)
 }
 
+const deliveryMessages = new Map<string, string>([
+  ['The source operation may have been dispatched. It will not be retried automatically.', '上一条消息发送中断，未确认是否已送达（不会阻塞新消息发送）。'],
+  ['Waiting to confirm delivery. The saved message will keep the same identity.', '正在确认上一条消息是否已送达（不会阻塞新消息发送）。'],
+  ['Confirming the saved operation.', '正在确认上一条消息是否已送达（不会阻塞新消息发送）。'],
+  ['Waiting for a readable receipt. No new native operation was dispatched.', '正在确认上一条消息是否已送达（不会阻塞新消息发送）。'],
+  ['Saved on this device. Waiting to send.', '已保存在本机，等待发送。'],
+  ['Sending the saved operation.', '正在发送…'],
+  ['The native source accepted this operation.', '消息已提交至源端。'],
+  ['The original execution owner has saved this message. Native execution is reported separately.', '消息已提交至源端。'],
+  ['This source no longer permits sending. The saved message is retained.', '当前源端不允许发送此消息，原内容已保留。'],
+])
+
+function formatDeliveryMessage(delivery: SourceDelivery, zh: boolean): string {
+  const message = delivery.state === 'owner-accepted' ? delivery.receipt?.message || delivery.message : delivery.message
+  return zh ? deliveryMessages.get(message) ?? message : message
+}
+
 function canRemoveDelivery(delivery: SourceDelivery): boolean {
   return delivery.state === 'rejected' || delivery.state === 'confirming' || delivery.state === 'owner-accepted'
     || delivery.state === 'accepted' && !delivery.receipt?.observed
 }
 
-export function SourceDeliveryStatus({ session, zh }: { session: Pick<RemoteSourceSession, 'deliveries' | 'discardSubmission'> & Partial<Pick<RemoteSourceSession, 'retrySubmission'>>; zh: boolean }) {
+export function SourceDeliveryStatus({ session, zh }: { session: Pick<RemoteSourceSession, 'deliveries' | 'discardSubmission'> & Partial<Pick<RemoteSourceSession, 'retrySubmission' | 'resendSubmission'>>; zh: boolean }) {
   const all = useSyncExternalStore(session.deliveries.subscribe, session.deliveries.getSnapshot)
   const deliveries = all.filter(delivery => canRemoveDelivery(delivery)
     || delivery.operation.kind !== 'send' && delivery.operation.kind !== 'steer' && delivery.state === 'queued')
   if (!deliveries.length) return null
   return <div className="hhpi-source-deliveries">{deliveries.map(delivery => <p key={delivery.operation.operationId} role={delivery.state === 'rejected' ? 'alert' : 'status'} data-hhpi-delivery={delivery.state} data-hhpi-delivery-id={delivery.operation.operationId} tabIndex={-1}>
-    {delivery.state === 'owner-accepted' ? delivery.receipt?.message || delivery.message : delivery.message}
+    {formatDeliveryMessage(delivery, zh)}
     {delivery.operation.kind !== 'send' && delivery.state === 'queued' && session.retrySubmission && <Button size="sm" variant="ghost" onClick={() => { session.retrySubmission?.(delivery.operation.operationId) }}>{zh ? '继续原请求' : 'Resume original request'}</Button>}
     {delivery.operation.kind !== 'send' && delivery.state === 'queued' && <Button size="sm" variant="ghost" onClick={() => { session.discardSubmission(delivery.operation.operationId) }}>{zh ? '放弃未发送请求' : 'Abandon unsent request'}</Button>}
+    {['send', 'steer'].includes(delivery.operation.kind) && (delivery.state === 'confirming' || delivery.state === 'rejected') && session.resendSubmission
+      && <Button size="sm" variant="outline" onClick={() => { void session.resendSubmission?.(delivery.operation.operationId) }}>{zh ? '重新发送' : 'Resend'}</Button>}
     {canRemoveDelivery(delivery) && <Button size="sm" variant="ghost" onClick={() => { session.discardSubmission(delivery.operation.operationId) }}>{zh ? '移除' : 'Remove'}</Button>}
   </p>)}</div>
 }

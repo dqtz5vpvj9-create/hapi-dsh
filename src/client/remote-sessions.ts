@@ -7,6 +7,7 @@ import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SubagentCatalogEntry } from '@deepseek-ai/dsh-subagent/client'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
+import type { FileUploadReceiptId } from '@deepseek-ai/dsh-client-file-upload/client'
 import { RemoteError, type RemoteResult } from '@deepseek-ai/dsh-typert-protocol'
 import type { HhpiRemoteApi } from '../hhpi-api.ts'
 import { sourceSessionId, isSourceSessionId, type SourceCatalog, type SourceOperation, type SourceReceipt, type SourceSession } from '../remote/protocol.ts'
@@ -290,14 +291,30 @@ export class RemoteSourceSession implements SessionFace {
       this.outbox?.retry(operationId)
     } catch (cause) { this.controlStatus.set(cause instanceof Error ? cause.message : 'The original request cannot be resumed.') }
   }
-  discardSubmission(operationId: string): void | Promise<void> {
+  async resendSubmission(operationId: string): Promise<void> {
+    const saved = this.outbox?.get(operationId)
+    if (this.disposed || !saved || saved.operation.sessionId !== this.sessionId
+      || !['send', 'steer'].includes(saved.operation.kind) || !['confirming', 'rejected'].includes(saved.state)) return
+    const op = saved.operation
+    // Only the tab that retired this still-unconfirmed intent may create its replacement.
+    if (!await this.discardSubmission(operationId, true) || this.disposed) return
+    this.controlStatus.set(null)
+    const result = await this.prompt([
+      ...(op.text ? [{ type: 'text' as const, text: op.text }] : []),
+      ...(op.images ?? []).map(image => ({ type: 'image' as const, mediaType: image.mediaType, data: image.data })),
+      ...(op.files ?? []).map(receiptId => ({ type: 'file' as const, receiptId: receiptId as FileUploadReceiptId })),
+    ], op.kind === 'steer' ? 'steer' : 'queue')
+    if (!result.ok && !this.disposed) this.controlStatus.set(result.error.message)
+  }
+  discardSubmission(operationId: string, forResend = false): void | Promise<void | boolean> {
+    if (forResend) return this.outbox?.discard(operationId, true)
     const composer = this.nativeActions?.composer(this.sessionId, operationId)
     if (composer) {
       return this.nativeActions!.abandon(this.sessionId, composer.intent).then(() => this.retire(operationId, { reason: 'failed' }))
     }
     const saved = this.outbox?.get(operationId)
     if (saved?.state === 'queued' && saved.attempts === 0) this.outbox?.abandon(operationId)
-    else this.outbox?.discard(operationId)
+    else return this.outbox?.discard(operationId)
   }
   ownsSavedSubmission(operationId: string | undefined, mode: Parameters<SessionFace['prompt']>[1] = 'queue'): boolean {
     const saved = operationId === undefined ? undefined : this.outbox?.get(operationId)

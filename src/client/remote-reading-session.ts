@@ -101,7 +101,8 @@ export class RemotePaneSession implements SessionFace {
   sourceDirectory(): ReturnType<RemoteSourceSession['sourceDirectory']> { this.assertLive(); return this.owner.sourceDirectory() }
   get promptReferences(): RemoteSourceSession['promptReferences'] { return this.owner.promptReferences }
   retrySubmission(operationId: string): void { this.assertLive(); this.owner.retrySubmission(operationId) }
-  discardSubmission(operationId: string): void | Promise<void> { return this.owner.discardSubmission(operationId) }
+  async resendSubmission(operationId: string): Promise<void> { this.assertLive(); await this.owner.resendSubmission(operationId) }
+  discardSubmission(operationId: string): ReturnType<RemoteSourceSession['discardSubmission']> { return this.owner.discardSubmission(operationId) }
   readonly getSnapshot = (): SessionSnapshot => this.state
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)

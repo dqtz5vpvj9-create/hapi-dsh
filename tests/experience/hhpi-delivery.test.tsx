@@ -8,9 +8,16 @@ import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/t
 import { SourceDeliveryStatus } from '../../src/client/remote-controls.tsx'
 import { memoryOperations } from '../fixtures/operation-transactions.ts'
 import { RemoteOutbox } from '../../src/client/remote-outbox.ts'
-import type { SourceReceipt, SourceSession } from '../../src/remote/protocol.ts'
+import { RemoteSourceSession } from '../../src/client/remote-sessions.ts'
+import { RemotePaneSession } from '../../src/client/remote-reading-session.ts'
+import { RemoteSourceHistory } from '../../src/client/remote-history.ts'
+import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { HhpiRemoteApi } from '../../src/hhpi-api.ts'
+import type { SourceOperation, SourceReceipt, SourceSession } from '../../src/remote/protocol.ts'
 
 // Button presentation is the existing bounded UI fixture; delivery/state owners are real.
+vi.mock('@deepseek-ai/dsh-api-session-controller/client', () => import('../fixtures/client-session-contract.ts'))
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', async () => (await import('../fixtures/native-task-primitives.tsx')).nativeTaskPrimitives)
 
 afterEach(cleanup)
@@ -86,4 +93,51 @@ test('an uncertain send can be dismissed while an observed receipt needs no acti
   expect(screen.getByRole('status')).toHaveTextContent(waiting.message)
   await userEvent.click(screen.getByRole('button', { name: 'Remove' }))
   expect(discard).toHaveBeenCalledExactlyOnceWith(operation.operationId)
+})
+
+test('an indeterminate message shows the Chinese delivery explanation and independent resend and remove actions', async () => {
+  const operation = { sessionId: metadata.id, operationId: 'interrupted', kind: 'send' as const, text: '原始内容' }
+  const rows = [{ operation, state: 'confirming' as const, message: 'The source operation may have been dispatched. It will not be retried automatically.',
+    createdAt: 1, retryAt: Infinity, attempts: 4 }]
+  const resendSubmission = vi.fn(async () => {}), discardSubmission = vi.fn()
+  const session = { deliveries: { getSnapshot: () => rows, subscribe: () => () => {} }, resendSubmission, discardSubmission }
+  const ui = render(<SourceDeliveryStatus session={session} zh/>)
+  expect(screen.getByRole('status')).toHaveTextContent('上一条消息发送中断，未确认是否已送达（不会阻塞新消息发送）。')
+  expect(screen.queryByText(rows[0]!.message)).not.toBeInTheDocument()
+  await userEvent.click(screen.getByRole('button', { name: '重新发送' }))
+  expect(resendSubmission).toHaveBeenCalledExactlyOnceWith(operation.operationId)
+  expect(discardSubmission).not.toHaveBeenCalled()
+  await userEvent.click(screen.getByRole('button', { name: '移除' }))
+  expect(discardSubmission).toHaveBeenCalledExactlyOnceWith(operation.operationId)
+  ui.rerender(<SourceDeliveryStatus session={session} zh={false}/>)
+  expect(screen.getByRole('status')).toHaveTextContent(rows[0]!.message)
+  expect(screen.getByRole('button', { name: 'Resend' })).toBeEnabled()
+})
+
+test.each(['send', 'steer'] as const)('resending %s through a pane preserves content and creates one fresh operation', async kind => {
+  const source = { ...metadata, activeTurnId: 'original-turn', status: 'running' as const,
+    capabilities: { ...metadata.capabilities, files: true, images: true, steer: true } }
+  const saved: SourceOperation = { sessionId: source.id, operationId: 'original-request', kind, text: '图片和文件',
+    images: [{ mediaType: 'image/png', data: 'cG5n' }], files: [crypto.randomUUID()], ...(kind === 'steer' ? { turnId: source.activeTurnId } : {}) }
+  const calls: SourceOperation[] = []
+  const outbox = new RemoteOutbox(async request => {
+    calls.push(request)
+    return { sessionId: source.id, operationId: request.operationId, status: calls.length === 1 ? 'indeterminate' : 'accepted', message: 'Source receipt' }
+  }, undefined, undefined, memoryOperations)
+  outbox.setStorage({ storage: localStorage, scope: 'resend-' + kind })
+  const history = new RemoteSourceHistory(source.id, { read: async () => ({ session: source, epoch: 'epoch', version: 1,
+    entries: [], before: null, after: null, hasBefore: false, hasAfter: false, context: [] }), async *changes() {} })
+  const owner = new RemoteSourceSession(source.id as SessionId, source, history, {} as HhpiRemoteApi, outbox)
+  const pane = new RemotePaneSession(owner, Promise.resolve({} as SessionBinding), 'original-pane')
+  vi.stubGlobal('createImageBitmap', async () => ({ width: 1, height: 1, close() {} }))
+  try {
+    await owner.ready; outbox.acceptCatalog([source]); await outbox.admit(saved); outbox.start(saved.operationId)
+    await waitFor(() => expect(outbox.get(saved.operationId)?.receipt?.status).toBe('indeterminate'))
+    await Promise.all([pane.resendSubmission(saved.operationId), pane.resendSubmission(saved.operationId)])
+    await waitFor(() => expect(calls).toHaveLength(2))
+    const fresh = calls[1]!
+    expect(fresh.operationId).not.toBe(saved.operationId)
+    expect(fresh).toEqual({ ...saved, operationId: fresh.operationId })
+    expect(outbox.get(saved.operationId)).toBeUndefined()
+  } finally { pane.dispose(); owner.dispose(); history.dispose(); outbox.dispose() }
 })
