@@ -51,7 +51,7 @@ export interface WorkspaceOptions {
     sourceExporter?: SourceExportApi
     readHead?: import('./source-reading-head.ts').SourceReadHead
     sourceCreation?: Pick<RemoteSessions, 'api' | 'list' | 'createController'> & Partial<Pick<RemoteSessions, 'cachedCatalog'>>
-    sourceWorkspaceAuthority?: Pick<RemoteSessions, 'captureWorkspaceAccess'>
+    sourceWorkspaceAuthority?: Pick<RemoteSessions, 'captureWorkspaceAccess'> & Partial<Pick<RemoteSessions, 'resolveSession' | 'capabilities'>>
     locateSourcePosition?: SourceNavigationApi['locatePosition']
     resumeContext?: SourceNavigationApi['resumeContext']
     application?: Pick<WorkspaceApplicationIdentity, 'getSnapshot' | 'subscribe'>
@@ -89,6 +89,7 @@ export interface WorkspaceOptions {
 }
 
 export interface WorkspaceHost {
+    readonly sourceWorkspaceAuthority?: WorkspaceOptions['sourceWorkspaceAuthority']
     readonly sourceDirectories?: SourceWorkspaceApi['directories']
     readonly sourceActions?: WorkspaceSourceActions
     readonly sourceExporter?: SourceExportApi
@@ -166,6 +167,7 @@ export interface PaneLease {
     readonly status: 'opening' | 'ready' | 'failed'
     /** Human explanation plus next step; never a raw code or JSON dump. */
     readonly error?: string
+    readonly causeMessage?: string | undefined
     /** Typed cause of an unresolved/failed pane target. */
     readonly reason?: PaneOpenFailure
     /** The concrete action that can resolve this state. */
@@ -343,7 +345,7 @@ export class WorkspaceController {
     private aggregateValue?: WorkspaceCatalog
     private readonly discovery = new CatalogDiscovery()
     private readonly sourceRouteCheckpoints = new Map<string, { sessionId: string; transfer(target: { hostId: string; scope: string }): boolean }>()
-    private readonly failedSourceRouteChecks = new Map<string, { lease: PaneLease; key: string; empty: boolean }>()
+    private readonly failedSourceRouteChecks = new Map<string, { sessionId: string; key: string; empty: boolean }>()
     private readonly paneCloseGuards = new Map<string, Set<() => boolean>>()
     private readonly reading = new PaneReadingIntents()
     private readonly lifetime = new AbortController()
@@ -354,6 +356,7 @@ export class WorkspaceController {
     private navigationGuard = false
     private pendingNavigationResource: string | null = null
     private navigationRevision = 0
+    get currentNavigationRevision(): number { return this.navigationRevision }
     private nativeSourceLink: AbortController | undefined
     private saving = false
     private remoteLoaded = false
@@ -419,6 +422,7 @@ export class WorkspaceController {
             ...(options.sourceHubQuery === undefined ? {} : { hubId: options.sourceHubQuery }) } : null
         this.sidebar = new SidebarState(options.storage, `${options.storageKey}:sidebar`)
         this.hosts.set('local', { id: 'local', label: 'DSH', sessions: options.sessions, navigation: options.navigation,
+            ...(options.sourceWorkspaceAuthority ? { sourceWorkspaceAuthority: options.sourceWorkspaceAuthority } : {}),
             ...(options.sourceDirectories ? { sourceDirectories: options.sourceDirectories } : {}),
             ...(options.directoryBrowsing === undefined ? {} : { directoryBrowsing: options.directoryBrowsing }),
             ...(options.sourceActions ? { sourceActions: options.sourceActions } : {}),
@@ -439,7 +443,8 @@ export class WorkspaceController {
         this.restoreCachedTitles()
         this.hostMainIds.set('local', this.selectedMain('local'))
         this.unsubscribers.push(this.store.subscribe(this.onLayout), options.sessions.list.subscribe(() => this.onCatalog('local')))
-        if (options.sessions.capabilities) this.unsubscribers.push(options.sessions.capabilities.subscribe(() => this.publish()))
+        const capabilities = this.hostCapabilities('local')
+        if (capabilities) this.unsubscribers.push(capabilities.subscribe(() => this.publish()))
         if (options.workspaceState) this.unsubscribers.push(options.workspaceState.subscribe(() => this.publish({ catalog: this.aggregateCatalog() })))
         if (options.viewport) this.unsubscribers.push(options.viewport.subscribe(() => {
             const compact = options.viewport!.getSnapshot()
@@ -478,6 +483,7 @@ export class WorkspaceController {
     /** Explicit pointer selection supersedes startup intent, even on the same Pane. */
     focusPane(paneId: string): void {
         if (!this.store.getSnapshot().windows.some(window => panes(window.root).some(pane => pane.id === paneId))) return
+        if (this.store.focusedPane().id !== paneId) ++this.navigationRevision
         this.cancelStartupFocus()
         this.store.focus(paneId)
     }
@@ -644,9 +650,16 @@ export class WorkspaceController {
         return entry
     }
 
+    private hostAuthority(hostId: string) {
+        const host = this.hosts.get(hostId)
+        return host?.sourceWorkspaceAuthority ?? (hostId === 'local' ? this.options.sourceWorkspaceAuthority : undefined) ?? host?.sessions
+    }
+
     /** Directory membership is discovery, not proof that an exact HHPI target is gone. */
     private resolveCatalogTarget(host: WorkspaceHost, id: string): CatalogTargetResolution | undefined {
-        if (!id.startsWith('hhpi:') || !host.sessions.resolveSession) return undefined
+        const authority = this.hostAuthority(host.id)
+        const resolveSession = authority?.resolveSession?.bind(authority) ?? host.sessions.resolveSession?.bind(host.sessions)
+        if (!id.startsWith('hhpi:') || !resolveSession) return undefined
         const key = sessionResourceId(host.id, id), previous = this.catalogTargets.get(key)
         if (previous && previous.sessions === host.sessions && previous.phase !== 'ready') return previous
         previous?.abort.abort()
@@ -655,7 +668,7 @@ export class WorkspaceController {
         const active = () => !this.disposed && !entry.abort.signal.aborted && this.catalogTargets.get(key) === entry
             && this.hosts.get(host.id)?.sessions === entry.sessions
         void Promise.resolve().then(() => waitForCatalogSession(host.sessions, id as SessionId,
-            AbortSignal.any([this.lifetime.signal, entry.abort.signal]))).then(() => {
+            AbortSignal.any([this.lifetime.signal, entry.abort.signal]), { resolveSession })).then(() => {
             if (!active()) return
             entry.phase = 'ready'; this.reconcileLeases()
         }, error => {
@@ -700,13 +713,17 @@ export class WorkspaceController {
         for (const listener of [...this.listeners]) listener()
     }
 
+    private hostCapabilities(hostId: string) {
+        return this.hostAuthority(hostId)?.capabilities ?? this.hosts.get(hostId)?.sessions.capabilities
+    }
+
     private catalogDiscovery(): WorkspaceCatalogDiscovery {
         const localReady = this.options.sessions.list.getSnapshot().phase === 'ready'
         const snapshot = this.discovery.snapshot(localReady)
-        const hosts = snapshot.hosts.map(host => this.hosts.get(host.id)?.sessions.capabilities?.getSnapshot().catalogReady === false
+        const hosts = snapshot.hosts.map(host => this.hostCapabilities(host.id)?.getSnapshot().catalogReady === false
             && host.phase !== 'unavailable' ? { ...host, phase: 'pending' as const } : host)
         const source = snapshot.source === 'unavailable' ? 'unavailable'
-            : localReady && this.options.sessions.capabilities?.getSnapshot().catalogReady !== false ? 'ready' : 'pending'
+            : localReady && this.hostCapabilities('local')?.getSnapshot().catalogReady !== false ? 'ready' : 'pending'
         return { ...snapshot, hosts, source, sourceBindingsPending: 0,
             phase: source === 'pending' || hosts.some(host => host.phase === 'pending') ? 'pending'
                 : source === 'unavailable' || hosts.some(host => host.phase === 'unavailable') ? 'partial' : 'ready' }
@@ -817,7 +834,7 @@ export class WorkspaceController {
                 || source.machineId !== identity.machineId || source.sourceId !== identity.sourceId
                 || source.engine !== identity.engine || source.nativeId !== identity.nativeId
                 || (source.connection ? source.connection.state !== 'online' : source.status === 'offline')) return resourceId
-            const access = host.sessions.captureWorkspaceAccess?.(address.sessionId)
+            const access = this.hostAuthority(host.id)?.captureWorkspaceAccess?.(address.sessionId)
             if (!access || access.signal.aborted) return resourceId
             access.assertCurrent()
             return sessionResourceId(host.id, address.sessionId)
@@ -844,7 +861,7 @@ export class WorkspaceController {
             // account's draft keeps its entry without re-advertising the source.
             const kept = Object.keys(cached.catalog.byId).filter(id => !cached.catalog.ids.includes(id as SessionId)
                 && isSourceSessionId(id) && this.keepOmittedSource(hostId, id, opened))
-            const inputs = [cached.catalog, cached.label, hostOnline, workspace, JSON.stringify(kept)]
+            const inputs = [cached.catalog, cached.label, hostOnline, workspace, JSON.stringify(kept), this.sidebar.getSnapshot().pinned]
             const previous = this.aggregatedHosts.get(hostId)
             if (previous && inputs.every((value, index) => value === previous.inputs[index])) {
                 parts.push(previous); continue
@@ -853,11 +870,12 @@ export class WorkspaceController {
             const previousCatalog = previous?.inputs[0] as SessionListState | undefined
             const archived = new Set(workspace?.archivedSessionIds ?? [])
             const pinned = new Set(workspace?.pinnedSessionIds ?? [])
+            const localPins = new Set(this.sidebar.getSnapshot().pinned), removedPins = new Set(this.sidebar.getSnapshot().unpinned)
             for (const [sourceSessionId, row] of Object.entries(cached.catalog.byId)) {
                 const resourceId = sessionResourceId(hostId, sourceSessionId)
                 const old = previous?.rows[resourceId]
                 const isArchived = isSourceSessionId(sourceSessionId) ? row.projectionValues?.hhpiArchived ?? archived.has(sourceSessionId) : archived.has(sourceSessionId)
-                const isPinned = pinned.has(sourceSessionId)
+                const isPinned = isSourceSessionId(sourceSessionId) ? localPins.has(sourceSessionId) || pinned.has(sourceSessionId) && !removedPins.has(sourceSessionId) : pinned.has(sourceSessionId)
                 if (old && previousCatalog?.byId[sourceSessionId as SessionId] === row && old.hostLabel === cached.label
                     && old.hostOnline === hostOnline && old.archived === isArchived && old.pinned === isPinned) {
                     hostRows[resourceId] = old
@@ -897,7 +915,7 @@ export class WorkspaceController {
             const online = row.hostOnline && source && (source.connection ? source.connection.state === 'online' : source.status !== 'offline')
             if (online) {
                 try {
-                    const access = this.hosts.get(row.hostId)?.sessions.captureWorkspaceAccess?.(row.sourceSessionId)
+                    const access = this.hostAuthority(row.hostId)?.captureWorkspaceAccess?.(row.sourceSessionId)
                     if (access && !access.signal.aborted) { access.assertCurrent(); return original ? 4 : 3 }
                 } catch { /* Keep the other exact route; never combine grants. */ }
             }
@@ -924,7 +942,7 @@ export class WorkspaceController {
         // Unknown account/storage cannot establish that an unsent draft is absent.
         if (!account || account.signal.aborted || !storage) return true
         try {
-            const access = this.hosts.get(hostId)?.sessions.captureWorkspaceAccess?.(id)
+            const access = this.hostAuthority(hostId)?.captureWorkspaceAccess?.(id)
             if (!access || access.signal.aborted) return true
             access.assertCurrent()
             const key = accountComposerDraftKey(JSON.stringify([account.scope, access.scope]), hostId, id)
@@ -951,7 +969,8 @@ export class WorkspaceController {
         this.hostMainIds.set(host.id, this.selectedMain(host.id))
         this.catalogChangedAt = Date.now()
         const subscriptions = [host.sessions.list.subscribe(() => this.onCatalog(host.id))]
-        if (host.sessions.capabilities) subscriptions.push(host.sessions.capabilities.subscribe(() => this.publish()))
+        const capabilities = this.hostCapabilities(host.id)
+        if (capabilities) subscriptions.push(capabilities.subscribe(() => this.publish()))
         if (host.workspaceState) subscriptions.push(host.workspaceState.subscribe(() => this.publish({ catalog: this.aggregateCatalog() })))
         this.hostUnsubscribers.set(host.id, subscriptions)
         for (const [paneId, lease] of this.leases) {
@@ -977,10 +996,10 @@ export class WorkspaceController {
                 // Unregister only on explicit removal or runtime disposal.
                 // A temporary disconnect keeps this Host and its references.
                 const failure = paneOpenState({ kind: 'display', label: host.label,
-                    hostId: host.id, sessionId: lease.sessionId, sourcePhase: this.options.sessions.list.getSnapshot().phase === 'ready' ? 'ready' : 'pending', currentHubId: null,
+                    hostId: host.id, sessionId: lease.sessionId, sourcePhase: 'unavailable', currentHubId: null,
                     localPhase: 'ready', hostRegistered: false, hostOnline: false, settled: true })
                 this.leases.set(paneId, { hostId: host.id, sessionId: lease.sessionId, status: 'failed',
-                    error: paneFailureError(failure), reason: failure.reason, nextStep: failure.nextStep, detail: failure.detail,
+                    causeMessage: failure.causeMessage, error: paneFailureError(failure), reason: failure.reason, nextStep: failure.nextStep, detail: failure.detail,
                     retryable: true, waitingForCatalog: true })
                 lease.reference?.release()
             }
@@ -1071,7 +1090,6 @@ export class WorkspaceController {
             if (this.remoteLoaded) void this.flushRemote()
         }
         this.sharedSignature = signature
-        this.publish()
     }
 
     /** True once no catalog event has arrived for the settle window. */
@@ -1100,11 +1118,11 @@ export class WorkspaceController {
     }
 
     private paneOpenContext(hostId: string, sessionId: string, resource: Exclude<PaneResource, { kind: 'empty' }>): PaneOpenContext {
-        const catalogRow = this.snapshot.catalog.byId[sessionId]
+        const catalogRow = this.snapshot.catalog.byId[sessionResourceId(hostId, sessionId)]
         const host = this.hosts.get(hostId)
         const machineId = catalogRow ? sessionLocation(catalogRow).machineId : undefined
         const machine = machineId ? this.snapshot.machines.find(entry => entry.id === machineId) : undefined
-        const localPhase = this.options.sessions.list.getSnapshot().phase === 'ready' ? 'ready' : 'pending'
+        const localPhase = (host?.sessions ?? this.options.sessions).list.getSnapshot().phase === 'ready' ? 'ready' : 'pending'
         const archived = catalogRow?.archived === true
             || (host?.workspaceState?.getSnapshot().archivedSessionIds ?? []).includes(sessionId)
         return {
@@ -1114,7 +1132,7 @@ export class WorkspaceController {
             ...(resource.sourceSessionId ? { sourceSessionId: resource.sourceSessionId } : {}),
             ...(resource.sourceHubId ? { savedHubId: resource.sourceHubId } : {}),
             currentHubId: null,
-            sourcePhase: this.options.sessions.list.getSnapshot().phase === 'ready' ? 'ready' : 'pending',
+            sourcePhase: this.hostCapabilities(hostId)?.getSnapshot().catalogReady === false ? 'pending' : localPhase,
             sourceError: null,
             localPhase,
             hostRegistered: host !== undefined,
@@ -1130,8 +1148,8 @@ export class WorkspaceController {
         const state = paneOpenState(this.paneOpenContext(hostId, sessionId, resource))
         if (legacyPaneReference(resource) && resolution === undefined && !ambiguous) {
             this.leases.set(paneId, { hostId, sessionId, status: 'failed', sourceResolution: 'not-ready', reason: 'source-not-found',
-                error: 'This saved reference has not resolved to its original source. Its identifiers are preserved.',
-                nextStep: 'Retry the original reference after its offline mapping is available, or export the saved reference for recovery.',
+                error: 'This saved reference has not resolved to its original source.',
+                nextStep: 'Retry the original reference after its offline mapping is available.',
                 detail: state.detail, retryable: true, waitingForCatalog: true })
             return
         }
@@ -1142,7 +1160,7 @@ export class WorkspaceController {
             if (ambiguous) {
                 const typed = sourceResolutionTypedState('ambiguous')
                 this.leases.set(paneId, { hostId, sessionId, status: 'failed', sourceResolution: 'ambiguous',
-                    error: `This original session has multiple display bindings. Its saved reference is preserved.${state.detail ? ` · ${state.detail}` : ''}`,
+                    error: `This original session has multiple display bindings.${state.detail ? ` · ${state.detail}` : ''}`,
                     reason: typed.reason, nextStep: typed.nextStep, detail: state.detail, retryable: true, waitingForCatalog: true })
                 return
             }
@@ -1230,7 +1248,7 @@ export class WorkspaceController {
                     ;({ hostId, sessionId } = parseSessionResourceId(resource.sessionId))
                 } catch (error) {
                     const failure = invalidPaneAddressState(resource.sessionId, error)
-                    this.leases.set(paneId, { hostId, sessionId, status: 'failed', error: paneFailureError(failure),
+                    this.leases.set(paneId, { hostId, sessionId, status: 'failed', causeMessage: failure.causeMessage, error: paneFailureError(failure),
                         reason: failure.reason, nextStep: failure.nextStep, detail: failure.detail, retryable: false })
                     continue
                 }
@@ -1239,16 +1257,16 @@ export class WorkspaceController {
                     const source = this.originalSource(resource)
                     if (source) {
                         if (resource.kind !== 'chat') {
-                            this.leases.set(paneId, { hostId, sessionId, status: 'failed', reason: 'binding-failed',
-                                error: 'This saved resource still needs its exact resource migration. Its original reference is preserved.',
-                                nextStep: 'Recover or export the original resource; a conversation alias cannot replace a file or terminal identity.', retryable: false })
+                            this.leases.set(paneId, { hostId, sessionId, status: 'failed', reason: 'resource-migration-required',
+                                error: 'This saved resource still needs its exact resource migration.',
+                                nextStep: 'Recover the original resource; a conversation alias cannot replace a file or terminal identity.', retryable: false })
                         } else this.markPaneUnavailable(paneId, hostId, sessionId, resource, this.resolveSource(source))
                         continue
                     }
                     if (resource.sourceSessionId) {
-                        this.leases.set(paneId, { hostId, sessionId, status: 'failed', reason: 'source-hub-changed',
-                            error: 'This saved source reference is incomplete. Its original reference is preserved.',
-                            nextStep: 'Recover or export the saved reference and choose its exact source before restoring it.', retryable: false })
+                        this.leases.set(paneId, { hostId, sessionId, status: 'failed', reason: 'source-reference-incomplete',
+                            error: 'This saved source reference is incomplete.',
+                            nextStep: 'Choose the original conversation from the sidebar.', retryable: false })
                         continue
                     }
                     if (!host) {
@@ -1262,7 +1280,7 @@ export class WorkspaceController {
                             if (target.phase === 'failed') {
                                 const failure = bindingFailureState({ ...this.paneOpenContext(hostId, sessionId, resource), error: errorMessage(target.error) })
                                 this.leases.set(paneId, { hostId, sessionId, status: 'failed', reason: failure.reason,
-                                    error: paneFailureError(failure), nextStep: failure.nextStep, detail: failure.detail, retryable: true, waitingForCatalog: true })
+                                    causeMessage: failure.causeMessage, error: paneFailureError(failure), nextStep: failure.nextStep, detail: failure.detail, retryable: true, waitingForCatalog: true })
                             } else this.leases.set(paneId, { hostId, sessionId, status: 'opening', reason: 'catalog-loading',
                                 nextStep: 'Resolving this conversation directly with its original source.', retryable: true, waitingForCatalog: true })
                             continue
@@ -1285,14 +1303,14 @@ export class WorkspaceController {
                         const current = this.leases.get(paneId)
                         if (this.disposed || current?.reference !== reference) return
                         const failure = bindingFailureState({ ...this.paneOpenContext(hostId, sessionId, resource), error: errorMessage(error) })
-                        this.leases.set(paneId, { ...current, status: 'failed', error: paneFailureError(failure),
+                        this.leases.set(paneId, { ...current, status: 'failed', causeMessage: failure.causeMessage, error: paneFailureError(failure),
                             reason: failure.reason, nextStep: failure.nextStep, detail: failure.detail, retryable: true, waitingForCatalog: true })
                         this.publish()
                         queueMicrotask(() => this.rebindFailedSourceRoutes())
                     })
                 } catch (error) {
                     const failure = bindingFailureState({ ...this.paneOpenContext(hostId, sessionId, resource), error: errorMessage(error) })
-                    this.leases.set(paneId, { hostId, sessionId, status: 'failed', error: paneFailureError(failure),
+                    this.leases.set(paneId, { hostId, sessionId, status: 'failed', causeMessage: failure.causeMessage, error: paneFailureError(failure),
                         reason: failure.reason, nextStep: failure.nextStep, detail: failure.detail, retryable: true, waitingForCatalog: true })
                 }
             }
@@ -1411,7 +1429,7 @@ export class WorkspaceController {
         const original: OriginalSource = { kind: 'hapi-session', hubId: source.hubId, sessionId: source.sessionId }
         const key = originalSourceKey(original), failed = this.sourceResolutions.get(key)
         if (failed?.phase === 'failed') { this.sourceResolutions.delete(key); failed.abort.abort() }
-        if (!this.sourceResolver) throw new Error('Saved reference recovery is not connected. Its original reference is preserved.')
+        if (!this.sourceResolver) throw new Error('Saved reference recovery is not connected.')
         this.sourceRequests.set(key, (this.sourceRequests.get(key) ?? 0) + 1)
         const resolution = this.resolveSource(original)!
         try {
@@ -1421,7 +1439,7 @@ export class WorkspaceController {
             const id = sessionResourceId(route.hostId, route.sessionId)
             if (!this.snapshot.catalog.byId[id]) await this.refresh()
             if (this.disposed) throw new Error('The workspace is closed')
-            if (!this.snapshot.catalog.byId[id]) throw new Error('The mapped conversation is not listed by its exact Host. Reconnect that Host and retry; the original reference is preserved.')
+            if (!this.snapshot.catalog.byId[id]) throw new Error('The mapped conversation is not listed by its exact Host. Reconnect that Host and retry.')
             if (revision === this.navigationRevision) this.openSession(id, undefined, target)
         } finally {
             const count = (this.sourceRequests.get(key) ?? 1) - 1
@@ -1485,14 +1503,12 @@ export class WorkspaceController {
         if (this.disposed || !this.pendingSourceSession) return false
         const hubId = this.pendingSourceSession.hubId
         if (!hubId && isSourceSessionId(this.pendingSourceSession.sessionId)) {
-            // Current HHPI links already carry their exact native identity. The
-            // local Host resolves it through its ordinary acquisition path even
-            // when the sidebar has not discovered this conversation yet.
             if (!this.remoteLoaded) return false
             const { sessionId, target } = this.pendingSourceSession
             try { parseSourceSessionId(sessionId) }
             catch (error) { this.pendingSourceSession = null; this.report(error); return false }
-            return this.openPendingSourceTarget('local', sessionId, target)
+            const preferred = parseSessionResourceId(this.preferredSourceResource(sessionId))
+            return this.openPendingSourceTarget(preferred.hostId, sessionId, target)
         }
         if (!hubId) return false
         const reference: OriginalSource = { kind: 'hapi-session', hubId, sessionId: this.pendingSourceSession.sessionId }
@@ -1558,7 +1574,7 @@ export class WorkspaceController {
         this.options.navigation.startSession()
     }
 
-    async createSession(hostId: string, directory: string, requestedId: string, isCurrent: () => boolean = () => true): Promise<string> {
+    async createSession(hostId: string, directory: string, requestedId: string, isCurrent: () => boolean = () => true, onSessionDispatch?: () => void): Promise<string> {
         const host = this.hosts.get(hostId)
         if (!host) throw new Error('The selected Host is offline')
         const current = (): boolean => isCurrent() && this.hosts.get(hostId) === host
@@ -1584,6 +1600,7 @@ export class WorkspaceController {
                 workspace = await host.workspaces.create({ path })
             }
             if (!current()) throw new Error('This creation view was closed or replaced.')
+            onSessionDispatch?.()
             sourceId = await host.sessions.create({ sessionId: requestedId as SessionId, workspaceId: workspace.workspaceId })
         }
         const id = sessionResourceId(hostId, sourceId)
@@ -1596,6 +1613,8 @@ export class WorkspaceController {
     retryPane(paneId: string): void {
         const lease = this.leases.get(paneId)
         if (!lease || lease.status !== 'failed') return
+        this.rebindFailedSourceRoutes()
+        if (this.leases.get(paneId) !== lease) return
         this.leases.delete(paneId)
         lease.reference?.release()
         const targetKey = sessionResourceId(lease.hostId, lease.sessionId), target = this.catalogTargets.get(targetKey)
@@ -1646,6 +1665,11 @@ export class WorkspaceController {
         const { host, sessionId: sourceSessionId } = this.source(sessionId)
         const id = sourceSessionId as SessionId
         if (action === 'fork') { this.openSession(sessionResourceId(host.id, await host.navigation.forkSession(id))); return }
+        if ((action === 'pin' || action === 'unpin') && isSourceSessionId(sourceSessionId)) {
+            this.sidebar.setPinned(sourceSessionId, action === 'pin')
+            this.publish({ catalog: this.aggregateCatalog() })
+            return
+        }
         if (action === 'pin') return host.navigation.pinSession(id)
         if (action === 'unpin') return host.navigation.unpinSession(id)
         if (isSourceSessionId(sourceSessionId)) {
@@ -1711,29 +1735,29 @@ export class WorkspaceController {
         const lease = this.leases.get(paneId), account = this.options.application?.getSnapshot(), storage = this.options.storage
         if (!lease || lease.status !== 'failed' || lease.hostId !== 'local' || lease.sessionId !== sessionId
             || this.sourceRouteCheckpoints.has(paneId) || this.paneCloseGuards.get(paneId)?.size
-            || !account || account.signal.aborted || !storage) return false
+            || !account || account.signal.aborted) return false
         try {
             // The official sessions facade does not expose HHPI authority.
             // Use the same source owner as the local Conversation composer.
-            const authority = this.options.sourceWorkspaceAuthority ?? this.hosts.get('local')?.sessions
-            const access = authority?.captureWorkspaceAccess?.(sessionId)
+            const access = this.hostAuthority('local')?.captureWorkspaceAccess?.(sessionId)
             if (!access || access.signal.aborted) return false
             access.assertCurrent()
             const key = accountComposerDraftKey(JSON.stringify([account.scope, access.scope]), 'local', sessionId)
-            if (hasStoredComposerDraft(storage, key)) return false
+            if (storage && hasStoredComposerDraft(storage, key)) return false
             const previous = this.failedSourceRouteChecks.get(paneId)
-            if (previous?.lease === lease && previous.key === key) {
+            if (previous?.sessionId === sessionId && previous.key === key) {
                 // A completed read authorizes only this immediate rebind. A
                 // later attempt must observe other tabs' attachment writes.
                 if (previous.empty) this.failedSourceRouteChecks.delete(paneId)
                 return previous.empty
             }
-            const check = { lease, key, empty: false }
+            const check = { sessionId, key, empty: false }
             this.failedSourceRouteChecks.set(paneId, check)
             void hasStoredComposerAttachments(key).then(protectedDraft => {
-                if (this.disposed || account.signal.aborted || access.signal.aborted || this.leases.get(paneId) !== lease
-                    || this.failedSourceRouteChecks.get(paneId) !== check) return
-                check.empty = !protectedDraft
+                if (this.failedSourceRouteChecks.get(paneId) !== check) return
+                const current = this.leases.get(paneId)
+                check.empty = !protectedDraft && !this.disposed && !account.signal.aborted && !access.signal.aborted
+                    && current?.status === 'failed' && current.hostId === 'local' && current.sessionId === sessionId
                 if (check.empty) this.rebindFailedSourceRoutes()
                 if (this.failedSourceRouteChecks.get(paneId) === check) this.failedSourceRouteChecks.delete(paneId)
             })
@@ -1759,7 +1783,7 @@ export class WorkspaceController {
             if (!account || account.signal.aborted) return value
             if (!checkpoint && !this.failedSourceRouteIsEmpty(value.id, value.resource.sessionId)) return value
             try {
-                const address = parseSessionResourceId(sessionId), access = this.hosts.get(address.hostId)?.sessions.captureWorkspaceAccess?.(address.sessionId)
+                const address = parseSessionResourceId(sessionId), access = this.hostAuthority(address.hostId)?.captureWorkspaceAccess?.(address.sessionId)
                 if (!access || access.signal.aborted || checkpoint && checkpoint.sessionId !== address.sessionId) return value
                 access.assertCurrent()
                 for (const guard of this.paneCloseGuards.get(value.id) ?? []) if (!guard()) return value
@@ -1856,15 +1880,25 @@ export class WorkspaceController {
                     await this.options.persistence.save(state, this.lifetime.signal)
                     if (this.disposed) return
                     this.confirmedLayout = state
-                    this.saveLocal()
+                    try { this.saveLocal(true) } catch { return }
                     this.publish({ persistence: 'saved', notice: null })
                 } catch (error) {
                     if (this.disposed) return
-                    const latest: unknown = error && typeof error === 'object' && Reflect.get(error, 'name') === 'WorkspaceConflictError' ? Reflect.get(error, 'latest') : null
                     this.queuedSave ??= state
-                    if (latest !== null) {
-                        const remote = parseWorkspaceState(latest)
-                        if (!this.receiveLayout(remote, this.confirmedLayout ?? this.initialLayout)) return
+                    if (error && typeof error === 'object' && Reflect.get(error, 'name') === 'WorkspaceConflictError') {
+                        const latest: unknown = Reflect.get(error, 'latest')
+                        try {
+                            // A remote reset has no layout to rebase; save the pending local layout against its new revision.
+                            if (latest === null) {
+                                if (++rebases < 3) continue
+                                throw error
+                            }
+                            const remote = parseWorkspaceState(latest)
+                            if (!this.receiveLayout(remote, this.confirmedLayout ?? this.initialLayout)) return
+                        } catch (cause) {
+                            this.publish({ notice: `Workspace sync failed: ${errorMessage(cause)}`, persistence: 'failed' })
+                            return
+                        }
                         // Normal races rebase immediately. Continuous concurrent
                         // edits stop after three attempts; the pending edit stays
                         // durable and can be retried from the layout menu.
@@ -1878,6 +1912,11 @@ export class WorkspaceController {
     }
 
     retryPersistence = (): void => {
+        if (!this.queuedSave && this.snapshot.persistence === 'failed') {
+            try { this.saveLocal(true) } catch { return }
+            this.publish({ persistence: 'local', notice: null })
+        }
+        if (!this.options.persistence) return
         if (this.remoteLoaded) void this.flushRemote()
         else void this.loadRemote()
     }

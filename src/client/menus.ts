@@ -20,6 +20,12 @@ export function installWorkspaceMenus(document: Document): () => void {
         // A route action may have already replaced this menu's history entry.
         // It owns the new entry; menu cleanup must never traverse it backwards.
         if (layer && !owns(layer)) layer = undefined
+        const compact = view.matchMedia?.('(max-width: 820px), (pointer: coarse)').matches
+        if (!compact) {
+            if (layer && owns(layer)) view.history.replaceState(layer.state, '', layer.url)
+            layer = undefined
+            return
+        }
         if (openMenus().length) {
             if (layer) return
             const state: unknown = view.history.state

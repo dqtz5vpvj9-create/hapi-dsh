@@ -32,6 +32,7 @@ test('task refresh reads native queue and Goal without writing or replaying a re
   assert.deepEqual(f.controller.getSnapshot().queue?.map(row => row.id), ['first', 'second'])
   assert.deepEqual(f.controller.getSnapshot().goal, { objective: 'Current goal', status: 'active', tokenBudget: 100, tokensUsed: 5, timeUsedSeconds: 2 })
   assert.equal(f.writes.length, 0); assert.equal(f.receipts.length, 0)
+  assert.deepEqual(f.reads.filter(call => call.method === 'thread/queue/list').map(call => call.params?.limit), [100])
   assert.ok(f.reads.every(request => request.params?.threadId === 'thread' && request.sourceId === 'source'))
   assert.equal(remoteNativeTasks(f.session, f.api), remoteNativeTasks({ ...f.session } as RemoteSourceSession, f.api), 'Pane faces share the canonical metadata store and task controller')
 })

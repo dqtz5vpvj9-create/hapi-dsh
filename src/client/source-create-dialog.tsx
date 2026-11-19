@@ -33,7 +33,7 @@ function HostCreation({ controller, host, engine, language, catalog, setBusy }: 
     const creation = choice.current.creation
     return <RemoteCreateSessionForm api={owner.api} access={undefined} creation={creation} catalogState={catalog} sourceEngine={engine} sourceLabels={sourceLabels} onBusyChange={setBusy}
         browseDirectories={browse}
-        language={language} {...(original?.engine === engine ? { initialSourceId: original.sourceId } : {})}
+        language={language} {...(originalSource ? { initialSourceId: originalSource.id } : {})}
         {...(originalSource && context?.hostId === host.id ? { initialDirectory: context.directory } : {})}
         close={controller.closeNewSession} open={async (session, isCurrent) => {
             const current = () => isCurrent() && controller.host(host.id) === host

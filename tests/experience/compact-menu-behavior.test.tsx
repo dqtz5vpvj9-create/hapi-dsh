@@ -94,7 +94,8 @@ test('compact composer keeps its draft, complete attachment and frequent control
 
 
 /** Real menu DOM; only the browser's asynchronous history traversal is controlled. */
-function menuHistory() {
+function menuHistory(compact = true) {
+    vi.stubGlobal('matchMedia', (query: string) => ({ matches: compact && query === '(max-width: 820px), (pointer: coarse)' }))
     const history = window.history, original = { state: history.state, url: location.href }
     const actualPush = history.pushState.bind(history), actualReplace = history.replaceState.bind(history)
     const previous = { state: { route: 'previous' }, url: new URL('/before-menu', location.href).href }
@@ -204,4 +205,18 @@ test('same-URL route replacement remains authoritative even when it carries the 
     history.replaceState(route, '', location.href)
     stop()
     expect(history.state).toEqual(route); expect(platform.pending).toBe(0); expect(location.href).toBe(platform.chat.url)
+})
+
+
+test('desktop action menus leave browser history untouched', async () => {
+    const platform = menuHistory(false); installHistoryMenus(platform)
+    render(<details className="hapi-menu"><summary>Desktop actions</summary><button>Choose</button></details>)
+    await userEvent.click(screen.getByText('Desktop actions'))
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(screen.getByText('Choose')).toBeVisible()
+    expect(platform.position).toBe(1)
+    await userEvent.click(screen.getByText('Choose'))
+    await new Promise(resolve => setTimeout(resolve, 10))
+    expect(platform.pending).toBe(0)
+    expect(history.state).toEqual(platform.chat.state)
 })

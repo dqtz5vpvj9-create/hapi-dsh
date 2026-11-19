@@ -14,14 +14,14 @@ const hhpiRoute: AppSourceRoute = { kind: 'hhpi', hostId: 'runner', sessionId: s
 test('Mark as read asks only the exact original gateway for a bounded head', async () => {
     const requests: unknown[] = []
     const ordinary = { events: async (request: unknown) => { requests.push(request); return ok({ records: [
-        { type: 'event', event: { type: 'user/message', seq: 17, time: 170 } }, { type: 'transient', event: { seq: 18, time: 180 } },
+        { type: 'event', event: { type: 'user/message', seq: 17, time: 170.89 } }, { type: 'transient', event: { seq: 18, time: 180 } },
         { type: 'event', event: { type: 'turn/end', seq: 19, time: 190 } },
     ] }) } } as unknown as Pick<SessionRemote, 'events'>
-    const hhpi = { read: async (request: unknown) => { requests.push(request); return ok({ session: { id: hhpiRoute.sessionId }, epoch: 'accepted-generation',
-        entries: [{ type: 'event', event: { type: 'assistant/message', seq: 91, time: 910 } },
+    const hhpi = { read: async (request: unknown) => { requests.push(request); return ok({ session: { id: hhpiRoute.sessionId, updatedAt: 970.95 }, hasAfter: false, epoch: 'accepted-generation',
+        entries: [{ type: 'event', event: { type: 'assistant/message', seq: 91, time: 910.15 } },
             { type: 'event', event: { type: 'turn/end', seq: 97, time: 970 } }] }) } } as unknown as Pick<HhpiRemoteApi, 'read'>
     const head = createSourceReadHead('runner', ordinary, hhpi), signal = new AbortController().signal
-    assert.deepEqual(await head(hhpiRoute, signal), { position: { kind: 'hhpi', epoch: 'accepted-generation', seq: 91 }, at: 910 })
+    assert.deepEqual(await head(hhpiRoute, signal), { position: { kind: 'hhpi', epoch: 'accepted-generation', seq: 91 }, at: 970 })
     assert.deepEqual(requests, [{ sessionId: hhpiRoute.sessionId, limit: 160 }])
     assert.deepEqual(await head({ kind: 'federated-dsh', hostId: 'runner', sessionId: 'native' }, signal), { position: { kind: 'dsh', seq: 17 }, at: 170 })
     assert.deepEqual(requests[1], { address: { kind: 'session', sessionId: 'native' }, maxMessages: 1 })

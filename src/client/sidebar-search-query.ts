@@ -85,7 +85,7 @@ export function nativeCursorPage(value: unknown): { data: unknown[]; nextCursor:
     if (!object(value) || !Array.isArray(value.data) || value.nextCursor != null && typeof value.nextCursor !== 'string') throw new Error('The source returned an invalid native page.')
     return { data: value.data, nextCursor: typeof value.nextCursor === 'string' && value.nextCursor ? value.nextCursor : null }
 }
-const failure = (cause: unknown) => cause instanceof Error ? cause.message : String(cause)
+const failure = (cause: unknown) => object(cause) && typeof cause.message === 'string' ? cause.message : String(cause)
 export type NativeSearchScope = 'source' | 'conversation'
 export interface NativeSourceSearchSnapshot {
     scope: NativeSearchScope
@@ -146,12 +146,13 @@ export class NativeSourceSearch {
     private async page(cursor: string | null): Promise<void> {
         const abort = new AbortController(); this.searchAbort = abort
         const { query, archived } = this.state
+        const rowLimit = this.state.rows.length + 50
         this.publish({ busy: true, error: '' })
         try {
             // One explicit query consumes small source-local scan pages. Empty
             // intermediate batches are progress, never a full-source no-match.
-            while (!abort.signal.aborted && this.searchAbort === abort) {
-                const page = nativeCursorPage(await this.reads.call('thread/search', { searchTerm: query, archived, cursor, limit: 50, sourceKinds: [...NATIVE_HISTORY_SOURCE_KINDS] }, abort.signal))
+            for (let pages = 0; pages < 8 && !abort.signal.aborted && this.searchAbort === abort; pages++) {
+                const page = nativeCursorPage(await this.reads.call('thread/search', { searchTerm: query, archived, cursor, limit: rowLimit - this.state.rows.length, sourceKinds: [...NATIVE_HISTORY_SOURCE_KINDS] }, abort.signal))
                 if (this.searchAbort !== abort || abort.signal.aborted) return
                 if (page.nextCursor && (page.nextCursor === cursor || this.searchCursors.has(page.nextCursor))) throw new Error('The source search cursor did not advance.')
                 const rows = page.data.map(value => {
@@ -161,7 +162,7 @@ export class NativeSourceSearch {
                 if (page.nextCursor) this.searchCursors.add(page.nextCursor)
                 const prior = cursor ? this.state.rows : [], seen = new Set(prior.map(row => row.nativeId))
                 this.publish({ rows: [...prior, ...rows.filter(row => !seen.has(row.nativeId))], nextCursor: page.nextCursor, complete: page.nextCursor === null })
-                if (page.nextCursor === null) break
+                if (page.nextCursor === null || this.state.rows.length >= rowLimit) break
                 cursor = page.nextCursor
             }
         } catch (cause) { if (!this.reads.isCurrent()) this.dispose(); else if (this.searchAbort === abort && !abort.signal.aborted) this.publish({ error: failure(cause), nextCursor: null }) }
@@ -203,7 +204,7 @@ export class NativeSourceSearch {
                 || !this.state.occurrences.some(value => value.turnId === occurrence.turnId && value.itemId === occurrence.itemId && value.turnCursor === occurrence.turnCursor))) throw new Error('This message match belongs to an earlier search. Select its exact current result again.')
         }
         assertOccurrence()
-        if (this.state.scope === 'source') this.cancelSearch()
+        if (this.state.scope === 'source' && this.state.busy) this.cancelSearch()
         const response = await this.reads.call('thread/read', { threadId: row.nativeId, includeTurns: false })
         if (!object(response) || !object(response.thread) || response.thread.id !== row.nativeId) throw new Error('The source did not resolve the exact native thread.')
         this.assertRow(row); assertOccurrence()

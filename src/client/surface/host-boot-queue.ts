@@ -1,7 +1,7 @@
 /** Plugin evaluation is main-thread work. Open the selected Host before the
  * background catalogs instead of initializing every complete graph at once. */
 export class HostBootQueue {
-    private readonly pending = new Map<string, () => Promise<void>>()
+    private readonly pending = new Map<string, { start: () => Promise<void>; deadline: number }>()
     private readonly active = new Set<string>()
     private disposed = false
     private timer: ReturnType<typeof setTimeout> | undefined
@@ -9,25 +9,34 @@ export class HostBootQueue {
         private readonly foregroundPending: () => boolean = () => false) {}
     add(id: string, start: () => Promise<void>): void {
         if (this.disposed) return
-        this.pending.set(id, start)
+        this.pending.set(id, { start, deadline: this.pending.get(id)?.deadline ?? Date.now() + 6000 })
         this.schedule()
     }
     remove(id: string): void { this.pending.delete(id) }
     prioritize = (): void => { this.schedule() }
     private schedule(delay = 0): void {
-        if (this.disposed || this.active.size >= 2 || this.timer !== undefined || !this.pending.size) return
+        if (this.disposed || this.active.size >= 2 || !this.pending.size) return
+        if (this.timer !== undefined) {
+            if (delay) return
+            clearTimeout(this.timer)
+        }
         this.timer = setTimeout(() => { this.timer = undefined; void this.pump() }, delay)
     }
     private async pump(): Promise<void> {
         const preferred = this.preferred()
-        if ((!preferred || !this.pending.has(preferred)) && this.foregroundPending()) {
+        const oldest = this.pending.entries().next().value
+        if (!oldest) return
+        const overdue = Date.now() >= oldest[1].deadline
+        const preferredPending = preferred !== undefined && this.pending.has(preferred)
+        if (!overdue && !preferredPending && (this.foregroundPending() || this.active.size)) {
             this.schedule(50); return
         }
-        const id = preferred && this.pending.has(preferred) ? preferred : this.active.size ? undefined : this.pending.keys().next().value
-        if (id === undefined || this.disposed) return
+        const id = preferredPending && !overdue ? preferred : oldest[0]
+        if (this.disposed) return
         const task = this.pending.get(id)!
         this.pending.delete(id); this.active.add(id)
-        try { await task() } finally { this.active.delete(id); this.schedule() }
+        this.schedule()
+        try { await task.start() } finally { this.active.delete(id); this.schedule() }
     }
     dispose(): void { this.disposed = true; this.pending.clear(); clearTimeout(this.timer) }
 }

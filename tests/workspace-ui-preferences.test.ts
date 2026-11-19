@@ -26,9 +26,9 @@ test('a failed browser write does not resurrect an older terminal preference', (
     const shared = createWorkspaceUiPreferences({ getItem: () => 'old', setItem: () => { throw new Error('Quota') }, removeItem: () => { throw new Error('Quota') } })
     const published: Array<string | null> = []
     shared.subscribe(() => published.push(shared.getItem('hapi-terminal-touchbar-keys')))
-    assert.throws(() => shared.setItem('hapi-terminal-touchbar-keys', 'current'), /Quota/)
+    shared.setItem('hapi-terminal-touchbar-keys', 'current')
     assert.equal(shared.getItem('hapi-terminal-touchbar-keys'), 'current')
-    assert.throws(() => shared.removeItem('hapi-terminal-touchbar-keys'), /Quota/)
+    shared.removeItem('hapi-terminal-touchbar-keys')
     assert.equal(shared.getItem('hapi-terminal-touchbar-keys'), null)
     assert.deepEqual(published, ['current', null])
     shared.dispose()

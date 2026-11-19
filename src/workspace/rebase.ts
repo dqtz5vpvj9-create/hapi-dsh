@@ -1,6 +1,7 @@
 import { findNode, panes, removePane, type PaneNode, type PaneResource, type WorkspaceNode, type WorkspaceState, type WorkspaceWindow } from '../client/model.ts'
 import { displaySessionBaseId, displaySessionRevision, isSourceDisplaySessionId } from '../client/catalog-readiness.ts'
 import { rebindSessionFileTarget } from './dsh-view.ts'
+import { parseSessionResourceId, sessionResourceId } from '../shared/session-resource-id.ts'
 import { keepLocalView } from './legacy.ts'
 
 /** The caller must retain its local view when two structures cannot be combined. */
@@ -11,11 +12,17 @@ export class WorkspaceRebaseConflictError extends Error {
 
 const equal = (left: unknown, right: unknown): boolean => JSON.stringify(left) === JSON.stringify(right)
 
+function displayAddress(id: string) {
+    try { return parseSessionResourceId(id) }
+    catch { return { hostId: 'local', sessionId: id } }
+}
+
 function resourceMeaning(resource: PaneResource): unknown {
     if (resource.kind === 'empty') return resource
+    const address = displayAddress(resource.sessionId)
     const session = resource.sourceSessionId !== undefined
         ? JSON.stringify(['source', resource.sourceHubId ?? null, resource.sourceSessionId])
-        : isSourceDisplaySessionId(resource.sessionId) ? displaySessionBaseId(resource.sessionId) : resource.sessionId
+        : isSourceDisplaySessionId(address.sessionId) ? sessionResourceId(address.hostId, displaySessionBaseId(address.sessionId)) : resource.sessionId
     return { ...resource, sessionId: session,
         ...('target' in resource && resource.target ? { target: rebindSessionFileTarget(resource.target, resource.sessionId, session) } : {}),
     }
@@ -28,9 +35,10 @@ function sameResource(left: PaneResource, right: PaneResource): boolean {
 function resourceAfter(base: PaneResource | undefined, local: PaneResource, remote: PaneResource): PaneResource {
     if (!sameResource(local, remote)) return base && sameResource(local, base) ? remote : local
     if (local.kind === 'empty' || remote.kind === 'empty') return remote
-    if (isSourceDisplaySessionId(local.sessionId) && isSourceDisplaySessionId(remote.sessionId)
-        && displaySessionBaseId(local.sessionId) === displaySessionBaseId(remote.sessionId)) {
-        return (displaySessionRevision(local.sessionId) ?? 0) > (displaySessionRevision(remote.sessionId) ?? 0) ? local : remote
+    const left = displayAddress(local.sessionId), right = displayAddress(remote.sessionId)
+    if (left.hostId === right.hostId && isSourceDisplaySessionId(left.sessionId) && isSourceDisplaySessionId(right.sessionId)
+        && displaySessionBaseId(left.sessionId) === displaySessionBaseId(right.sessionId)) {
+        return (displaySessionRevision(left.sessionId) ?? 0) > (displaySessionRevision(right.sessionId) ?? 0) ? local : remote
     }
     // A derived binding is not an edit. Keep a newer local resolution if the
     // server still has the base address; otherwise the fetched server wins.

@@ -57,8 +57,17 @@ export function parseWorkbenchChanges(status: string, stagedStats = '', unstaged
 }
 
 /** Paths are interpreted by the source Runner, never by the browser's OS. */
-export function childPath(parent: string, child: string): string { return parent ? `${parent.replace(/[\\/]$/, '')}/${child}` : child; }
-export function parentPath(path: string): string { return path.replace(/[\\/]$/, '').replace(/(?:^|[\\/])[^\\/]+$/, ''); }
+export function childPath(parent: string, child: string): string {
+    if (!parent || /[\\/]$/.test(parent)) return parent + child;
+    const separator = parent.includes('\\') && !parent.startsWith('/') ? '\\' : '/';
+    return parent + separator + child;
+}
+export function parentPath(path: string): string {
+    const root = /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/]?|[\\/])/.exec(path)?.[0] ?? '';
+    const trimmed = path.slice(root.length).replace(/[\\/]+$/, '');
+    const separator = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
+    return root + (separator < 0 ? '' : trimmed.slice(0, separator));
+}
 export function bytesToBase64(bytes: Uint8Array): string {
     let text = '';
     for (let index = 0; index < bytes.length; index += 16_384) text += String.fromCharCode(...bytes.subarray(index, index + 16_384));

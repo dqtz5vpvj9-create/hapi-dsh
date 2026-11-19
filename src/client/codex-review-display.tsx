@@ -9,6 +9,11 @@ function location(finding: SourceReviewFinding): string | null {
     if (!finding.filePath) return null
     return `${finding.filePath}${finding.lineStart === null ? '' : `:${finding.lineStart}${finding.lineEnd !== null && finding.lineEnd !== finding.lineStart ? `–${finding.lineEnd}` : ''}`}`
 }
+function verdict(value: string, zh: boolean): string {
+    if (zh && value === 'patch is correct') return '补丁正确'
+    if (zh && value === 'patch is incorrect') return '补丁有误'
+    return value
+}
 const percent = (value: number): string => `${Math.round(value * 100)}%`
 
 /** A source review is a typed annotation of a final message. This additive
@@ -20,9 +25,9 @@ export function installCodexReviewDisplay(ctx: Context): () => void {
         const language = useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active), zh = language.startsWith('zh')
         if (!records?.length) return null
         return <>{records.map(({ messageId, review }) => <section className="hapi-codex-review" data-hapi-codex-review={messageId}
-            aria-label="Codex review" key={messageId}>
+            aria-label={zh ? 'Codex 审查' : 'Codex review'} key={messageId}>
             <header><strong>{zh ? 'Codex 审查' : 'Codex review'}</strong>
-                {review.overallCorrectness && <span className="hapi-review-badge">{review.overallCorrectness}</span>}
+                {review.overallCorrectness && <span className="hapi-review-badge">{verdict(review.overallCorrectness, zh)}</span>}
                 {review.overallConfidenceScore !== null && <span className="hapi-review-badge">{zh ? '置信度' : 'Confidence'} {percent(review.overallConfidenceScore)}</span>}</header>
             {review.overallExplanation && <p>{review.overallExplanation}</p>}
             <p className="hapi-review-count">{review.findings.length} {zh ? '条发现' : 'findings'}</p>

@@ -22,26 +22,21 @@ function awaitingControlReceipt(error: unknown): boolean {
   return http ? [408, 425, 429].includes(Number(http[1])) || Number(http[1]) >= 500 : /fetch|network|connection|socket|offline|timed? ?out/i.test(error.message)
 }
 
-function deliveryLabel(delivery: SourceDelivery, zh: boolean): string {
-  if (delivery.state === 'queued') return zh ? '操作尚未发送。' : 'This action has not been sent.'
-  return ['send', 'steer'].includes(delivery.operation.kind)
-    ? zh ? '发送失败，原消息仍保留。' : 'Could not send. Your message is retained.'
-    : zh ? '操作未完成，请在原入口重试。' : 'The action did not complete. Try again from its original control.'
+function canRemoveDelivery(delivery: SourceDelivery): boolean {
+  return delivery.state === 'rejected' || delivery.state === 'confirming' || delivery.state === 'owner-accepted'
+    || delivery.state === 'accepted' && !delivery.receipt?.observed
 }
 
-/** Only actionable failures and unsent controls supplement the native message UI. */
 export function SourceDeliveryStatus({ session, zh }: { session: Pick<RemoteSourceSession, 'deliveries' | 'discardSubmission'> & Partial<Pick<RemoteSourceSession, 'retrySubmission'>>; zh: boolean }) {
   const all = useSyncExternalStore(session.deliveries.subscribe, session.deliveries.getSnapshot)
-  // QueueDock/pending submissions and the original body own message content.
-  // Durable acknowledgements remain in the outbox without becoming chat blocks.
-  const deliveries = all.filter(delivery => delivery.state === 'rejected'
+  const deliveries = all.filter(delivery => canRemoveDelivery(delivery)
     || delivery.operation.kind !== 'send' && delivery.operation.kind !== 'steer' && delivery.state === 'queued')
   if (!deliveries.length) return null
-  return <div className="hhpi-source-deliveries">{deliveries.map(delivery => <p key={delivery.operation.operationId} role={delivery.state === 'rejected' ? 'alert' : 'status'} data-hhpi-delivery={delivery.state}>
-    {deliveryLabel(delivery, zh)}
+  return <div className="hhpi-source-deliveries">{deliveries.map(delivery => <p key={delivery.operation.operationId} role={delivery.state === 'rejected' ? 'alert' : 'status'} data-hhpi-delivery={delivery.state} data-hhpi-delivery-id={delivery.operation.operationId} tabIndex={-1}>
+    {delivery.state === 'owner-accepted' ? delivery.receipt?.message || delivery.message : delivery.message}
     {delivery.operation.kind !== 'send' && delivery.state === 'queued' && session.retrySubmission && <Button size="sm" variant="ghost" onClick={() => { session.retrySubmission?.(delivery.operation.operationId) }}>{zh ? '继续原请求' : 'Resume original request'}</Button>}
     {delivery.operation.kind !== 'send' && delivery.state === 'queued' && <Button size="sm" variant="ghost" onClick={() => { session.discardSubmission(delivery.operation.operationId) }}>{zh ? '放弃未发送请求' : 'Abandon unsent request'}</Button>}
-    {delivery.state === 'rejected' && <Button size="sm" variant="ghost" onClick={() => { session.discardSubmission(delivery.operation.operationId) }}>{zh ? '移除' : 'Dismiss'}</Button>}
+    {canRemoveDelivery(delivery) && <Button size="sm" variant="ghost" onClick={() => { session.discardSubmission(delivery.operation.operationId) }}>{zh ? '移除' : 'Remove'}</Button>}
   </p>)}</div>
 }
 
@@ -127,11 +122,11 @@ export function installRemoteSourceControls(ctx: Context): () => void {
     const controlStatus = useSyncExternalStore(session.controlStatus.subscribe, session.controlStatus.getSnapshot)
     const imagePreparation = session.projections.faceOf('hhpiPreparingImages')
     const preparingImages = useSyncExternalStore(imagePreparation.subscribe, imagePreparation.getSnapshot)
-    const zh = ctx.locale.getSnapshot().active.startsWith('zh')
+    const zh = useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active).startsWith('zh')
     return <div className="hhpi-source-dock" data-hhpi-source={metadata.id}>
       {sourceIsOffline(metadata) && <p role="status">{zh ? '等待连接恢复，已读内容与已提交消息保留。' : 'Waiting for the source connection. Read history and submitted messages are retained.'}</p>}
       {preparingImages === true && <p role="status">{zh ? '正在本机优化图片…' : 'Optimizing images on this device…'}</p>}
-      {controlStatus && <p role="alert">{zh ? '操作未完成，请在原入口重试。' : 'The action did not complete. Try again from its original control.'}</p>}
+      {controlStatus && <p role="alert">{controlStatus}</p>}
       <SourceDeliveryStatus session={session} zh={zh}/>
       {metadata.pendingRequests.map(request => <SourceApprovalControl key={request.id} session={session} request={request} zh={zh} disabled={sourceIsOffline(metadata)}/>)}
     </div>

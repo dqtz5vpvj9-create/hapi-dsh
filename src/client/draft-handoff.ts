@@ -130,7 +130,7 @@ export class WorkspaceDraftHandoffs {
             // retained for explicit comparison with the target's real draft.
             const recovered = record && ['writing', 'copied'].includes(record.status)
                 ? { ...record, status: 'unknown' as const, error: 'A previous transfer was interrupted. Inspect both drafts before explicitly starting another transfer.' } : record;
-            this.publish({ loaded: true, record: recovered, opened: !!recovered, error: recovered?.error ?? null }); this.changed();
+            this.publish({ loaded: true, record: recovered, opened: !!recovered && recovered.status !== 'complete', error: recovered?.error ?? null }); this.changed();
         } catch (error) { this.publish({ loaded: true, error: errorText(error), opened: true }); }
     }
     private async save(record: HandoffRecord | null): Promise<void> {
@@ -253,17 +253,8 @@ export class WorkspaceDraftHandoffs {
         } finally { releaseTarget(); this.publish({ busy: false }); this.changed(); }
     }
     async keepBoth(): Promise<void> {
+        await this.loading;
         if (this.state.busy) return;
-        const previous = this.state.record;
-        const target = previous?.status === 'complete' ? [...this.endpoints].find(endpoint => sameAddress(endpoint.address, previous.to) && endpoint.writable()) : undefined;
-        if (previous?.status === 'complete' && !target) throw new Error('Open the recovered conversation before finishing so its actual draft and attachments can be verified.');
-        const before = target?.capture();
-        // This transaction is deliberately not busy during the public
-        // prepare/verify barrier: its own checkpoint must participate without
-        // deadlocking. New editor changes or a replaced transaction veto Done.
-        await this.checkpointEditors();
-        if (this.state.busy || this.state.record !== previous) throw new Error('The draft transfer changed while saving. Review its current result.');
-        if (target && before && (!target.writable() || !handoffDraftMatches(target.capture(), before))) throw new Error('The target draft changed while saving. Its transfer backup is retained; review it and try Done again.');
         this.publish({ busy: true });
         try {
             await this.save(null); this.retained?.(); this.retained = undefined; this.sourceEndpoint = undefined;

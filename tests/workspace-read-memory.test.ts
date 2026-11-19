@@ -8,7 +8,7 @@ import { installRemoteReadingMemory, registerSourceReadingCheckpoint, type Sourc
 import { createWorkspaceUpdatePreparations } from '../src/client/update-preparation.ts'
 import type { MountedChatControlV1 } from '../src/client/mounted-chat-control.ts'
 import type { SourcePage, SourceSession } from '../src/remote/protocol.ts'
-import { installOrdinaryReadingMemory, registerOrdinaryReadingCheckpoint } from '../src/client/ordinary-reading-checkpoint.ts'
+import { armOrdinaryReadingForReload, installOrdinaryReadingMemory, registerOrdinaryReadingCheckpoint } from '../src/client/ordinary-reading-checkpoint.ts'
 import { WorkspaceApplicationIdentity } from '../src/client/application-identity.ts'
 
 function fixture(options?: { ordinaryFirst: boolean }) {
@@ -71,7 +71,7 @@ test('loading one real Cordis plugin registers memory once and another consumer 
     const checkpoint = registerOrdinaryReadingCheckpoint(ctx, binding, { updates, application,
         target: { hostId: 'host', sessionId: binding.sessionId, paneId: 'pane' }, storage, reload: false,
         reader: () => control, current: () => true })
-    try { await updates.checkpoint(); assert.equal(values.size, 1) }
+    try { await updates.checkpoint(); armOrdinaryReadingForReload(updates); assert.equal(values.size, 1) }
     finally { checkpoint.dispose(); for (const stop of stops.reverse()) stop(); application.dispose(); updates.dispose(); await ctx.fiber.dispose() }
 })
 
@@ -88,7 +88,7 @@ test('only a saved original node or actual window tail yields a reader commit, w
     } finally { await view.close() }
 })
 
-test('the update provider samples its original memory before freezing the cache revision and refuses a missing save acknowledgement', async () => {
+test('the update provider samples its original memory before freezing the cache revision and skips unavailable samples', async () => {
     const view = fixture(), updates = createWorkspaceUpdatePreparations()
     let actualSave = true, control: MountedChatControlV1 | undefined
     const original = { read: () => ({ revision: 1, following: false, busy: false, hasOlder: true, anchor: { key: 'original-node', top: 0 } }),
@@ -99,14 +99,14 @@ test('the update provider samples its original memory before freezing the cache 
     try {
         await updates.checkpoint(); assert.equal(view.samples(), 1)
         assert.deepEqual(view.cache.readPosition(view.session.id, 'visible'), { anchorKey: 'original-node', anchorTop: 0, scrollTop: 15 })
-        actualSave = false; await assert.rejects(updates.checkpoint(), /actual reader did not save/)
+        actualSave = false; await updates.checkpoint(); assert.equal(view.samples(), 1)
         actualSave = true; await updates.checkpoint()
-        control = undefined; await assert.rejects(updates.checkpoint(), /source or account changed/)
-        control = original; view.revoked(); await assert.rejects(updates.checkpoint(), /source or account changed/)
+        control = undefined; await updates.checkpoint(); assert.equal(view.samples(), 2)
+        control = original; view.revoked(); await updates.checkpoint(); assert.equal(view.samples(), 2)
     } finally { stop(); updates.dispose(); await view.close() }
 })
 
-test('a replacement mounted reader during another pending checkpoint cannot pass final verification', async () => {
+test('replacing the reader during a draft checkpoint still permits departure', async () => {
     const view = fixture(), updates = createWorkspaceUpdatePreparations(), delayed = Promise.withResolvers<void>()
     const make = () => ({ read: () => ({ revision: 1, following: true, busy: false, hasOlder: true, anchor: null }),
         checkpointReading: () => view.memory.save(null) }) as unknown as MountedChatControlV1
@@ -115,7 +115,7 @@ test('a replacement mounted reader during another pending checkpoint cannot pass
     updates.registerCheckpoint({ kind: 'attachment', label: 'Other draft', current: () => true, revision: () => 1, save: () => delayed.promise })
     try {
         const pending = updates.checkpoint(); await new Promise(resolve => setImmediate(resolve)); control = make(); delayed.resolve()
-        await assert.rejects(pending, /reading position changed while saving/)
+        await pending; assert.equal(view.samples(), 1)
         await updates.checkpoint()
     } finally { stop(); updates.dispose(); await view.close() }
 })

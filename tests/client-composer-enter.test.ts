@@ -173,8 +173,8 @@ test('original Enter preference migrates without a new namespace and failed writ
   assert.equal(writeComposerEnterPreference(shared, 'newline'), true); assert.equal(data.get(COMPOSER_ENTER_KEY), 'newline')
   const failing = createWorkspaceUiPreferences({ getItem: () => null, setItem() { throw new Error('quota') }, removeItem() { throw new Error('quota') } })
   const values: string[] = []; failing.subscribe(() => values.push(readComposerEnterPreference(failing)))
-  assert.equal(writeComposerEnterPreference(failing, 'newline'), false); assert.equal(readComposerEnterPreference(failing), 'newline')
-  assert.equal(writeComposerEnterPreference(failing, 'send'), false); assert.equal(readComposerEnterPreference(failing), 'send')
+  assert.equal(writeComposerEnterPreference(failing, 'newline'), true); assert.equal(readComposerEnterPreference(failing), 'newline')
+  assert.equal(writeComposerEnterPreference(failing, 'send'), true); assert.equal(readComposerEnterPreference(failing), 'send')
   assert.deepEqual(values, ['newline', 'send']); shared.dispose(); failing.dispose()
 })
 

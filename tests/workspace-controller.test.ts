@@ -1415,3 +1415,153 @@ test('a failed unmounted native view recovers its original Host without bypassin
         } finally { stop(); controller.dispose(); local.disposeMain(); remote.disposeMain(); application.dispose() }
     }
 })
+
+test('Cordis authorities recover a failed local pane across catalog churn and manual retry during an IndexedDB read', async t => {
+    const machine = 'fixture-windows', nativeId = 'fixture-rollout'
+    const id = `hhpi:${machine}:win-native:codex:${nativeId}`
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB')
+    t.after(() => { if (previous) Object.defineProperty(globalThis, 'indexedDB', previous); else Reflect.deleteProperty(globalThis, 'indexedDB') })
+    for (const mode of ['restored', 'retry-without-storage']) {
+        const databases = Promise.withResolvers<IDBDatabaseInfo[]>()
+        let checks = 0
+        Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: { databases() { ++checks; return databases.promise } } })
+        const local = fixture(), remote = fixture(), application = new WorkspaceApplicationIdentity()
+        application.set({ accountId: 'owner', origin: 'https://workspace.test' }, 'device')
+        const signal = application.getSnapshot()!.signal
+        const access = (scope: string) => ({ captureWorkspaceAccess: () => ({ scope, signal, assertCurrent() { signal.throwIfAborted() } }) })
+        local.navigation.openSession = () => {}
+        let localResolves = 0
+        const sourceWorkspaceAuthority = { ...access('local'), async resolveSession() {
+            ++localResolves
+            throw new Error('No registered source owns this session identity.')
+        } }
+        if (mode === 'restored') {
+            const saved = initialWorkspace(() => 'saved')
+            saved.windows[0]!.root = { type: 'pane', id: 'original-pane', resource: { kind: 'chat', sessionId: id } }
+            saved.focused[saved.activeWindowId] = 'original-pane'
+            local.memory.set(local.options.storageKey, JSON.stringify(saved))
+        } else delete local.options.storage
+        const controller = new WorkspaceController({ ...local.options, application, sourceWorkspaceAuthority,
+            ...(mode === 'restored' ? {} : { sourceSessionQuery: id }) })
+        try {
+            await turn()
+            const paneId = controller.store.focusedPane().id
+            const failed = controller.getSnapshot().leases.get(paneId)
+            assert.equal(failed?.status, 'failed')
+            assert.equal(failed?.causeMessage, 'No registered source owns this session identity.')
+            const remoteExact = `hhpi:${machine}:win-native:codex:omitted`
+            remote.navigation.openSession = () => {}
+            const resolved: string[] = []
+            controller.addHost({ id: machine, label: 'Windows', sessions: remote.sessions, navigation: remote.navigation,
+                sourceWorkspaceAuthority: { ...access('remote'), async resolveSession(target) { resolved.push(target); remote.add(target) } },
+                renderConversation: () => null })
+            remote.add(id)
+            remote.project(id, { hhpiSource: { id, machineId: machine, sourceId: 'win-native', engine: 'codex', nativeId,
+                title: 'Fixture', cwd: 'C:\\work', updatedAt: 1, status: 'running', activeTurnId: null,
+                capabilities: { send: true, steer: true, cancel: true, approve: true, files: true }, pendingRequests: [] } })
+            const before = controller.getSnapshot().leases.get(paneId)
+            local.publish()
+            assert.notEqual(controller.getSnapshot().leases.get(paneId), before, 'catalog reconciliation actually replaced the lease object')
+            if (mode !== 'restored') controller.retryPane(paneId)
+            await turn()
+            assert.equal(localResolves, mode === 'restored' ? 1 : 2)
+            assert.equal(checks, 1, 'the same account and target share the pending attachment check')
+            assert.equal(focusedResourceId(controller), id)
+            databases.resolve([])
+            await turn()
+            const rebound = controller.getSnapshot().leases.get(paneId)
+            assert.equal(rebound?.hostId, machine)
+            assert.equal(rebound?.status, 'ready')
+            assert.equal(focusedResourceId(controller), sessionResourceId(machine, id))
+            controller.openSession(sessionResourceId(machine, remoteExact))
+            await turn()
+            assert.deepEqual(resolved, [remoteExact], 'the remote catalog facade uses its own HHPI resolver')
+        } finally { databases.resolve([]); controller.dispose(); local.disposeMain(); remote.disposeMain(); application.dispose() }
+    }
+})
+
+test('native pins follow the original session across hosts and reload without calling DSH pin RPCs', async () => {
+    const source = fixture(), remote = fixture(), id = 'hhpi:paired:source:codex:thread'
+    source.add(id); remote.add(id)
+    const controller = new WorkspaceController(source.options)
+    const address = sessionResourceId('paired', id)
+    controller.addHost({ id: 'paired', label: 'Paired', sessions: remote.sessions, navigation: remote.navigation, renderConversation: () => null })
+    try {
+        await controller.sessionAction(address, 'pin')
+        assert.equal(controller.getSnapshot().catalog.byId[address]?.pinned, true)
+        assert.equal(controller.getSnapshot().catalog.byId[id]?.pinned, true)
+        assert.deepEqual(remote.actions, [])
+    } finally { controller.dispose() }
+    const restored = new WorkspaceController(source.options)
+    try {
+        assert.equal(restored.getSnapshot().catalog.byId[id]?.pinned, true)
+        await restored.sessionAction(id, 'unpin')
+        assert.equal(restored.getSnapshot().catalog.byId[id]?.pinned, false)
+        assert.deepEqual(source.actions, [])
+    } finally { restored.dispose() }
+})
+
+test('malformed server conflict settles the save and retries the same pending edit', async () => {
+    const f = fixture()
+    let saves = 0
+    const controller = new WorkspaceController({ ...f.options, persistence: {
+        load: async () => null,
+        save: async () => { if (++saves === 1) throw Object.assign(new Error('conflict'), { name: 'WorkspaceConflictError', latest: { corrupt: true } }) },
+    } })
+    try {
+        await turn()
+        assert.equal(controller.getSnapshot().persistence, 'failed')
+        controller.retryPersistence(); await turn()
+        assert.equal(saves, 2)
+        assert.equal(controller.getSnapshot().persistence, 'saved')
+    } finally { controller.dispose() }
+})
+
+test('a browser-only save failure can retry local storage', () => {
+    const f = fixture(), store = f.options.storage!
+    let denied = true
+    const controller = new WorkspaceController({ ...f.options, storage: { getItem: store.getItem, setItem(key, value) {
+        if (denied && key === f.options.storageKey) throw new Error('storage quota')
+        store.setItem(key, value)
+    } } })
+    try {
+        controller.store.createWindow()
+        assert.equal(controller.getSnapshot().persistence, 'failed')
+        denied = false; controller.retryPersistence()
+        assert.equal(controller.getSnapshot().persistence, 'local')
+        assert.equal(JSON.parse(store.getItem(f.options.storageKey)!).windows.length, 2)
+    } finally { controller.dispose() }
+})
+
+test('a conflict after a server layout reset retries against the new empty baseline', async () => {
+    const f = fixture(), writes: WorkspaceState[] = []
+    const controller = new WorkspaceController({ ...f.options, persistence: {
+        load: async () => null, save: async state => {
+            writes.push(state)
+            if (writes.length === 1) throw new WorkspaceConflictError(null)
+        },
+    } })
+    try {
+        await turn()
+        assert.equal(controller.getSnapshot().persistence, 'saved')
+        assert.equal(writes.length, 2)
+        assert.equal(writes[0], writes[1])
+    } finally { controller.dispose() }
+})
+
+test('a rejected workspace directory leaves creation editable before native session dispatch', async () => {
+    const f = fixture()
+    const create = f.options.workspaces!.create
+    f.options.workspaces!.create = async request => {
+        if (request.path === '/typo') throw new Error('Invalid directory')
+        return create(request)
+    }
+    const controller = new WorkspaceController(f.options)
+    let dispatched = 0
+    try {
+        await assert.rejects(controller.createSession('local', '/typo', 'first', () => true, () => { ++dispatched }), /Invalid directory/)
+        assert.equal(dispatched, 0)
+        await controller.createSession('local', '/correct', 'second', () => true, () => { ++dispatched })
+        assert.equal(dispatched, 1)
+    } finally { controller.dispose(); f.disposeMain() }
+})

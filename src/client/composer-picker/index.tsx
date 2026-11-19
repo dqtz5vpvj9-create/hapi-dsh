@@ -127,7 +127,7 @@ export function SourceControls({ ctx, props, initial, permissionCapable, data, l
         <header><strong>{heading}</strong><button type="button" aria-label={tr('Close picker', '关闭选择器')} onClick={() => close(true)}><Glyph kind="close"/></button></header>
         {visible === 'effort' && <>
             {data && data.efforts.length > 0 && <EffortChoices data={data} disabled={disabled || !data.editable.effort} select={select} tr={tr} name={`${id}-effort`}/>}
-            {data && (data.fastAvailable || data.fast) && <div className="hapi-picker-fast"><span>Fast</span>
+            {data && (data.fastAvailable || data.fast) && <div className="hapi-picker-fast"><span>{tr('Fast', '快速')}</span>
                 <button className="hapi-picker-switch" type="button" role="switch" aria-label={tr('Fast mode', '快速模式')} aria-checked={data.fast}
                     disabled={disabled || !data.editable.fast} onClick={() => select({ kind: 'fast', value: !data.fast })}><span/></button></div>}
         </>}
@@ -140,7 +140,7 @@ export function SourceControls({ ctx, props, initial, permissionCapable, data, l
         </div>}
         {visible === 'model' && data && data.efforts.length > 0 && <div className="hapi-picker-model-footer">
             <EffortChoices data={data} disabled={disabled || !data.editable.effort} select={select} tr={tr} name={`${id}-model-effort`}/>
-            {(data.fastAvailable || data.fast) && <div className="hapi-picker-fast"><span>Fast</span>
+            {(data.fastAvailable || data.fast) && <div className="hapi-picker-fast"><span>{tr('Fast', '快速')}</span>
                 <button className="hapi-picker-switch" type="button" role="switch" aria-label={tr('Fast mode', '快速模式')} aria-checked={data.fast}
                     disabled={disabled || !data.editable.fast} onClick={() => select({ kind: 'fast', value: !data.fast })}><span/></button></div>}
         </div>}

@@ -155,7 +155,7 @@ export function installArtifactPreview(ctx: Context, client: SourceFileClient): 
         } }))
         disposers.push(child.sidebarRightTabs.register({ id: ARTIFACT_TAB_ID, kind: ARTIFACT_TAB_KIND, keepMounted: true,
             patterns: [`dsh-resource://${WORKSPACE_DOCUMENT_PROTOCOL}/[\\s\\S]+`], priority: 'fallback',
-            canOpen: address => parseWorkspaceDocumentAddress(address) !== null, title: () => 'Source document',
+            canOpen: address => parseWorkspaceDocumentAddress(address) !== null, title: () => child.locale.getSnapshot().active.startsWith('zh') ? '源文档' : 'Source document',
         }))
         const Body = (props: ArtifactBodyProps) => {
             const { tab } = props.useTabInfo(), state = props.useResource<'hhpi-document'>(tab.contentId), resource = state.value

@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react'
+import { useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type {} from '@deepseek-ai/dsh-client-ui-input-trigger/client'
@@ -47,8 +47,8 @@ export function installComposerAutosave(ctx: Context, authenticatedIdentity?: Co
                 return () => { unwatch(); checkpoint?.(); stop() }
             } catch (error) { report(error); return unavailable(true) }
         }, [key, identity, props.sessionId, props.sessionBinding, props.inputActions])
+        const zh = useSyncExternalStore(listener => ctx.locale.subscribe?.(listener) ?? (() => {}), () => ctx.locale.getSnapshot().active).startsWith('zh')
         if (!recoveries.length || !key) return null
-        const zh = ctx.locale.getSnapshot().active.startsWith('zh')
         return <details className="hapi-draft-recovery"><summary>{zh ? '恢复另一份未发送草稿' : 'Recover another unsent draft'}</summary>
             {recoveries.map((draft, index) => <div key={index}><pre style={{ whiteSpace: 'pre-wrap', maxHeight: 120, overflow: 'auto' }}>{draft.text}</pre>
                 <button type="button" disabled={phase === 'submitting' || phase === 'adjudicating'} onClick={() => {

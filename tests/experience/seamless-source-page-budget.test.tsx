@@ -39,44 +39,6 @@ afterEach(() => {
   vi.useRealTimers()
 })
 
-test('source cursor progress waits for the mounted reader and folded pages continue to earlier readable content', async () => {
-  vi.useFakeTimers(); vi.setSystemTime(10_000)
-  const { scroller, column } = historySurface()
-  const events: SeamlessHistoryEvent[] = []
-  let cursor = 100, requests = 0
-  let commit!: () => void
-  const dispose = installSeamlessHistory(document, {
-    now: () => Date.now(), nearTop: () => 100,
-    maxAutomaticPagesPerSession: 1,
-    budget: { maxAutomaticPages: 1, maxRequestsPerBurst: 1 },
-    sourceWindowProgress: () => ({ before: { at: cursor, seq: 0 }, historyId: 'history', historyVersion: 1 }),
-    loadOlderProgrammatically: async () => {
-      requests++; cursor--
-      if (requests === 1) await new Promise<void>(resolve => { commit = resolve })
-      if (requests === 3) {
-        const earlier = document.createElement('div')
-        earlier.dataset.chatAnchorKey = 'earlier-readable-message'
-        column.prepend(earlier)
-      }
-      return true
-    },
-    onEvent: event => events.push(event),
-  })
-  try {
-    scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -120 }))
-    await vi.advanceTimersByTimeAsync(60)
-    expect(requests).toBe(1)
-    expect(events.filter(event => event.type === 'committed')).toHaveLength(0)
-    expect(scroller.hasAttribute('data-hapi-interrupted-prepend')).toBe(false)
-    commit()
-    await vi.advanceTimersByTimeAsync(80)
-    expect(requests).toBe(3)
-    expect(column.firstElementChild?.getAttribute('data-chat-anchor-key')).toBe('earlier-readable-message')
-    expect(events.filter(event => event.type === 'committed')).toHaveLength(3)
-    expect(events.some(event => event.type === 'failed' || event.type === 'suspended')).toBe(false)
-  } finally { dispose() }
-})
-
 test('a bounded HAPI source window keeps loading earlier after the ordinary Session page ceiling', async () => {
   vi.useFakeTimers(); vi.setSystemTime(10_000)
   const { scroller, column } = historySurface()

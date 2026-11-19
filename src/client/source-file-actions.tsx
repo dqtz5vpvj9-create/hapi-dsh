@@ -48,6 +48,7 @@ const en = {
   useBrowser: 'Use this saved browser draft', keepBrowser: 'Keep my current draft in this browser', downloadDraft: 'Download current draft',
   useBrowserAsk: 'Replace the current editor text with this saved browser draft? Download your current draft first if you want to keep both.',
   recover: 'Recover source file operation', receipt: 'Saved operation intent', receiptId: 'Operation ID', readReceipt: 'Read saved operation',
+  uploadReviewed: 'The staged upload is closed on this device.',
   reviewed: 'Source state checked. You can start a new operation.',
   omittedPaths: 'Additional affected paths omitted from the bounded browser receipt',
   resumeUpload: 'Resume original upload', reselectUpload: 'Reselect original file', cancelUpload: 'Cancel staged upload',
@@ -79,6 +80,7 @@ const zh: Record<keyof typeof en, string> = {
   useBrowser: '采用此浏览器保存草稿', keepBrowser: '在浏览器中保留当前草稿', downloadDraft: '下载当前草稿',
   useBrowserAsk: '用这份浏览器保存草稿替换当前编辑器内容吗？如需保留两份，请先下载当前草稿。',
   recover: '恢复源文件操作', receipt: '已保存的操作意图', receiptId: '操作 ID', readReceipt: '读取已保存的操作',
+  uploadReviewed: '本机的暂存上传已结束。',
   reviewed: '已核对源端当前状态，可继续操作。',
   omittedPaths: '浏览器有界回执中省略的其他受影响路径数量',
   resumeUpload: '继续原上传', reselectUpload: '重选原文件', cancelUpload: '取消暂存上传',
@@ -349,7 +351,7 @@ function SourceManage({ actions, context, cwd, path, directory, writable, open, 
       <p className="hapi-source-path">{state.request.path}{'destination' in state.request ? ` → ${state.request.destination}` : ''}</p>
       {state.request.action === 'upload' && <p>{state.uploadedBytes ?? 0} / {state.request.bytes} B · {state.request.mimeType}</p>}
       {!state.busy && !uploading && state.phase === 'confirmed' && state.result?.status === 'applied' && <p role="status" className="hapi-source-status">{t('completed')}</p>}
-      {state.phase === 'reviewed' && state.result?.status !== 'applied' && <p className="hapi-source-help">{t('reviewed')}</p>}
+      {state.phase === 'reviewed' && state.result?.status !== 'applied' && <p className="hapi-source-help">{t(state.request.action === 'upload' ? 'uploadReviewed' : 'reviewed')}</p>}
     </section>}
     <form className="hapi-source-form" onSubmit={event => { event.preventDefault(); void submit() }}>
       <label>{t('operation')}<select value={action} disabled={disabled} onChange={event => {
@@ -373,7 +375,7 @@ function SourceManage({ actions, context, cwd, path, directory, writable, open, 
       {!state.hasUploadFile && <p>{t('needUploadFile')}</p>}
       <button type="button" disabled={!writable || state.busy || state.storageError !== null} onClick={() => { if (state.hasUploadFile) void mutation.resumeUpload(); else resumeInput.current?.click() }}>{state.hasUploadFile ? t('resumeUpload') : t('reselectUpload')}</button>
       <input ref={resumeInput} type="file" hidden aria-label={t('reselectUpload')} onChange={event => { const file = event.target.files?.[0]; event.target.value = ''; if (file && window.confirm(`${t('reselectAsk')}\n${state.request?.path}`)) void mutation.resumeUpload(file, true) }}/>
-      <button type="button" disabled={!writable || state.busy || !state.request.uploadId} onClick={() => { void mutation.cancelUpload() }}>{t('cancelUpload')}</button>
+      <button type="button" disabled={state.busy || (!writable && !!state.request.uploadId)} onClick={() => { void mutation.cancelUpload() }}>{t('cancelUpload')}</button>
     </div>}
     {state.uncertain && <div className="hapi-source-warning"><p>{t('uncertain')}</p><button type="button" disabled={state.busy} onClick={() => { void mutation.inspect() }}>{t('inspect')}</button>
       {state.observed && <><ul>{state.observed.map(row => <li key={row.path}><span className="hapi-source-path">{row.path}</span>: {row.entry ? `${row.entry.type} · ${row.entry.bytes} B · ${row.entry.version}` : t('notFound')}</li>)}</ul>

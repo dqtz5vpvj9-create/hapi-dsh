@@ -53,8 +53,7 @@ function send(response: ServerResponse, status: number, value?: unknown): void {
 }
 export function mountSourceAttentionRoutes(services: SourceAttentionRouteServices, options: SourceAttentionRouteOptions): () => void {
     const lifetime = new AbortController(), signal = AbortSignal.any([options.signal, lifetime.signal]);
-    const pollableConfigured = new Map(options.sources.filter(source => source.engine === 'codex').map(source => [source.id, source]));
-    const resolvableConfigured = new Map(options.sources.filter(source => source.engine !== 'dsh').map(source => [source.id, source]));
+    const configured = new Map(options.sources.filter(source => source.engine !== 'dsh').map(source => [source.id, source]));
     const native: AttentionSource = { id: 'native-dsh', machineId: options.machineId, engine: 'dsh', routeKind: 'federated-dsh' };
     const sourceAccess = (principal: Principal): SourceAccess => resource => !signal.aborted && services.remoteAccess.decide({ principal,
         action: resource.kind === 'source' ? 'hhpi/nativeEvents' : 'hhpi/resolve',
@@ -63,7 +62,7 @@ export function mountSourceAttentionRoutes(services: SourceAttentionRouteService
     const sessionAccess = (principal: Principal, source: AppSourceRoute): boolean => !signal.aborted && services.remoteAccess.decide({ principal,
         action: source.kind === 'hhpi' ? 'hhpi/resolve' : 'session/page', resources: [{ kind: 'session', id: source.sessionId as SessionId }],
     }).kind === 'allow';
-    const checkDescriptor = (source: AttentionSource, principal: Principal, configured: typeof resolvableConfigured): void => {
+    const checkDescriptor = (source: AttentionSource, principal: Principal): void => {
         signal.throwIfAborted();
         if (source.routeKind === 'federated-dsh') {
             if (source.id !== native.id || source.machineId !== native.machineId || source.engine !== native.engine) throw new RouteError(404, 'The original native DSH source is unavailable.');
@@ -78,9 +77,9 @@ export function mountSourceAttentionRoutes(services: SourceAttentionRouteService
         if (source.hostId !== 'local' || source.kind === 'federated-dsh' || !sessionAccess(principal, source)) throw failAccess();
         if (source.kind === 'hhpi') {
             const descriptor: AttentionSource = { id: source.identity.sourceId, machineId: source.identity.machineId, engine: source.identity.engine, routeKind: 'hhpi' };
-            checkDescriptor(descriptor, principal, resolvableConfigured);
+            checkDescriptor(descriptor, principal);
             await options.gateway.resolve(source.sessionId, sourceAccess(principal), current);
-            checkDescriptor(descriptor, principal, resolvableConfigured);
+            checkDescriptor(descriptor, principal);
         } else if (isSourceDisplayId(source.sessionId)) throw failAccess();
         current.throwIfAborted(); if (!sessionAccess(principal, source)) throw failAccess();
     };
@@ -95,7 +94,7 @@ export function mountSourceAttentionRoutes(services: SourceAttentionRouteService
             const principal = services.connection.browserPeer.principal;
             if (name === 'catalog') {
                 if (new URL(request.url ?? '/', 'http://runner.local').search) throw new RouteError(400, 'The attention catalog has no query.');
-                const sources: AttentionSource[] = [native, ...[...pollableConfigured.values()].filter(source => sourceAccess(principal)({ kind: 'source', id: source.id }))
+                const sources: AttentionSource[] = [native, ...[...configured.values()].filter(source => sourceAccess(principal)({ kind: 'source', id: source.id }))
                     .map(source => ({ id: source.id, machineId: source.machineId, engine: source.engine, routeKind: 'hhpi' as const }))];
                 checkConnection(); send(response, 200, attentionCatalogSchema.parse({ sources })); return;
             }
@@ -124,7 +123,7 @@ export function mountSourceAttentionRoutes(services: SourceAttentionRouteService
                 await authorize(target.source, principal, current); checkConnection(); send(response, 200, { state }); return;
             }
             const value = pollSchema.parse(query(request, ['source', 'cursor', 'waitMs']));
-            const checkPollSource = () => checkDescriptor(value.source, principal, pollableConfigured);
+            const checkPollSource = () => checkDescriptor(value.source, principal);
             checkPollSource();
             const timeout = new AbortController(), active = AbortSignal.any([current, timeout.signal]);
             const timer = setTimeout(() => timeout.abort(new DOMException('The bounded attention poll completed.', 'TimeoutError')), value.waitMs ?? SOURCE_ATTENTION_POLL_MS);
@@ -156,6 +155,6 @@ export function mountSourceAttentionRoutes(services: SourceAttentionRouteService
                 { error: error instanceof RouteError ? error.message : 'The original source attention service is unavailable.' });
         } finally { response.off('close', close); closed.abort(); }
     } });
-    const stops = (['catalog', 'poll', 'authorize', 'locate', 'request'] as const).map(register);
+    const stops = (['catalog', 'poll', 'authorize', 'authorize-many', 'locate', 'request'] as const).map(register);
     return () => { lifetime.abort(); for (const stop of stops.reverse()) stop(); };
 }

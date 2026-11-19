@@ -64,7 +64,11 @@ export class SourceFileEdit {
     const revision = this.revision
     try {
       if (!this.initialized) {
-        const saved = await this.journal.read(sourceDocumentDraftKey(this.context.owner, this.document))
+        const saved = await this.journal.read(sourceDocumentDraftKey(this.context.owner, this.document)).catch(error => {
+          this.persistenceError = new Error(describe(error))
+          this.update({ error: describe(error) })
+          return null
+        })
         if (saved?.draft && this.state.base && (saved.draft.text !== this.state.text || saved.draft.base.version !== this.state.base.version || saved.draft.uncertain !== this.state.uncertain)) {
           this.inspectedBrowserRevision = saved.revision; this.update({ browserDraft: saved.draft })
           throw new Error('A different saved browser draft exists for this source file. Compare the saved copy with the open editor before choosing which to keep.')
@@ -84,14 +88,16 @@ export class SourceFileEdit {
 
   async save(): Promise<void> {
     const { base, text, busy, uncertain } = this.state
-    if (!this.writable || !base?.version || busy || uncertain || !this.dirty) return
+    if (!this.initialized || !this.writable || !base?.version || busy || uncertain || !this.dirty) return
     const pending = { operationId: randomId(), text, baselineVersion: base.version }
     this.update({ busy: 'save', error: null, saved: false, uncertain: true, pending })
     let dispatched = false
     try {
-      // A reload after a committed write but before its ACK must not lose
-      // the original operation identity/baseline or silently retry the write.
-      await this.checkpoint(); dispatched = true
+      // Keep the pending identity in the browser when possible. The source
+      // still owns the version check if browser recovery storage is unavailable.
+      await this.durableWrite
+      this.lifetime.signal.throwIfAborted()
+      dispatched = true
       const result = await this.context.services.mutations!.save({ target: this.context.owner.binding.target, operationId: pending.operationId,
         path: this.path, text, baseline: { kind: 'version', version: base.version }, ...(base.format === undefined ? {} : { format: base.format }) }, this.access)
       if (result.status !== 'applied') {

@@ -286,3 +286,20 @@ test('two editor views keep their own dirty text and selections when their brows
   expect(inputB.selectionStart).toBe(5); expect(inputB.selectionEnd).toBe(8)
   expect([...first.actions.edits.values()][0]!.getSnapshot().text).not.toBe([...second.actions.edits.values()][0]!.getSnapshot().text)
 })
+
+test.each([true, false])('an interrupted upload without a transfer ID can be cancelled from Files (writable=%s)', async writable => {
+  const context = fileContext()
+  const f = fixture(context, { resolve: async () => context }, writable)
+  await f.storage.write(f.context.owner, null, {
+    operationId: crypto.randomUUID(), phase: 'unknown', createdAt: 1, updatedAt: 1,
+    request: { action: 'upload', path: '/source/missing.txt', bytes: 4, mimeType: 'text/plain' },
+    result: null, observed: null, error: 'Begin response lost', omittedPaths: 0,
+  })
+  fireEvent.click(await screen.findByRole('button', { name: 'tools' }))
+  const cancel = await screen.findByRole('button', { name: 'cancelUpload' })
+  expect(cancel).toBeEnabled()
+  fireEvent.click(cancel)
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'cancelUpload' })).not.toBeInTheDocument())
+  expect(screen.getByText('uploadReviewed')).toBeVisible()
+  expect((await f.storage.read(f.context.owner))?.receipt.phase).toBe('reviewed')
+})

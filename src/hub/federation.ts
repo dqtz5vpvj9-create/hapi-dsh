@@ -11,7 +11,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { DSH_VERSION } from '../cli/config.ts';
 import { CHUNK_BYTES, MACHINE_PREFIX, MACHINES_PATH, MAX_CHANNELS, MAX_FRAME_BYTES, MAX_SOCKET_BYTES, RUNNER_PATH, SOCKET_PATH,
     filterHeaders, safeSocketClose, validateUpstreamPath, validIdentifier, type FederatedMachine, type FederationFrame, type WireHeaders } from '../runner/protocol.ts';
-import { bytes, Tunnel } from '../runner/tunnel.ts';
+import { bytes, deliverSocketData, Tunnel } from '../runner/tunnel.ts';
 import { identityMatches, runtimeIdentity, RUNTIME_PROTOCOL, type RuntimeIdentityV1 } from '../runner/identity.ts';
 import { matchesPairingToken, readPairingStore, type PairedMachine } from './federation-credentials.ts';
 
@@ -421,7 +421,7 @@ export class FederationHub {
         try { id = decodeURIComponent(slash < 0 ? relative : relative.slice(0, slash)); }
         catch { response.writeHead(400); response.end(); return; }
         const state = this.runners.get(id);
-        if (!state) { response.writeHead(this.paired.has(id) ? 503 : 404, { 'cache-control': 'no-store' }); response.end('Runner is offline'); return; }
+        if (!state) { response.writeHead(this.paired.has(id) || this.remoteHosts.has(id) ? 503 : 404, { 'cache-control': 'no-store' }); response.end('Runner is offline'); return; }
         const path = validateUpstreamPath(`${slash < 0 ? '/' : relative.slice(slash)}${url.search}`);
         const isGetter = (request.method ?? 'GET') === 'GET';
         const cacheImmutable = isGetter && path.startsWith('/plugins/') && !path.startsWith('/plugins/events') && /[?&]rev=[0-9a-f]{8,}\b/i.test(path);
@@ -520,7 +520,7 @@ export class FederationHub {
                 });
                 browser.once('close', (code, reason) => {
                     this.removeSocket(id);
-                    void channel.owner.send({ type: 'ws-close', id, code: safeSocketClose(code), reason: reason.toString('utf8') }).catch(() => {});
+                    void channel.queue.then(() => channel.owner.send({ type: 'ws-close', id, code: safeSocketClose(code), reason: reason.toString('utf8') })).catch(() => {});
                 });
                 browser.resume();
             });
@@ -628,10 +628,7 @@ export class FederationHub {
         } else if (frame.type === 'ws-ready' && socket) {
             this.activateSocket(frame.id, socket, frame.protocol);
         } else if (frame.type === 'data' && frame.lane === 'socket' && socket) {
-            const browser = socket.socket;
-            if (browser?.readyState === WebSocket.OPEN) await new Promise<void>((resolve, reject) => {
-                browser.send(frame.data, { binary: frame.binary === true }, (error) => error ? reject(error) : resolve());
-            });
+            await deliverSocketData(socket.socket, frame);
         } else if (frame.type === 'ws-close' && socket) {
             if (socket.socket) socket.socket.close(safeSocketClose(frame.code), frame.reason);
             else this.failSocket(frame.id, 502);

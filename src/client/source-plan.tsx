@@ -82,7 +82,7 @@ export function SourcePlanActions({ ctx, sessionId, planId, text, session: suppl
     }, cause => { if (current === generation.current) setReason(cause instanceof Error ? cause.message : String(cause)) })
     return () => { ++generation.current }
   }, [session, planId])
-  const zh = ctx.locale.getSnapshot().active.startsWith('zh')
+  const zh = useSyncExternalStore(listener => ctx.locale.subscribe?.(listener) ?? (() => {}), () => ctx.locale.getSnapshot().active).startsWith('zh')
   const run = async (mode?: 'default' | 'plan') => {
     if (!metadata || !operation || busy) return
     const current = generation.current

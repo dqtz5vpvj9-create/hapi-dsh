@@ -56,11 +56,8 @@ export async function submitRemoteStructuredInput(owner: StructuredInputOwner, m
   const assertCurrent = actions.captureAuthorization(metadata.id)
   await actions.restore()
   assertCurrent()
-  const intent = 'composer'
-  const original = actions.get(metadata.id, intent)
-  // Rechecking the same confirmed ID must validate its immutable payload and
-  // return that result. It is never a new attempt or a different carrier.
-  const retained = original && (original.request.operationId === requestId || !['accepted', 'rejected'].includes(original.phase)) ? original : undefined
+  const retained = actions.composer(metadata.id, requestId)
+  const intent = retained?.intent ?? `composer:${requestId}`
   const method = retained?.request.method ?? (mode === 'steer' ? 'turn/steer' : 'thread/queue/add')
   if (method !== (mode === 'steer' ? 'turn/steer' : 'thread/queue/add')) throw new Error('The original composer operation has a different delivery mode. Check its original result first.')
   const capabilities = await directory.capabilities(signal)
@@ -99,7 +96,7 @@ export async function submitRemoteStructuredInput(owner: StructuredInputOwner, m
   const expectedTurnId = retained?.request.params?.expectedTurnId ?? metadata.activeTurnId
   if (mode === 'steer' && typeof expectedTurnId !== 'string') throw new Error('There is no exact active native turn to steer.')
   const params = { threadId: metadata.nativeId, clientUserMessageId, input: inputs, ...(mode === 'steer' ? { expectedTurnId } : {}) }
-  let result = await actions.submit({ sessionId: metadata.id, intent, kind: 'queue', newAttempt: !retained,
+  let result = await actions.submit({ sessionId: metadata.id, intent, kind: 'queue',
     request: { sourceId: metadata.sourceId, operationId: retained?.request.operationId ?? requestId, method, params } })
   if (retained && !['accepted', 'rejected', 'prepared'].includes(retained.phase)) result = await actions.recover(metadata.id, intent) ?? result
   if (result.phase === 'rejected') throw new Error(result.outcome?.message ?? 'The native submission was rejected. Your draft has been kept.')

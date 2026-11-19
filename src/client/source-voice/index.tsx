@@ -45,10 +45,13 @@ function VoiceComposer(props: Parameters<typeof VoiceComposerComponent>[0]) {
         {retained?.key === key && retained.pending ? <span>{tr('Transcript ready', '转录待插入')}</span> : null}
     </button></div>
 }
-export function installSourceVoice(ctx: Context, language: string): () => void {
+export function installSourceVoice(ctx: Context, initialLanguage = 'en'): () => void {
     const scope = ctx.inject(['hapiWorkspaceUi', 'sessions'], owner => {
         const shared = owner.hapiWorkspaceUi
+        const currentLanguage = () => owner.locale?.getSnapshot().active ?? initialLanguage
+        const useLanguage = () => useSyncExternalStore(listener => owner.locale?.subscribe?.(listener) ?? (() => {}), currentLanguage)
         const Composer = (props: ComposerProps) => {
+            const language = useLanguage()
             const ui = useWorkspacePane(owner) ?? shared
             const account = useSyncExternalStore(ui.application.subscribe, ui.application.getSnapshot)
             const binding = props.sessionBinding ?? owner.sessions.binding(props.sessionId)
@@ -56,12 +59,15 @@ export function installSourceVoice(ctx: Context, language: string): () => void {
             return <VoiceComposer key={`${binding.sessionId}:${binding.viewId ?? ''}`} ctx={owner} ui={ui} language={language}
                 binding={binding} composer={props} {...(account ? { signal: account.signal } : {})}/>
         }
-        const Settings = () => <section className="hapi-voice-settings" aria-label={words(language)('Local dictation settings', '本机听写设置')}>
+        const Settings = () => {
+            const language = useLanguage()
+            return <section className="hapi-voice-settings" aria-label={words(language)('Local dictation settings', '本机听写设置')}>
             <h2>{words(language)('Local dictation', '本机听写')}</h2><VoicePreferencesPanel store={shared.preferences} language={language}/></section>
+        }
         const disposers = [
             owner.slots.inject('conversation.input.left', () => owner.slots.register({ name: 'conversation.input.left', id: 'hapi-dsh/voice', order: 85 }, Composer)),
             owner.slots.inject('settings.section', () => owner.slots.register({ name: 'settings.section', id: 'hapi-voice', order: 36,
-                label: () => words(language)('Local dictation', '本机听写') }, Settings)),
+                label: () => words(currentLanguage())('Local dictation', '本机听写') }, Settings)),
         ]
         const style = document.createElement('style'); style.textContent = styles; document.head.append(style)
         return () => { for (const dispose of disposers.reverse()) dispose(); style.remove() }

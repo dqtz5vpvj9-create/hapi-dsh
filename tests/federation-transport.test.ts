@@ -14,6 +14,7 @@ import WebSocket, { WebSocketServer } from 'ws';
 import { WebSourceCarrier } from '@dsh-remote/native-runtime/web/carrier';
 import { FederationHub, type FederationMount } from '../src/hub/federation.ts';
 import { addPairing, readPairingStore, revokePairing } from '../src/hub/federation-credentials.ts';
+import { deliverSocketData } from '../src/runner/tunnel.ts';
 import { RunnerClient } from '../src/runner/client.ts';
 import { createRunnerConfig } from '../src/runner/config.ts';
 import { bootstrapPayload } from '../src/runner/index.ts';
@@ -105,7 +106,9 @@ async function transportFixture(t: TestContext, options: { httpIdleTimeoutMs?: n
             peer.on('error', () => {});
             peer.on('message', (data, binary) => {
                 if (!binary && data.toString() === 'fixture-close') peer.close(4004, 'plugin-specific-close');
-                else peer.send(data, { binary });
+                else if (!binary && data.toString() === 'fixture-trailing') {
+                    peer.send('last-but-one'); peer.send('last'); peer.close(4004, 'finished');
+                } else peer.send(data, { binary });
             });
         });
     });
@@ -262,6 +265,29 @@ test('full duplex official-style WebSocket messages survive the reverse transpor
     const [code, reason] = await close;
     assert.equal(code, 4004);
     assert.equal(reason.toString(), 'plugin-specific-close');
+});
+
+test('a failed endpoint write closes only its channel and another socket still receives data', async () => {
+    let terminated = false, received = '';
+    const bad = { readyState: WebSocket.OPEN, send(_data: Buffer, _options: object, done: (error: Error) => void) { done(new Error('socket closed')) }, terminate() { terminated = true } };
+    const good = { readyState: WebSocket.OPEN, send(data: Buffer, _options: object, done: () => void) { received = data.toString(); done() } };
+    const frame = { type: 'data' as const, id: 'socket', ticket: 'ticket', lane: 'socket' as const, data: Buffer.from('next') };
+    await deliverSocketData(bad as unknown as WebSocket, frame);
+    await deliverSocketData(good as unknown as WebSocket, frame);
+    assert.ok(terminated); assert.equal(received, 'next');
+});
+
+test('a closing upstream delivers all trailing messages before the close frame', async t => {
+    const f = await transportFixture(t);
+    const url = new URL('/hapi-dsh/socket', f.base); url.protocol = 'ws:';
+    url.searchParams.set('machine', f.id); url.searchParams.set('path', '/api/remote.mux');
+    const socket = new WebSocket(url, { headers: f.headers }); t.after(() => socket.terminate());
+    await once(socket, 'open');
+    const seen: string[] = []; socket.on('message', data => seen.push(data.toString()));
+    const closed = once(socket, 'close');
+    socket.send('fixture-trailing');
+    assert.equal((await closed)[0], 4004);
+    assert.deepEqual(seen, ['last-but-one', 'last']);
 });
 
 test('the browser receives the real upstream plugin WebSocket subprotocol', async (t) => {
@@ -430,4 +456,18 @@ test('FederationHub caches immutable rev= GET plugin bundles per machine without
     assert.equal(second.headers.get('content-type'), 'text/javascript; charset=utf-8');
     assert.equal(await second.text(), firstBody);
     assert.equal(fixture.upstreamHeaders.length, before + 1, 'cached immutable plugin bundle must not traverse the Runner tunnel again');
+});
+
+test('an offline Remote-only host stays addressable with HTTP 503 until unbound', async t => {
+    const f = await transportFixture(t);
+    const hostId = 'remote-only';
+    const unbind = f.hub.bindRemote({ serverUrl: 'https://remote.fixture', hosts: [{ hostId, deviceId: 'device', identityKey: 'key' }] }, {
+        async authorizeThroughHost() {}, async webForHost() { throw new Error('Remote offline'); },
+    });
+    const read = async () => {
+        const response = await fetch(f.base + '/hapi-dsh/machine/' + hostId + '/api/read', { headers: f.headers });
+        await response.body?.cancel(); return response.status;
+    };
+    try { assert.equal(await read(), 503); } finally { unbind(); }
+    assert.equal(await read(), 404);
 });

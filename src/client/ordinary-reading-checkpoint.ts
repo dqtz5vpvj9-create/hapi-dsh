@@ -11,7 +11,7 @@ import type { MountedChatControlV1 } from './mounted-chat-control.ts'
 import type { WorkspaceUpdatePreparations } from './update-preparation.ts'
 import { registerReadingMemoryProvider, type ReadingMemoryCapture } from './reading-memory-provider.ts'
 
-const ARMED = 'hhpi:update-reading:armed:v1', STAGED = 'hhpi:update-reading:staged:v1'
+const ARMED = 'hhpi:update-reading:armed:v1'
 const targetSchema = z.strictObject({ scope: z.string(), hostId: z.string(), sessionId: z.string(), paneId: z.string() })
 const positionSchema = z.strictObject({ anchorKey: z.string(), anchorOwnerKey: z.string().optional(),
     anchorTop: z.number(), scrollTop: z.number() })
@@ -33,15 +33,14 @@ export function installOrdinaryReadingMemory(ctx: Context): () => void {
     let active = true
     let sampling: { binding: SessionBinding; saved?: { position: ChatScrollPosition | null } } | undefined
     const memory: ReadingMemoryCapture = { current: () => active, capture(binding, reader) {
-        if (!active) throw new Error('The original reading memory owner is closed.')
-        if (!reader.checkpointReading || reader.read().busy) throw new Error('The official reader cannot capture its current position. The page remains open.')
+        if (!active) return null
+        if (!reader?.checkpointReading || reader.read().busy) return null
         const before = sampling, capture = { binding } as NonNullable<typeof sampling>
         sampling = capture
         try {
             reader.checkpointReading()
-            if (!capture.saved) throw new Error('The actual ordinary reader did not save its current position. The page remains open.')
-            return capture.saved.position
-        } finally { sampling = before }
+            return capture.saved?.position ?? null
+        } catch { return null } finally { sampling = before }
     } }
     const stop = registerReadingMemoryProvider(ctx, 'ordinary', binding => {
         if (!ordinary(binding.sessionId)) return undefined
@@ -65,23 +64,21 @@ export class OrdinaryReadingUpdateTickets {
     private readonly loaded = new Map<string, Ticket>()
     private readonly occurrences = new Set<string>()
     constructor(private readonly storage: StoragePort, reload: boolean) {
-        const serialized = storage.getItem(ARMED)
+        let serialized: string | null
+        try { serialized = storage.getItem(ARMED); storage.removeItem(ARMED) } catch { return }
         if (serialized === null) return
-        storage.removeItem(ARMED)
         if (!reload) return
         let value: unknown
         try { value = JSON.parse(serialized) } catch { return }
         const parsed = envelopeSchema.safeParse(value)
         if (parsed.success) for (const ticket of parsed.data.tickets) this.loaded.set(keyOf(ticket.target), ticket)
     }
-    register(): { stage(ticket: Ticket, current: () => boolean): void; dispose(): void } {
+    register(): { stage(ticket: Ticket, current: () => boolean): void; clear(): void; dispose(): void } {
         const owner = {}; this.active.add(owner)
         return { stage: (ticket, current) => {
-            if (!this.active.has(owner) || !current()) throw new Error('The original reader or account changed.')
-            const staged = new Map(this.staged).set(owner, { ticket, current })
-            this.storage.setItem(STAGED, JSON.stringify({ version: 1, tickets: [...staged.values()].map(value => value.ticket) }))
-            this.staged.set(owner, { ticket, current })
-        }, dispose: () => { this.active.delete(owner); this.staged.delete(owner) } }
+            if (this.active.has(owner) && current()) this.staged.set(owner, { ticket, current })
+        }, clear: () => { this.staged.delete(owner) },
+        dispose: () => { this.active.delete(owner); this.staged.delete(owner) } }
     }
     /** Each actual Pane binding gets at most one startup restore opportunity. */
     occurrence(target: OrdinaryReadingTarget): (scope: string) => Ticket | undefined {
@@ -96,11 +93,15 @@ export class OrdinaryReadingUpdateTickets {
         }
     }
     armForReload(): () => void {
-        if (this.active.size !== this.staged.size || [...this.staged.values()].some(value => !value.current()))
-            throw new Error('The open readers changed after saving. The page remains open.')
-        const value = JSON.stringify({ version: 1, tickets: [...this.staged.values()].map(entry => entry.ticket) })
-        this.storage.setItem(ARMED, value)
-        return () => { if (this.storage.getItem(ARMED) === value) this.storage.removeItem(ARMED) }
+        const tickets = [...this.staged.values()].filter(entry => entry.current()).map(entry => entry.ticket)
+        const value = JSON.stringify({ version: 1, tickets })
+        try {
+            if (tickets.length) this.storage.setItem(ARMED, value)
+            else this.storage.removeItem(ARMED)
+        } catch { return () => {} }
+        return () => {
+            try { if (this.storage.getItem(ARMED) === value) this.storage.removeItem(ARMED) } catch { /* Optional position. */ }
+        }
     }
 }
 
@@ -141,17 +142,16 @@ function registerUpdateReadingCheckpoint(ctx: Context, binding: SessionBinding, 
     { dispose(): void; pending(): boolean | undefined; restore(signal: AbortSignal): Promise<boolean> } {
     const provider = ctx.get('sourceReadingMemory')
     const memory = source ? provider?.sourceCapture() : provider?.ordinaryCapture()
-    if (!memory) throw new Error('The original reading memory is not installed on this graph.')
+    if (!memory) return { dispose() {}, pending: () => false, restore: async () => false }
     const sourceEpoch = (): string | undefined => {
         if (!source) return undefined
         const epoch = (binding.session as { sourceEpoch?: unknown }).sourceEpoch
-        if (typeof epoch !== 'string' || !epoch) throw new Error('The original source epoch is not ready. The page remains open.')
-        return epoch
+        return typeof epoch === 'string' && epoch ? epoch : undefined
     }
     let registry = registries.get(options.updates)
     if (!registry) { registry = new OrdinaryReadingUpdateTickets(options.storage, options.reload); registries.set(options.updates, registry) }
     const registration = registry.register(), restoreTicket = registry.occurrence(options.target)
-    let identity = options.application.getSnapshot(), captured: Ticket | undefined, sampled: MountedChatControlV1 | undefined
+    let identity = options.application.getSnapshot()
     let disposed = false, completed = false, ticket: Ticket | undefined
     const identities = new WeakMap<MountedChatControlV1, number>(); let sequence = 0
     const current = (): boolean => {
@@ -164,28 +164,18 @@ function registerUpdateReadingCheckpoint(ctx: Context, binding: SessionBinding, 
         if (control && !identities.has(control)) identities.set(control, ++sequence)
         return JSON.stringify([control ? identities.get(control) : 0, state?.revision, state?.renderRevision, ...(source ? [sourceEpoch()] : [])])
     }
-    const stop = options.updates.registerCheckpoint({ kind: 'reading', label: source ? 'Source conversation reading position' : 'Ordinary conversation reading position', current, revision,
-        capture(signal) {
-            captured = undefined; sampled = undefined; signal.throwIfAborted()
-            const control = options.reader()!
-            const position = memory.capture(binding, control)
-            if (!current() || options.reader() !== control) throw new Error('The original reader or account changed while sampling.')
-            const node = position === null ? undefined : ctx.uiConversation.binding(binding).target('chat').getSnapshot()?.nodes.get(position.anchorOwnerKey ?? position.anchorKey)
-            const seq = node ? Math.floor(node.anchorSeq) : undefined
-            if (position !== null && (!node || seq === undefined || !Number.isSafeInteger(seq) || seq < 0))
-                throw new Error('The actual reading position has no durable source event. The page remains open.')
-            sampled = control
-            const epoch = sourceEpoch()
-            captured = { target: { ...options.target, scope: identity!.scope }, position, ...(epoch === undefined ? {} : { epoch }),
-                node: node && seq !== undefined ? { key: node.key, seq } : null }
-        },
-        save(signal) {
-            signal.throwIfAborted()
-            if (!captured || options.reader() !== sampled) throw new Error('The original reader changed while saving.')
-            const savedRevision = revision()
-            registration.stage(captured, () => current() && revision() === savedRevision)
-            signal.throwIfAborted()
-        },
+    const stop = options.updates.register('Conversation reading position', () => {
+        registration.clear()
+        const control = options.reader(), epoch = sourceEpoch()
+        if (!current() || !control || control.read().busy || (source && !epoch)) return
+        const position = memory.capture(binding, control)
+        if (!current() || options.reader() !== control || (!position && !control.read().following)) return
+        const node = position && ctx.uiConversation.binding(binding).target('chat').getSnapshot()?.nodes.get(position.anchorOwnerKey ?? position.anchorKey)
+        const seq = node ? Math.floor(node.anchorSeq) : undefined
+        if (position && (!node || seq === undefined || !Number.isSafeInteger(seq) || seq < 0)) return
+        const savedRevision = revision()
+        registration.stage({ target: { ...options.target, scope: identity!.scope }, position, ...(epoch ? { epoch } : {}),
+            node: node && seq !== undefined ? { key: node.key, seq } : null }, () => current() && revision() === savedRevision)
     })
     const pending = (): boolean | undefined => {
         if (completed) return false

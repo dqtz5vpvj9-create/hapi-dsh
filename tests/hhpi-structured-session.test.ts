@@ -123,7 +123,7 @@ test('unknown structured delivery remains visible until its exact source event a
   assert.equal(accepted, 0)
   await f.observe(pending.requestId)
   assert.equal(accepted, 1); assert.equal(f.face.getSnapshot().pendingSubmissions.length, 0)
-  assert.equal(f.actions.get(f.face.sessionId, 'composer')?.phase, 'confirming', 'an exact transcript event retires its echo; it does not forge a native operation receipt')
+  assert.equal(f.actions.composer(f.face.sessionId, pending.requestId)?.phase, 'confirming', 'an exact transcript event retires its echo; it does not forge a native operation receipt')
 })
 
 test('the actual Session inspects small-byte inline images before native admission and keeps failed preparation unsent', async t => {
@@ -152,7 +152,7 @@ test('online plain text shares native queue admission and confirmed identity wit
   assert.equal(calls[0]?.method, 'thread/queue/add')
   assert.equal(calls[0]?.operationId, pending.requestId)
   assert.equal(calls[0]?.params?.clientUserMessageId, pending.requestId)
-  assert.equal(f.actions.get(f.session.id, 'composer')?.phase, 'accepted')
+  assert.equal(f.actions.composer(f.session.id, pending.requestId)?.phase, 'accepted')
   assert.equal((await f.face.prompt(plain, 'queue', undefined, pending.requestId)).ok, true)
   assert.equal(calls.length, 1, 'rechecking accepted input is not another attempt')
   assert.equal((await f.face.prompt([{ type: 'text', text: 'Changed draft' }], 'queue', undefined, pending.requestId)).ok, false)
@@ -161,7 +161,7 @@ test('online plain text shares native queue admission and confirmed identity wit
   assert.equal(calls.length, 2); assert.equal(calls[1]?.method, 'thread/queue/add')
 })
 
-for (const first of ['plain', 'structured'] as const) test(`uncertain ${first} input cannot be replaced through the other composer carrier`, async t => {
+for (const first of ['plain', 'structured'] as const) test(`uncertain ${first} input keeps its identity alongside a second independent submission`, async t => {
   const calls: CodexCall[] = [], receipts: CodexCall[] = []
   const f = await fixture(t, async request => { calls.push(request); return { status: 'indeterminate', message: 'Original still unknown' } }, undefined,
     { receipt: async request => { receipts.push(request); return { status: 'indeterminate', message: 'Original still unknown' } } })
@@ -172,11 +172,11 @@ for (const first of ['plain', 'structured'] as const) test(`uncertain ${first} i
   let accepted = 0
   const next = f.face.beginSubmission({ mode: 'queue', text: 'Replacement', content: replacement, attachments: [], onAccept: () => accepted++ })
   assert.equal((await f.face.prompt(replacement, 'queue', undefined, next.requestId)).ok, false)
-  assert.equal(calls.length, 1); assert.equal(accepted, 0); assert.equal(receipts.length, 0)
-  assert.equal(f.actions.get(f.session.id, 'composer')?.request.operationId, initial.requestId)
+  assert.equal(calls.length, 2); assert.equal(accepted, 0); assert.equal(receipts.length, 0)
+  assert.equal(f.actions.composer(f.session.id, initial.requestId)?.request.operationId, initial.requestId)
   assert.equal((await f.face.prompt(original, 'queue', undefined, initial.requestId)).ok, false)
   assert.deepEqual(receipts, [calls[0]], 'only the original immutable request is queried')
-  assert.equal(calls.length, 1)
+  assert.equal(calls.length, 2)
 })
 
 test('offline admitted plain text keeps its original outbox carrier after reconnect instead of also using native composer', async t => {
@@ -201,7 +201,7 @@ test('offline admitted plain text keeps its original outbox carrier after reconn
   assert.equal((await f.face.prompt(plain, 'queue', undefined, pending.requestId)).ok, true)
   await accepted.promise
   assert.deepEqual(operations, [pending.requestId]); assert.deepEqual(native, [])
-  assert.equal(f.actions.get(f.session.id, 'composer'), undefined)
+  assert.equal(f.actions.composer(f.session.id, pending.requestId), undefined)
 })
 
 test('confirmed input stays in the native QueueDock through queue ownership and consumption without resending', async t => {
@@ -234,8 +234,8 @@ test('confirmed input stays in the native QueueDock through queue ownership and 
   await f.setQueue([queued])
   assert.equal(queueInbox(f.face)?.['next-turn'].length, 0, 'a late stale queue read cannot duplicate the native message')
   assert.equal(writes, 1)
-  assert.equal(f.actions.get(f.session.id, 'composer')?.request.operationId, pending.requestId)
-  assert.equal(f.actions.get(f.session.id, 'composer')?.phase, 'accepted')
+  assert.equal(f.actions.composer(f.session.id, pending.requestId)?.request.operationId, pending.requestId)
+  assert.equal(f.actions.composer(f.session.id, pending.requestId)?.phase, 'accepted')
 })
 
 test('a restored native QueueDock uses the source originals without inventing local sends', async t => {
@@ -592,20 +592,18 @@ for (const settlement of ['remove', 'body'] as const) test(`same-draft unknown r
   const accepted: string[] = [], retired: string[] = []
   const original = pane.beginSubmission({ mode: 'queue', text, content: prompt, attachments: [], onAccept: () => accepted.push('A'), onRetire: () => retired.push('A') })
   assert.equal((await pane.prompt(prompt, 'queue', undefined, original.requestId)).ok, false)
-  const retry = pane.beginSubmission({ mode: 'queue', text, content: prompt, attachments: [], onAccept: () => accepted.push('B'), onRetire: () => retired.push('B') })
-  assert.notEqual(retry.requestId, original.requestId)
-  assert.equal((await pane.prompt(prompt, 'queue', undefined, retry.requestId)).ok, true)
-  assert.deepEqual(accepted, ['A', 'B'])
+  assert.equal((await pane.prompt(prompt, 'queue', undefined, original.requestId)).ok, true)
+  assert.deepEqual(accepted, ['A'])
   assert.deepEqual(receipts, [calls[0]], 'retry only checks the original immutable operation')
-  assert.deepEqual(pane.getSnapshot().pendingSubmissions.map(item => item.requestId), [original.requestId], 'B is an alias, never a second sending row')
+  assert.deepEqual(pane.getSnapshot().pendingSubmissions.map(item => item.requestId), [original.requestId], 'rechecking the same id keeps one row')
   queued = { id: 'native-original-after-unknown', clientUserMessageId: original.requestId, input: [{ type: 'text', text, text_elements: [] }] }
   await f.setQueue([queued])
   assert.equal(queueInbox(f.face)?.['next-turn'].length, 1)
   assert.equal(queueInbox(f.face)?.['next-turn'][0]?.source.kind === 'user' && 'rpcId' in queueInbox(f.face)!['next-turn'][0]!.source
     ? (queueInbox(f.face)!['next-turn'][0]!.source as { rpcId: string }).rpcId : undefined, original.requestId)
   assert.deepEqual(pane.getSnapshot().pendingSubmissions.map(item => item.requestId), [original.requestId], 'the native source row deduplicates every local retry')
-  assert.equal((await pane.prompt(prompt, 'queue', undefined, retry.requestId)).ok, true)
-  assert.equal(calls.filter(call => call.method === 'thread/queue/add').length, 1, 'a confirmed B handle still resolves to original A')
+  assert.equal((await pane.prompt(prompt, 'queue', undefined, original.requestId)).ok, true)
+  assert.equal(calls.filter(call => call.method === 'thread/queue/add').length, 1, 'rechecking the same handle preserves its original identity')
   const edited = 'Edited the one original native item'
   assert.equal((await pane.updateQueue(queued.id as never, { kind: 'edit', content: [{ type: 'text', text: edited }] })).ok, true)
   assert.equal(calls.at(-1)?.params?.queuedSubmissionId, queued.id)
@@ -621,11 +619,11 @@ for (const settlement of ['remove', 'body'] as const) test(`same-draft unknown r
     assert.equal(pane.getSnapshot().pendingSubmissions[0]?.text, edited)
     window = { ...window, entries: f.entries(), revision: 2, version: 'retried-native-body-committed' }
     for (const listener of [...listeners]) listener()
-    assert.deepEqual(retired, [], 'raw body delivery cannot retire either local alias')
+    assert.deepEqual(retired, [], 'raw body delivery cannot retire a pending submission')
     chat.assembler.replaceWindow(f.entries(), false); chat.assembler.flush()
     for (const listener of [...listeners]) listener()
   }
-  assert.deepEqual(retired, ['A', 'B'], 'the original removal/body settles every local callback exactly once')
+  assert.deepEqual(retired, ['A'], 'the original removal/body settles the submitting callback exactly once')
   assert.deepEqual(pane.getSnapshot().pendingSubmissions, [])
   assert.equal(calls.filter(call => call.method === 'thread/queue/add').length, 1)
 })

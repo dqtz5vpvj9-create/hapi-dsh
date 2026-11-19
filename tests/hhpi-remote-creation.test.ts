@@ -121,3 +121,47 @@ test('another account never restores the old creation and no mount dispatches', 
   const b = new RemoteCreationController(api, { storage, scope: 'account-b' }); t.after(() => b.dispose()); await b.ready()
   assert.equal(b.getSnapshot().record, null); assert.equal(writes, 1)
 })
+
+test('a rejected creation unlocks a corrected directory, and abandoning an unknown outcome sends nothing', async t => {
+  const access = { storage: new BrowserStorage(), scope: 'correct-creation' }
+  const calls: string[] = []
+  let code = 'INVALID_REQUEST'
+  const api = { ...readApi(), async create(request: SourceCreateRequest) {
+    calls.push(request.operationId)
+    return code ? { ok: false as const, error: { code: 'gateway/internal', details: { sourceCode: code }, message: 'Directory does not exist' } } : ok(accepted(request))
+  } } as unknown as HhpiRemoteApi
+  let counter = 0
+  const open = () => new RemoteCreationController(api, access, { operationId: () => String(++counter) })
+  const first = open(); t.after(() => first.dispose())
+  const invalid = await first.start(source, '/typo')
+  assert.equal(invalid?.phase, 'rejected')
+  assert.equal(invalid?.message, 'Directory does not exist')
+  code = 'OUTCOME_UNKNOWN'
+  assert.equal((await first.start(source, '/correct', true))?.phase, 'confirming')
+  const restarted = open(); t.after(() => restarted.dispose()); await restarted.ready()
+  assert.equal(restarted.getSnapshot().record?.phase, 'confirming')
+  await restarted.abandon()
+  const fresh = open(); t.after(() => fresh.dispose()); await fresh.ready()
+  assert.equal(fresh.getSnapshot().record, null)
+  assert.deepEqual(calls, ['1', '2'])
+  code = ''
+  assert.equal((await fresh.start(source, '/correct'))?.phase, 'accepted')
+  assert.deepEqual(calls, ['1', '2', '3'])
+})
+
+test('a late response to an abandoned creation cannot open the replacement request from another tab', async t => {
+  const access = { storage: new BrowserStorage(), scope: 'abandon-while-in-flight' }
+  const dispatched = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const api = { ...readApi(), async create(request: SourceCreateRequest) {
+    if (request.operationId === 'old') { dispatched.resolve(); await release.promise }
+    return ok(accepted(request))
+  } }
+  const a = new RemoteCreationController(api, access, { operationId: () => 'old' }); t.after(() => a.dispose())
+  const old = a.start(source, '/old'); await dispatched.promise
+  const b = new RemoteCreationController(api, access, { operationId: () => 'new' }); t.after(() => b.dispose())
+  await b.ready(); await b.abandon()
+  try { assert.equal((await b.start(source, '/new'))?.request.operationId, 'new') }
+  finally { release.resolve() }
+  assert.equal(await old, null)
+  assert.equal(b.getSnapshot().record?.request.operationId, 'new')
+})

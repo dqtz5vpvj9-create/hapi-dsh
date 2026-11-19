@@ -139,7 +139,7 @@ export function pendingTarget(pending: PickerPending, data: PickerData | null, t
     if (change.kind === 'effort') return `${tr('Reasoning effort', '推理强度')}: ${effortLabel({ value: change.value, label: change.value ?? 'Default' }, tr)}`
     if (change.kind === 'permission') return `${tr('Permissions', '权限')}: ${permissionLabel(change.value, tr)}`
     if (change.kind === 'approvalPolicy') return `${tr('Approval requests', '审批请求')}: ${approvalPolicyLabel(change.value, tr)}`
-    if (change.kind === 'serviceTier') return `${tr('Service tier', '服务档位')}: ${change.value === 'fast' ? 'Fast' : 'Standard'}`
+    if (change.kind === 'serviceTier') return `${tr('Service tier', '服务档位')}: ${change.value === 'fast' ? tr('Fast', '快速') : tr('Standard', '标准')}`
     return `${tr('Collaboration', '协作模式')}: ${change.value}`
 }
 

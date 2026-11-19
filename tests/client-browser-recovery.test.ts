@@ -28,13 +28,20 @@ test('checking old data selects only documented draft/layout keys and never open
         ['hapi-dsh:host:machine:panel-token', 'never-export'],
         ['hapi-dsh:host:machine:pane:p1:dsh.conversation.old', '{"draft":"other pane"}'],
         ['hapi.scratchlist.v1.old', 'unsaved note'], ['hapi-dsh:schedule:["hub","session"]:pane', 'unsent schedule']])
-    let writes = 0, opened = 0
+    let writes = 0
+    const opened: string[] = []
     const storage: Storage = { get length() { return values.size }, key: i => [...values.keys()][i] ?? null,
         getItem: key => values.get(key) ?? null, setItem() { writes++ }, removeItem() { writes++ }, clear() { writes++ } }
-    const factory = { databases: async () => [{ name: 'credential-store', version: 1 }], open() { opened++; throw new Error('unrelated database opened') } } as unknown as IDBFactory
+    const drafts = ['hhpi-workspace-document-drafts', 'hhpi-workspace-file-mutations', 'hhpi-operations-v1']
+    const factory = { databases: async () => ['credential-store', ...drafts].map(name => ({ name, version: 1 })),
+        open(name: string) {
+            opened.push(name)
+            const request = { result: { objectStoreNames: [], close() {}, version: 1 }, onsuccess: () => {} }
+            queueMicrotask(() => request.onsuccess()); return request
+        } } as unknown as IDBFactory
     const result = await captureBrowserRecovery(storage, factory, 'https://example.test')
-    assert.deepEqual(result.localStorage.map(row => row.key), ['hapi-dsh:composer-draft:v1:old', 'dsh.conversation.old',
+    assert.deepEqual(result.localStorage.map(row => row.key), ['hhpi:composer-draft:v2:account', 'hapi-dsh:composer-draft:v1:old', 'dsh.conversation.old',
         'hapi-dsh:host:machine:pane:p1:dsh.conversation.old', 'hapi.scratchlist.v1.old', 'hapi-dsh:schedule:["hub","session"]:pane'])
-    assert.equal(opened, 0); assert.equal(writes, 0)
+    assert.deepEqual(opened, drafts); assert.deepEqual(result.databases.map(db => db.name), drafts); assert.equal(writes, 0)
     assert.equal(JSON.stringify(result).includes('never-export'), false)
 })

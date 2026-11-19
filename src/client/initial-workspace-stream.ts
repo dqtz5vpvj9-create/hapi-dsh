@@ -4,22 +4,26 @@ import { parseRemoteStreamClientMessage, type RemoteStreamClientMessage } from '
 /** Let an explicit pane bind its Session before the official Workspace restore policy starts. */
 export function deferInitialWorkspaceStream(socket: ConnectionWebSocket, ready: Promise<void>, signal: AbortSignal): ConnectionWebSocket {
     let waiting = true
-    let closed = false
     const pending = new Map<string, string>()
-    const discard = (): void => { closed = true; pending.clear(); signal.removeEventListener('abort', discard) }
-    socket.addEventListener('close', discard, { once: true })
-    signal.addEventListener('abort', discard, { once: true })
-    if (signal.aborted) discard()
-    void ready.then(() => {
+    const finish = (flush: boolean): void => {
+        if (!waiting) return
         waiting = false
-        if (!closed && socket.readyState === 1) for (const message of pending.values()) socket.send(message)
-        pending.clear()
-        signal.removeEventListener('abort', discard)
-    }, discard)
+        socket.removeEventListener('close', discard)
+        signal.removeEventListener('abort', resume)
+        try {
+            if (flush && socket.readyState === 1) for (const message of pending.values()) socket.send(message)
+        } finally { pending.clear() }
+    }
+    const discard = (): void => finish(false)
+    const resume = (): void => finish(true)
+    socket.addEventListener('close', discard, { once: true })
+    signal.addEventListener('abort', resume, { once: true })
+    if (signal.aborted) resume()
+    void ready.then(resume, resume)
     return {
         get readyState() { return socket.readyState },
         send(message) {
-            if (waiting && !closed) {
+            if (waiting) {
                 let frame: RemoteStreamClientMessage
                 try { frame = parseRemoteStreamClientMessage(message) } catch { socket.send(message); return }
                 if (frame.type === 'open' && frame.endpoint === 'workspace/follow') {

@@ -59,12 +59,15 @@ test('source Markdown media never resolves against Hub filesystem or invents an 
     const relative = sourceDocumentImageUrl(reference.source, '../assets/chart%20one.png#page', base, '/repo/docs/README.md')!
     const request = JSON.parse(new URL(relative).searchParams.get('request')!)
     assert.equal(new URL(relative).pathname, '/hapi-dsh/workbench/document')
-    assert.deepEqual(request, { source: reference.source, document: { kind: 'file', path: '/repo/docs/../assets/chart one.png', machineId: 'machine-alpha' } })
+    assert.deepEqual(request, { source: reference.source, document: { kind: 'file', path: '/repo/assets/chart one.png', machineId: 'machine-alpha' } })
     assert.equal(sourceDocumentImageUrl(reference.source, './chart.png', base), undefined)
     assert.equal(sourceDocumentPath('https://elsewhere.test/photo.png', '/repo/doc.md'), undefined)
     assert.equal(sourceDocumentPath('file:///etc/passwd', '/repo/doc.md'), undefined)
     assert.equal(sourceDocumentPath('%00wrong', '/repo/doc.md'), undefined)
     assert.equal(sourceDocumentPath('%xx', '/repo/doc.md'), undefined)
+    assert.equal(sourceDocumentPath('../../../../chart.png', '/repo/docs/document.md'), '/chart.png')
+    assert.equal(sourceDocumentPath('../assets/./chart.png', 'C:\\repo\\docs\\document.md'), 'C:\\repo\\assets\\chart.png')
+    assert.equal(sourceDocumentPath('../../../chart.png', '\\\\server\\share\\docs\\document.md'), '\\\\server\\share\\chart.png')
     const absolute = sourceDocumentImageUrl(reference.source, '/repo/actual.png', base)!
     assert.equal(JSON.parse(new URL(absolute).searchParams.get('request')!).document.path, '/repo/actual.png')
     assert.equal(sourceDocumentPath('C:\\source\\图.png'), 'C:\\source\\图.png')

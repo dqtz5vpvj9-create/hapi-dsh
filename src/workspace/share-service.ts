@@ -15,7 +15,7 @@ export class ShareService {
         if (options.path !== ':memory:') mkdirSync(dirname(options.path), { recursive: true, mode: 0o700 })
         this.db = new DatabaseSync(options.path)
         if (options.path !== ':memory:') chmodSync(options.path, 0o600)
-        this.db.exec(`PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+        this.db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS app_shares (scope TEXT NOT NULL, id TEXT NOT NULL, created_at INTEGER NOT NULL,
                 payload TEXT NOT NULL, PRIMARY KEY(scope,id));`)
     }

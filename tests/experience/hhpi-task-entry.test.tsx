@@ -22,7 +22,7 @@ test('the native task entry uses its rendered binding, submits to that thread an
         async nativeCall(request: CodexCall) { return { ok: true, value: { status: 'accepted', result: request.method === 'thread/queue/list' ? { data: [], nextCursor: null }
             : { goal: { threadId: request.params?.threadId, objective: 'Pane objective', status: 'active', tokensUsed: 0, timeUsedSeconds: 0, tokenBudget: null } } } }; } } as unknown as HhpiRemoteApi;
     const directory = new SourceDirectory(api, 'source');
-    const metadata = { id: 'hhpi:machine:source:codex:rendered-pane', sourceId: 'source', nativeId: 'rendered-pane', status: 'idle' } as SourceSession;
+    const metadata = { id: 'hhpi:machine:source:codex:rendered-pane', sourceId: 'source', nativeId: 'rendered-pane', status: 'idle', codex: { model: 'fixture' } } as SourceSession;
     const session = { sessionId: metadata.id, nativeActions: actions, metadata: { getSnapshot: () => metadata, subscribe: () => () => {} }, sourceDirectory: () => directory } as unknown as RemoteSourceSession;
     const binding = vi.fn(() => { throw new Error('The canonical lookup must not replace a rendered binding'); });
     let Entry!: ComponentType<PropsRuntime<'hapi.source.composer-tools'>>;
@@ -51,5 +51,10 @@ test('the native task entry uses its rendered binding, submits to that thread an
         expect(screen.queryByRole('textbox', { name: 'Goal objective' })).toBeNull();
         act(() => { paneState = { visible: false, focused: false }; listeners.forEach(listener => listener()); });
         expect(screen.queryByRole('dialog', { name: 'Queue & Goal' })).toBeNull();
+        const other = { ...metadata, id: 'hhpi:machine:source:claude:other', codex: undefined };
+        const otherBinding = { session: { ...session, metadata: { getSnapshot: () => other, subscribe: () => () => {} } } };
+        act(() => { paneState = { visible: true, focused: true }; listeners.forEach(listener => listener()); });
+        view.rerender(<Entry {...({ source: { sessionId: other.id, sessionBinding: otherBinding } } as unknown as typeof props)}/>);
+        expect(screen.queryByRole('button', { name: 'Queue & Goal' })).toBeNull();
     } finally { view.unmount(); stop(); directory.dispose(); actions.dispose(); }
 });

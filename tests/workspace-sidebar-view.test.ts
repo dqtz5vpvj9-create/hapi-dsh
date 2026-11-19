@@ -27,13 +27,14 @@ test('day headings use local calendar dates; a range includes its whole final da
     assert.equal(matchesSidebarTime(range.start - 1, range), false)
     assert.equal(matchesSidebarTime(range.end - 1, range), true)
     assert.equal(matchesSidebarTime(range.end, range), false)
-    for (const dates of [['2026-02-29', '2026-03-01'], ['2026-10-20', '2026-10-19'], ['', '2026-10-20']]) assert.equal(sidebarTimeRange(dates[0]!, dates[1]!), null)
+    for (const dates of [['2026-02-29', '2026-03-01'], ['2026-10-20', '2026-10-19'], ['', '']]) assert.equal(sidebarTimeRange(dates[0]!, dates[1]!), null)
 })
 
 test('calendar selection waits for both endpoints, reverses a backwards range, and starts afresh after completion', () => {
     const first = selectSidebarDate('', '', '2026-10-20')
     assert.deepEqual(first, { start: '2026-10-20', end: '', complete: false })
-    assert.equal(sidebarTimeRange(first.start, first.end), null)
+    assert.deepEqual(sidebarTimeRange(first.start, first.end), { start: new Date(2026, 9, 20).getTime(), end: Infinity })
+    assert.deepEqual(sidebarTimeRange('', first.start), { start: -Infinity, end: new Date(2026, 9, 21).getTime() })
     assert.deepEqual(selectSidebarDate(first.start, first.end, '2026-10-10'), { start: '2026-10-10', end: '2026-10-20', complete: true })
     assert.deepEqual(selectSidebarDate(first.start, first.end, first.start), { start: first.start, end: first.start, complete: true })
     assert.deepEqual(selectSidebarDate('2026-10-10', '2026-10-20', '2026-11-01'), { start: '2026-11-01', end: '', complete: false })

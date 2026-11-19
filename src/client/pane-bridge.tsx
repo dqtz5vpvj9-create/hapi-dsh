@@ -1,5 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { StoreHandle } from '@deepseek-ai/dsh-client-store'
 import type { PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
@@ -83,7 +83,7 @@ export function installPaneBridge(ctx: Context, source: PaneBridgeSource): () =>
         const Bridge = ({ sessionId, useStore, actions }: BridgeProps) => {
             const state = useSyncExternalStore(source.subscribe, source.getSnapshot)
             const surface = useStore(value => value.bySession[sessionId])
-            const requested = state.target ? JSON.stringify(state.target) : ''
+            const requested = useMemo(() => state.target ? JSON.stringify(state.target) : '', [state.target])
             const applied = useRef<string | null>(null)
             const opening = useRef(false)
             const restoredThisCommit = useRef(false)

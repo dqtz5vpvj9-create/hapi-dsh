@@ -1,5 +1,6 @@
 /** Native Codex commands and workspace references in the official input pipeline. */
 import type { Context } from '@deepseek-ai/cordis'
+import { resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ClientSessionContext, CommandClaim, InputTriggerSource } from '@deepseek-ai/dsh-client-ui-input-trigger/client'
 import type { HhpiRemoteApi } from '../hhpi-api.ts'
@@ -25,28 +26,29 @@ export function codexInputSources(api: HhpiRemoteApi, sourceOf: (id: SessionId) 
   // and a changed draft cannot silently replace that unresolved native operation.
   const metadataOf = (session: ClientSessionContext) => session.binding ? (session.binding.session as RemoteSourceSession).metadata?.getSnapshot() : sourceOf(session.sessionId)
   const ownerFor = (session: ClientSessionContext) => (session.binding?.session as RemoteSourceSession | undefined) ?? ownerOf(session.sessionId)
+  const tr = (chinese: string, english: string) => zh() ? chinese : english
   const claimOf = (session: ClientSessionContext, name: string): CommandClaim | undefined => {
     const id = session.sessionId
-    if (!(name in commands) || !metadataOf(session)?.codex) return undefined
+    if (!Object.hasOwn(commands, name) || !metadataOf(session)?.codex) return undefined
     return { name, token: `/${name} `, attachments: false, hint: commands[name as keyof typeof commands][zh() ? 0 : 1],
       async submit(args, _ctx, attachments) {
         const source = metadataOf(session)
-        if (!source?.codex || !api.nativeCall) return { kind: 'error', text: '原 Codex 会话不可用。草稿已保留。' }
-        if (attachments.length) return { kind: 'error', text: '此命令不接受附件，请先移除附件。' }
+        if (!source?.codex || !api.nativeCall) return { kind: 'error', text: tr('原 Codex 会话不可用。草稿已保留。', 'The original Codex conversation is unavailable. Your draft was kept.') }
+        if (attachments.length) return { kind: 'error', text: tr('此命令不接受附件，请先移除附件。', 'Remove attachments before running this command.') }
         const sessionOwner = ownerFor(session), owner = sessionOwner?.nativeActions
-        if (!owner || !sessionOwner) return { kind: 'error', text: '原生操作服务尚未接通，草稿已保留。' }
-        if (sourceIsOffline(source)) return { kind: 'error', text: '来源离线，草稿已保留。' }
+        if (!owner || !sessionOwner) return { kind: 'error', text: tr('原生操作服务尚未接通，草稿已保留。', 'The native action service is unavailable. Your draft was kept.') }
+        if (sourceIsOffline(source)) return { kind: 'error', text: tr('来源离线，草稿已保留。', 'The source is offline. Your draft was kept.') }
         const value = args.trim(); let method: string, params: Record<string, unknown>
-        if (name === 'rename') { if (!value) return { kind: 'error', text: '请输入新的会话名称。' }; method = 'thread/name/set'; params = { name: value } }
+        if (name === 'rename') { if (!value) return { kind: 'error', text: tr('请输入新的会话名称。', 'Enter a new conversation name.') }; method = 'thread/name/set'; params = { name: value } }
         else if (name === 'model' || name === 'effort') {
-          if (!value) return { kind: 'error', text: name === 'model' ? '请输入模型 ID，或使用输入框的模型选择器。' : '请输入推理强度，或使用输入框的推理强度选择器。' }
+          if (!value) return { kind: 'error', text: name === 'model' ? tr('请输入模型 ID，或使用输入框的模型选择器。', 'Enter a model ID or use the model picker.') : tr('请输入推理强度，或使用输入框的推理强度选择器。', 'Enter a reasoning effort or use the effort picker.') }
           method = 'thread/settings/update'; params = { [name === 'model' ? 'model' : 'effort']: value }
         } else if (name === 'plan') {
           const mode = record(source.codex.settings?.collaborationMode) ? source.codex.settings.collaborationMode.mode : undefined
-          if (value && !['plan', 'default'].includes(value)) return { kind: 'error', text: '可选值为 plan 或 default。' }
+          if (value && !['plan', 'default'].includes(value)) return { kind: 'error', text: tr('可选值为 plan 或 default。', 'Choose plan or default.') }
           method = 'thread/settings/update'; params = { collaborationMode: { mode: value || (mode === 'plan' ? 'default' : 'plan'), settings: { model: source.codex.model, reasoning_effort: source.codex.reasoningEffort, developer_instructions: null } } }
         } else {
-          if (value) return { kind: 'error', text: '此命令不接受额外文字。草稿已保留。' }
+          if (value) return { kind: 'error', text: tr('此命令不接受额外文字。草稿已保留。', 'This command accepts no additional text. Your draft was kept.') }
           method = name === 'compact' ? 'thread/compact/start' : name === 'review' ? 'review/start' : 'thread/fork'
           params = name === 'review' ? { target: { type: 'uncommittedChanges' }, delivery: 'inline' } : name === 'fork' ? { excludeTurns: true } : {}
         }
@@ -57,14 +59,14 @@ export function codexInputSources(api: HhpiRemoteApi, sourceOf: (id: SessionId) 
           const original = owner.get(id, intent)
           const directory = sessionOwner.sourceDirectory()
           const capabilities = await directory?.capabilities()
-          if (capabilities?.methods[method] !== 'write') return { kind: 'error', text: capabilities?.unavailable[method] ?? '来源未提供此命令，草稿已保留。' }
+          if (capabilities?.methods[method] !== 'write') return { kind: 'error', text: capabilities?.unavailable[method] ?? tr('来源未提供此命令，草稿已保留。', 'The source does not support this command. Your draft was kept.') }
           // An implicit /plan toggle must retain its original meaning after metadata changes.
           if (original?.kind === 'plan' && original.request.params && !value && !['accepted', 'rejected'].includes(original.phase)) params = original.request.params
           let result = await owner.submit({ sessionId: id, intent, kind, newAttempt: true,
             request: { sourceId: source.sourceId, method, params: { threadId: source.nativeId, ...params } } })
           if (original && !['accepted', 'rejected', 'prepared'].includes(original.phase)) result = await owner.recover(id, intent) ?? result
-          return { kind: result.phase === 'accepted' ? 'success' : 'error', text: result.outcome?.message ?? '原请求已保留，等待源端确认。' }
-        } catch (error) { return { kind: 'error', text: `${error instanceof Error ? error.message : String(error)}；草稿与原请求已保留。` } }
+          return { kind: result.phase === 'accepted' ? 'success' : 'error', text: result.outcome?.message ?? tr('原请求已保留，等待源端确认。', 'Waiting for confirmation from the source.') }
+        } catch (error) { return { kind: 'error', text: `${error instanceof Error ? error.message : String(error)}${tr('；草稿与原请求已保留。', '. Your draft and original request were kept.')}` } }
       },
     }
   }
@@ -81,12 +83,12 @@ export function codexInputSources(api: HhpiRemoteApi, sourceOf: (id: SessionId) 
       clipboardText: `${trigger}${pick.candidate.name}` } } : undefined,
     codec: { clipboardText: ref => `${trigger}${ref}`,
       async serialize(ref, signal, session) {
-        if (!session) throw new Error('The exact reference Session is unavailable. Your draft has been kept.')
+        if (!session) throw new Error(tr('找不到此引用所属的会话。草稿已保留。', 'The exact reference Session is unavailable. Your draft has been kept.'))
         const metadata = metadataOf(session), directory = ownerFor(session)?.sourceDirectory()
-        if (!metadata?.codex || !directory) throw new Error('The native reference source is unavailable. Your draft has been kept.')
+        if (!metadata?.codex || !directory) throw new Error(tr('原生引用服务不可用。草稿已保留。', 'The native reference source is unavailable. Your draft has been kept.'))
         const references = await readNativeReferences(directory, metadata, namespace, signal)
         const selected = references.find(row => row.ref === ref)
-        if (!selected) throw new Error('The selected skill or plugin is no longer available. Your draft has been kept.')
+        if (!selected) throw new Error(tr('所选技能或插件已不可用。草稿已保留。', 'The selected skill or plugin is no longer available. Your draft has been kept.'))
         return nativeReferencePart(selected)
       },
     },
@@ -117,7 +119,7 @@ export function codexInputSources(api: HhpiRemoteApi, sourceOf: (id: SessionId) 
         const path = typeof row.path === 'string' ? row.path : typeof row.fileName === 'string' ? row.fileName : typeof row.name === 'string' ? row.name : undefined
         if (!path) return []
         const root = typeof row.root === 'string' ? row.root : source.cwd!
-        const absolute = /^(?:[A-Za-z]:[\\/]|\/|\\\\)/u.test(path) ? path : `${root.replace(/[\\/]$/u, '')}/${path}`
+        const absolute = resolveWorkspacePath(root, path)
         return [{ name: path, icon: 'file' as const, value: absolute, description: root }]
       })
     },
@@ -132,7 +134,7 @@ export function codexInputSources(api: HhpiRemoteApi, sourceOf: (id: SessionId) 
     onPick: pick => pick.candidate.value ? { insert: { source: 'source-sessions', ref: pick.candidate.value,
       label: pick.candidate.label ?? pick.candidate.name, appearance: 'session', clipboardText: `@${JSON.stringify(pick.candidate.label ?? pick.candidate.name)}` } } : undefined,
     codec: { clipboardText: () => '@conversation', async serialize(ref, signal, session) {
-      if (!references || !session || !metadataOf(session)?.codex) throw new Error('The original conversation reference service is unavailable. Your draft has been kept.')
+      if (!references || !session || !metadataOf(session)?.codex) throw new Error(tr('原会话引用服务不可用。草稿已保留。', 'The original conversation reference service is unavailable. Your draft has been kept.'))
       return references.serialize(session.sessionId, ref, signal)
     } },
   }]

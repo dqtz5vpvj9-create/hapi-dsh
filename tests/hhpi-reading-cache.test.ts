@@ -1,4 +1,11 @@
 /** Durable browser storage and remote source IO are controlled boundaries; cache/feed are production. */
+import { renderToStaticMarkup } from 'react-dom/server'
+import { createElement } from 'react'
+import type { RemotePaneSession } from '../src/client/remote-reading-session.ts'
+import { PaneOpenError } from '../src/client/pane-open-error.tsx'
+import { bindingFailureState } from '../src/client/catalog-readiness.ts'
+import { zh } from '../src/client/locales.ts'
+import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import assert from 'node:assert/strict'
 import test, { before } from 'node:test'
 import { createRequire } from 'node:module'
@@ -26,14 +33,16 @@ class BrowserStorage implements Storage {
   clear(): void { this.values.clear() }
 }
 const require = createRequire(import.meta.url), root = resolve(import.meta.dirname, '..')
+let PaneSession: typeof RemotePaneSession
 let Sessions: typeof RemoteSessions
 let SourceSessionFace: typeof RemoteSourceSession
 before(async () => {
-  const output = await build({ entryPoints: [resolve(root, 'src/client/remote-sessions.ts')],
+  const output = await build({ stdin: { resolveDir: root, contents: "export * from './src/client/remote-sessions.ts'; export { RemotePaneSession } from './src/client/remote-reading-session.ts'" },
     alias: { '@deepseek-ai/dsh-api-session-controller/client': resolve(root, 'tests/fixtures/client-session-contract.ts') },
     external: ['@deepseek-ai/cordis', '@deepseek-ai/dsh-api-gateway/client'], bundle: true, platform: 'node', format: 'cjs', target: 'node24', write: false, logLevel: 'silent' })
-  const module = { exports: {} as { RemoteSessions: typeof RemoteSessions; RemoteSourceSession: typeof RemoteSourceSession } }
+  const module = { exports: {} as { RemotePaneSession: typeof RemotePaneSession; RemoteSessions: typeof RemoteSessions; RemoteSourceSession: typeof RemoteSourceSession } }
   new Function('require', 'module', 'exports', output.outputFiles[0]!.text)(require, module, module.exports)
+  PaneSession = module.exports.RemotePaneSession
   Sessions = module.exports.RemoteSessions
   SourceSessionFace = module.exports.RemoteSourceSession
 })
@@ -471,9 +480,79 @@ test('repeated source metadata keeps conversation snapshots stable while real co
   face.update({ ...changed, status: 'running', activeTurnId: 'turn-active' })
   assert.equal(face.getSnapshot().running, true)
   face.update({ ...changed, status: 'offline' })
-  assert.equal(face.getSnapshot().running, true, 'disconnect cannot erase the last known native running state')
+  assert.equal(face.getSnapshot().running, false, 'disconnected metadata must not present a live run')
   face.update(changed)
   assert.equal(face.getSnapshot().running, false)
   assert.equal(notifications.state, 2)
   assert.throws(() => face.update({ ...changed, id: 'hhpi:machine:source:codex:other' }), /crossed session identities/)
+})
+
+test('a pane exposes its own failed history read after another pane opens successfully', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  for (const reason of ['Codex rollout file missing', 'No registered source owns this session identity.']) {
+    const failure = new RemoteError('hhpi/source', `client api: hhpi/read failed: ${reason}`, { sourceCode: 'TARGET_UNAVAILABLE', outcome: 'rejected' })
+    const history = new RemoteSourceHistory(session.id, {
+      read: async request => { if (request.around !== undefined) throw failure; return page(request) }, changes: idle,
+    })
+    const owner = new SourceSessionFace(session.id as SessionId, session, history, {} as never)
+    await owner.ready
+    const pane = new PaneSession(owner, Promise.resolve({} as never), 'failed')
+    try {
+      pane.bindReadingCache('failed', { kind: 'around', seq: 1 })
+      const rejected = assert.rejects(pane.historyRead.openView('failed', budget), error => error === failure)
+      await new Promise(resolve => setImmediate(resolve)); t.mock.timers.tick(30_000); await rejected
+      assert.equal(history.openError, failure)
+      await history.openView('other', budget)
+      assert.equal(history.openError, undefined)
+      // The official view publishes only its coarse failure code.
+      pane.attach({ snapshot: { getSnapshot: () => ({ phase: 'error', failure: 'TARGET_UNAVAILABLE', version: null }), subscribe: () => () => {} } } as never)
+      await assert.rejects(pane.ready, error => {
+        assert.ok(error instanceof Error)
+        assert.equal(error.cause, failure)
+        assert.equal(error.message, `${reason} (TARGET_UNAVAILABLE)`)
+        const state = bindingFailureState({ kind: 'display', label: '', hostId: 'local', sessionId: session.id,
+          localPhase: 'ready', sourcePhase: 'ready', settled: true, hostRegistered: true, hostOnline: true, error: error.message })
+        const html = renderToStaticMarkup(createElement(PaneOpenError, {
+          lease: { ...state, hostId: 'local', sessionId: session.id, status: 'failed', error: state.message },
+          language: 'zh-CN', t: (key, params) => zh[key].replace(/\{(\w+)\}/g, (_, name: string) => String(params?.[name])), retry() {},
+        }))
+        const paragraph = /<p>(.*?)<\/p>/.exec(html)?.[1]
+        if (reason.startsWith('Codex')) assert.equal(paragraph, error.message)
+        else { assert.match(paragraph!, /当前节点（local）未注册/); assert.ok(paragraph!.includes(session.machineId)) }
+        assert.ok(html.includes(`host=local · session=${session.id} · error=${error.message}`))
+        return true
+      })
+    } finally { pane.dispose(); owner.dispose(); history.dispose() }
+  }
+})
+
+test('explicit checkpoints evict oldest sessions before persistence and a storage clear retires pending writes', () => {
+  const storage = new BrowserStorage(), access = { storage, scope: 'account' }, cache = new SourceReadingCache(access)
+  for (let i = 0; i < 9; i++) {
+    const metadata = { ...session, nativeId: String(i), id: `hhpi:machine:source:codex:${i}` }
+    const head = page({ sessionId: metadata.id }, metadata)
+    cache.write({ session: metadata, epoch: head.epoch, version: head.version, head, windows: [] })
+  }
+  cache.checkpoint()
+  assert.deepEqual(cache.sessions().map(session => session.nativeId), ['1', '2', '3', '4', '5', '6', '7', '8'])
+  storage.setItem('hhpi:outbox:v1:account:%zz', 'malformed reference')
+  storage.setItem('draft', 'untouched')
+  clearSourceStorage(storage)
+  assert.deepEqual(cache.sessions(), [])
+  const head = page({ sessionId: session.id })
+  cache.write({ session, epoch: head.epoch, version: head.version, head, windows: [] })
+  cache.checkpoint(); cache.dispose()
+  assert.deepEqual([...storage.values], [['draft', 'untouched']])
+})
+
+test('optional reading quota errors permit departure through the federated storage checkpoint', () => {
+  const storage = new BrowserStorage(), graph = graphStorage(storage, 'host', 'shared')
+  const cache = new SourceReadingCache({ storage: graph, scope: 'account' })
+  try {
+    const head = page({ sessionId: session.id })
+    cache.write({ session, epoch: head.epoch, version: head.version, head, windows: [] })
+    storage.setItem = () => { throw new Error('quota') }
+    cache.checkpoint()
+    graph.checkpoint()
+  } finally { cache.dispose() }
 })

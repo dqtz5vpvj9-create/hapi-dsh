@@ -1,4 +1,5 @@
 /** Application-owned Push delivery. It has no Agent operations or HAPI transport. */
+import { SourceAccessDenied } from '../remote/errors.ts';
 import { appNotificationSchema, type AppNotification } from '../notification-types.ts';
 import { APP_NOTIFICATIONS_STREAM_PATH, APP_NOTIFICATIONS_WORKER_PATH, appAccountScopeSchema, appServiceInputs,
     authorizeAppRecord, type AppAccountScope, type AppNotificationTarget, type AppPushRegistration,
@@ -80,6 +81,7 @@ export class AppNotificationService {
     private readonly active = new Map<string, Set<AbortController>>();
     private timer: NodeJS.Timeout | undefined;
     private draining: Promise<number> | undefined;
+    private nextCleanupAt = -Infinity;
     private closed = false;
     constructor(private readonly options: NotificationServiceOptions) {
         this.store = options.store; this.now = options.now ?? Date.now;
@@ -152,7 +154,11 @@ export class AppNotificationService {
         return this.draining;
     }
     private async flush(): Promise<number> {
-        this.store.cleanup(this.now());
+        const now = this.now();
+        if (now >= this.nextCleanupAt) {
+            this.store.cleanup(now);
+            this.nextCleanupAt = now + 60_000;
+        }
         if (!this.options.transport) return 0;
         let count = 0;
         while (!this.closed && count < this.limits.batchSize) {
@@ -176,9 +182,12 @@ export class AppNotificationService {
             catch { this.retry(claim); return; }
             if (!context) { this.store.settle(claim, 'cancelled', this.now(), 'scope-revoked'); return; }
             try { await abortable(authorizeAppRecord(context, notification), signal); }
-            catch {
-                if (signal.aborted) this.retry(claim);
-                else this.store.settle(claim, 'cancelled', this.now(), 'source-revoked');
+            catch (error) {
+                const denied = error instanceof SourceAccessDenied
+                    || (error instanceof Error && (Reflect.get(error, 'code') === 'remote-access/denied'
+                        || /^The original Runner attention service refused the read \((401|403)\)\.$/.test(error.message)));
+                if (denied) this.store.settle(claim, 'cancelled', this.now(), 'source-revoked');
+                else this.retry(claim);
                 return;
             }
             if (!this.store.isCurrent(claim, this.now())) return;

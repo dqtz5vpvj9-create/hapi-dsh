@@ -150,13 +150,16 @@ export function RemoteCreateSessionForm({ api, access, open, close, initialSourc
       : text('This Host has no available native sources. Create a DSH conversation here, or choose another Host.', '此机器暂无可用的原生来源。可在此机器新建 DSH 聊天，或选择其他机器。')}</p>}
     {state.record && !newAttempt && ['dispatching', 'confirming'].includes(state.record.phase)
       && <p role="status">{text('The creation result is not confirmed yet. Check the original result before trying again.', '创建结果尚未确认，请先检查原请求结果。')}</p>}
-    {(error || catalogError || state.error) && <p role="alert">{error || catalogError || text('Creation is unavailable. Check the directory and reconnect this Host before retrying.', '暂时无法创建，请检查工作目录并重新连接此机器后重试。')}</p>}
+    {(error || catalogError || state.error || state.record?.phase === 'rejected') && <p role="alert">{error || catalogError || state.error || state.record?.message}</p>}
     <div className="hapi-button-row">
       <Button type="button" onClick={() => { ++generation.current; close() }}>{text('Cancel', '取消')}</Button>
       {(!catalogState && !catalogLoading || catalogError) && <Button type="button" onClick={() => { void loadCatalog() }}>{text('Retry', '重试')}</Button>}
       {catalog && catalog.sources.length === 0 && !state.record && createDsh
         && <Button type="button" variant="primary" onClick={createDsh}>{text('New DSH conversation', '新建 DSH 聊天')}</Button>}
-      {unresolved && state.record?.phase !== 'prepared' && <Button type="button" disabled={state.busy || opening} onClick={() => { void recover() }}>{text('Check original result', '检查原请求结果')}</Button>}
+      {unresolved && state.record?.phase !== 'prepared' && <>
+        <Button type="button" disabled={state.busy || opening} onClick={() => { void recover() }}>{text('Check original result', '查看创建结果')}</Button>
+        <Button type="button" disabled={state.busy || opening} onClick={() => { setError(null); void creation.abandon() }}>{text('Start over', '重新填写')}</Button>
+      </>}
       {state.record?.phase === 'accepted' && !newAttempt && <>
         <Button type="button" disabled={opening} onClick={() => { void finish() }}>{text('Open created conversation', '打开已创建的会话')}</Button>
         <Button type="button" disabled={opening} onClick={() => { setNewAttempt(true); setError(null) }}>{text('Create another conversation', '新建另一个会话')}</Button>

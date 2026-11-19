@@ -37,9 +37,9 @@ export class RemoteNativeQueue {
     private current(): void { this.lifetime.signal.throwIfAborted(); this.assertAuthorization() }
     private canDiscardSubmission(itemId: string): boolean {
         const saved = this.session.deliveries.getSnapshot().find(entry => entry.operation.operationId === itemId)
-        const composer = this.session.nativeActions!.get(this.session.sessionId, 'composer')
-        return Boolean(saved && (saved.state === 'rejected' || saved.state === 'queued'))
-            && composer?.phase !== 'confirming' && composer?.phase !== 'accepted'
+        const composer = this.session.nativeActions!.composer(this.session.sessionId, itemId)
+        return composer ? ['confirming', 'prepared', 'rejected'].includes(composer.phase)
+            : !!saved && saved.state !== 'sending'
     }
     /** Native body identity owns the handoff, even when a queue read settles late. */
     observe(entries: readonly SourceEntry[]): void {
@@ -59,9 +59,9 @@ export class RemoteNativeQueue {
     private emit(snapshot: SourceQueueSnapshot): void {
         this.snapshot = snapshot
         const actions = { ...snapshot.actions }
-        const composer = this.session.nativeActions!.get(this.session.sessionId, 'composer')
         for (const pending of this.session.getSnapshot().pendingSubmissions) if (pending.placement === 'queued') {
             const saved = this.session.deliveries.getSnapshot().find(entry => entry.operation.operationId === pending.requestId)
+            const composer = this.session.nativeActions!.composer(this.session.sessionId, pending.requestId)
             actions[pending.requestId] = { edit: false, remove: this.canDiscardSubmission(pending.requestId), steer: false,
                 delivery: saved?.state === 'rejected' ? 'failed' : saved && ['confirming', 'accepted', 'owner-accepted'].includes(saved.state)
                     || composer?.phase === 'confirming' || composer?.phase === 'accepted' ? 'confirming' : 'sending' }
@@ -167,7 +167,7 @@ export class RemoteNativeQueue {
     async update(itemId: MessageId, action: QueueAction): Promise<void> {
         this.current()
         if (action.kind === 'remove' && !this.rows.some(row => row.id === itemId) && this.canDiscardSubmission(itemId)) {
-            this.session.discardSubmission(itemId)
+            await this.session.discardSubmission(itemId)
             return
         }
         if (action.kind === 'start' && this.starting.has(itemId)) {

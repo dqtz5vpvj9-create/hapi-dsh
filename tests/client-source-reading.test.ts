@@ -1,5 +1,6 @@
 /** Actual reading binding with DOM/Session boundary doubles; no browser claim. */
 import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import { Context } from '@deepseek-ai/cordis'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -67,7 +68,7 @@ function nativeWindow(kind: 'tool' | 'assistant', warm: boolean, result = false)
 
 function fixture(options: { scrollend?: boolean; returnToLive?: (signal?: AbortSignal) => boolean | Promise<boolean>;
     latestControl?: 'button' | 'following' | 'missing'; sourceHistory?: boolean; hhpi?: boolean; remoteBinding?: boolean;
-    storage?: Map<string, string>; reload?: boolean; initialLatest?: boolean; ordinaryHero?: boolean;
+    sourceCapture?: () => null; storage?: Map<string, string>; reload?: boolean; initialLatest?: boolean; ordinaryHero?: boolean;
     nativePage?: (signal: AbortSignal) => Promise<void>; missingNativeTarget?: boolean;
     nativeResident?: boolean; emptyNative?: boolean; nativeWindow?: ReturnType<typeof nativeWindow>; emptyEventSource?: boolean } = {}) {
     const observer = Object.getOwnPropertyDescriptor(globalThis, 'MutationObserver')
@@ -159,6 +160,8 @@ function fixture(options: { scrollend?: boolean; returnToLive?: (signal?: AbortS
             } }), subscribe: () => { heroChat?.assembler.activateTarget('chat'); return () => {} } }),
         }) } as unknown as Context['uiConversation'])
     const stopMemory = installOrdinaryReadingMemory(ctx)
+    const stopSourceMemory = options.sourceCapture ? ctx.sourceReadingMemory.register('hhpi', () => undefined,
+        { capture: options.sourceCapture, current: () => true }) : undefined
     const navigation = { hostId: 'host', paneId: 'pane', state, reading, application, updates } as unknown as WorkspacePaneNavigation
     if (!options.emptyNative) publishPaneMountedChat(root, { version: 1,
         read: () => ({ revision: 0, anchor: null, following: false, hasOlder: true, busy: false }), subscribe: () => () => {},
@@ -169,7 +172,7 @@ function fixture(options: { scrollend?: boolean; returnToLive?: (signal?: AbortS
     const dispose = (options.remoteBinding ? bindRemotePaneReading : bindPaneReading)(ctx, root as unknown as HTMLElement, reference, navigation)
     const framesNow = () => { const current = [...frames.values()]; frames.clear(); for (const run of current) run(now) }
     return {
-        root, document, window, port, row, writes, loads,
+        root, document, window, port, row, writes, loads, ctx, reference, navigation,
         replaceSourceEpoch(value: string) { sourceEpoch = value; sourceWindow.set({ ...sourceWindow.getSnapshot(), historyId: value }) }, officialClicks, state, reading, sourceWindow, nativeReads, nativeReveals, updates, storage,
         async ready() { await microtasks(); root.emit('scroll', port); framesNow() },
         replace() { events.set({ revision: events.getSnapshot().revision + 1, change: { kind: 'replace' } }) },
@@ -186,7 +189,7 @@ function fixture(options: { scrollend?: boolean; returnToLive?: (signal?: AbortS
         },
         dispose() {
             dispose()
-            stopMemory(); updates.dispose(); application.dispose(); void ctx.fiber.dispose(); void heroChat?.close()
+            stopSourceMemory?.(); stopMemory(); updates.dispose(); application.dispose(); void ctx.fiber.dispose(); void heroChat?.close()
             publishPaneMountedChat(root, null)
             if (observer) Object.defineProperty(globalThis, 'MutationObserver', observer)
             else Reflect.deleteProperty(globalThis, 'MutationObserver')
@@ -721,4 +724,50 @@ test('an empty source latest destination waits for the official window without r
         assert.deepEqual(f.nativeReveals, [])
         assert.equal(f.nativeReads.length, 1)
     } finally { f.dispose() }
+})
+
+test('a duplicate remote binding shares one pane reader until the last registration releases', async t => {
+    let captures = 0
+    const f = fixture({ hhpi: true, remoteBinding: true, sourceCapture: () => { captures++; return null } })
+    t.after(() => f.dispose())
+    const release = bindRemotePaneReading(f.ctx, f.root as unknown as HTMLElement, f.reference, f.navigation)
+    await f.updates.checkpoint()
+    assert.equal(captures, 1)
+    release(); release()
+    const reveals = f.nativeReveals.length
+    f.reading.set({ revision: 5, sessionId: f.reference.sessionId, target: { kind: 'message', messageId: '50', origin: 'notification' } })
+    await f.ready()
+    assert.equal(f.nativeReveals.length, reveals + 1)
+})
+
+test('native action navigation waits for session readiness and a matching late delivery without mounted Chat', async t => {
+    const { JSDOM } = createRequire(import.meta.url)('jsdom') as { JSDOM: new (html: string) => { window: Window & typeof globalThis } }
+    const dom = new JSDOM('<main><section></section></main>'), root = dom.window.document.querySelector('section')!
+    const oldObserver = Object.getOwnPropertyDescriptor(globalThis, 'MutationObserver')
+    Object.defineProperty(globalThis, 'MutationObserver', { configurable: true, value: dom.window.MutationObserver })
+    t.after(() => { dom.window.close(); if (oldObserver) Object.defineProperty(globalThis, 'MutationObserver', oldObserver); else Reflect.deleteProperty(globalThis, 'MutationObserver') })
+    const ready = Promise.withResolvers<SessionReference['binding']>(), id = 'hhpi:m:s:codex:thread'
+    const reference = { sessionId: id, binding: { session: { readingView: {} } }, ready: ready.promise } as unknown as SessionReference
+    const reading = store<PaneReadingIntent | undefined>({ sessionId: id, revision: 1, target: { kind: 'delivery', localId: 'target' } })
+    const ctx = new Context()
+    const navigation = { reading, state: store({ visible: true }), application: store(undefined) } as unknown as WorkspacePaneNavigation
+    const stop = bindRemotePaneReading(ctx, root, reference, navigation)
+    t.after(() => { stop(); return ctx.fiber.dispose() })
+    const wrongKind = dom.window.document.createElement('button'); wrongKind.dataset.hhpiRequest = 'target'; root.append(wrongKind)
+    await microtasks(); assert.equal(root.dataset.hapiReading, 'waiting')
+    ready.resolve(reference.binding); await microtasks()
+    const delivery = dom.window.document.createElement('button'); delivery.dataset.hhpiDelivery = 'rejected'; delivery.dataset.hhpiDeliveryId = 'target'
+    root.append(delivery); await microtasks()
+    assert.equal(dom.window.document.activeElement, delivery)
+    assert.equal(root.dataset.hapiReading, 'ready')
+    reading.set({ sessionId: id, revision: 2, target: { kind: 'approval', requestId: 'target' } })
+    await microtasks(); assert.equal(dom.window.document.activeElement, wrongKind)
+
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    reading.set({ sessionId: id, revision: 3, target: { kind: 'delivery', localId: 'gone' } })
+    await microtasks(); t.mock.timers.tick(3001); await microtasks()
+    const dismiss = root.querySelector<HTMLButtonElement>('[role="alert"] button')!
+    assert.equal(dismiss.textContent, 'Dismiss')
+    dismiss.click(); await microtasks()
+    assert.equal(root.querySelector('[role="alert"]'), null)
 })

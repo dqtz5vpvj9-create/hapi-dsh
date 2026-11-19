@@ -83,7 +83,7 @@ test('an epoch replacement before activation or during source IO cannot reveal a
     const store = storage(), before = fixture(store)
     try {
         await before.updates.checkpoint(); before.setEpoch('replacement')
-        assert.throws(() => armOrdinaryReadingForReload(before.updates), /open readers changed/)
+        armOrdinaryReadingForReload(before.updates); assert.equal(store.getItem('hhpi:update-reading:armed:v1'), null)
         before.setEpoch('original-epoch'); await before.updates.checkpoint(); armOrdinaryReadingForReload(before.updates)
         const after = fixture(store, { reload: true }), pending = Promise.withResolvers<void>()
         try {
@@ -118,6 +118,6 @@ test('failed restore keeps its exact ticket for explicit retry; revoked account 
 
 test('a source cache entry without an actual mounted reader save cannot arm an update', async () => {
     const f = fixture()
-    try { f.setAck(false); await assert.rejects(f.updates.checkpoint(), /actual source reader did not save/); assert.throws(() => armOrdinaryReadingForReload(f.updates), /open readers changed/) }
+    try { f.setAck(false); await f.updates.checkpoint(); armOrdinaryReadingForReload(f.updates); assert.equal(f.store.getItem('hhpi:update-reading:armed:v1'), null) }
     finally { await f.close() }
 })

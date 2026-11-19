@@ -15,12 +15,12 @@ const target: AppNotificationTarget = { kind: 'request', source: { kind: 'hhpi',
 function fixture(locate: SourceNavigationApi['locatePosition']) {
     const opened: Array<{ id: string; reading: PaneReadingTarget | undefined }> = []
     let host = { id: 'remote-machine', locateSourcePosition: locate } as WorkspaceHost
-    let layout = {} as WorkspaceState
+    let revision = 0, layout = {} as WorkspaceState
     let resource: PaneNode['resource'] = { kind: 'empty' }, veto = false
-    const open = createAppTargetNavigation({ host: id => id === host.id ? host : undefined,
+    const open = createAppTargetNavigation({ get currentNavigationRevision() { return revision }, host: id => id === host.id ? host : undefined,
         openSession(id, _beside, reading) { opened.push({ id, reading }); if (!veto) resource = { kind: 'chat', sessionId: id } },
         store: { getSnapshot: () => layout, focusedPane: () => ({ id: 'pane', resource } as PaneNode), focus() {} } })
-    return { open, opened, replaceHost() { host = { ...host } }, veto() { veto = true }, manualNavigate() { layout = {} as WorkspaceState } }
+    return { open, opened, replaceHost() { host = { ...host } }, veto() { veto = true }, syncLayout() { layout = {} as WorkspaceState }, manualNavigate() { ++revision; layout = {} as WorkspaceState } }
 }
 test('settled request returns to the original item and epoch; a pending request opens only its own card', async () => {
     const calls: unknown[] = [], env = fixture(async request => { calls.push(request); return { ok: true, value: { epoch: 'original-epoch', seq: 42 } } })
@@ -46,6 +46,13 @@ test('late position lookup cannot replace newer navigation or a reconnected sour
     const navigation = manual.open(target, 'settled', new AbortController().signal), superseded = assert.rejects(navigation, /newer navigation/)
     manual.manualNavigate(); delayed.resolve({ ok: true, value: { epoch: 'epoch', seq: 3 } }); await superseded
     assert.equal(manual.opened.length, 0)
+})
+test('background layout updates preserve a pending notification navigation', async () => {
+    const delayed = Promise.withResolvers<Awaited<ReturnType<SourceNavigationApi['locatePosition']>>>(), env = fixture(() => delayed.promise)
+    const navigation = env.open(target, 'settled', new AbortController().signal)
+    env.syncLayout(); delayed.resolve({ ok: true, value: { epoch: 'epoch', seq: 3 } })
+    await navigation
+    assert.equal(env.opened.length, 1)
 })
 test('unavailable target, logout cancellation and a dirty-document veto never report navigation success', async () => {
     const unavailable = fixture(async () => { throw new Error('Original item was removed') })

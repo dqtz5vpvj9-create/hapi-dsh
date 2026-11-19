@@ -6,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-file-drag/client'
 import { createElement, useEffect, useMemo, useState, useSyncExternalStore, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import { Button, MarkdownDelegateProvider, MarkdownText, type MarkdownLabels, type FileDragActions } from '@deepseek-ai/dsh-client-ui-primitives'
-import { parseFileAddress, sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
+import { parseFileAddress, fileAddressFor, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type { DocumentPreviewProps } from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client'
 import type { LocaleNamespaceMap, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -55,7 +55,7 @@ export function SourceMarkdown({ text, complete, context, documentPath, language
         if (path !== undefined) openFile(path, options?.line)
     }
     return <><MarkdownDelegateProvider openFile={navigate} fileImages={{ fileDrag, resolve: pathImages.resolve,
-        resourceAddress: path => sessionFileAddress(context.owner.binding.target.sessionId, sourceDocumentPath(path, documentPath) ?? path),
+        resourceAddress: path => fileAddressFor(context.owner.binding.target.sessionId, context.owner.binding.root, sourceDocumentPath(path, documentPath) ?? path),
         labels: { dialog: zh ? '源图片' : 'Source image', close: zh ? '关闭' : 'Close', open: zh ? '打开源图片' : 'Open source image', loading: zh ? '正在读取源图片…' : 'Loading source image…', failed: zh ? '源图片读取失败' : 'Source image could not be loaded' },
     }}><MarkdownText text={text} streaming={!complete} labels={labels} pathImages={pathImages}/></MarkdownDelegateProvider>
         {!!images.failures.size && <p role="alert">{[...images.failures].map(([path, error]) => `${path}: ${error}`).join('\n')} <Button size="sm" variant="ghost" type="button" onClick={() => { images.failures.clear(); changed(value => value + 1) }}>{zh ? '重试源图片' : 'Retry source images'}</Button></p>}</>
@@ -96,11 +96,11 @@ export function installSourceMarkdown(ctx: Context, client: SourceFileClient = c
                     const file = parseFileAddress(props.resourceAddress)
                     if (error) return <p role="alert">{error}</p>
                     if (!context) return <p role="status">{language.startsWith('zh') ? '正在读取源文档…' : 'Loading source document…'}</p>
-                    if (file?.scope !== 'session' || file.sessionId !== props.sessionId) return <p role="alert">{language.startsWith('zh') ? '无法打开该文档：所属会话与当前窗格不一致。' : 'This document belongs to a different session. Open it in that session.'}</p>
+                    if (context.owner.binding.target.sessionId !== props.sessionId || !file || (file.scope === 'session' && file.sessionId !== props.sessionId)) return <p role="alert">{language.startsWith('zh') ? '无法打开该文档：所属会话与当前窗格不一致。' : 'This document belongs to a different session. Open it in that session.'}</p>
                     if (props.content.kind !== 'text') return null
                     return <div className="hapi-source-markdown" data-document-markdown><SourceMarkdown text={props.content.text} complete={props.content.eof}
-                        context={context} fileDrag={ctx.fileDrag.actions} {...(metadata?.absolutePath ? { documentPath: metadata.absolutePath } : {})} language={language}
-                        openFile={(path, line) => ctx.sidebarRight.openResourceIn(props.sessionId, sessionFileAddress(props.sessionId, path), line === undefined ? {} : { params: { line } })}/></div>
+                        context={context} fileDrag={ctx.fileDrag.actions} documentPath={metadata?.absolutePath ?? resolveWorkspacePath(context.owner.binding.root, file.path)} language={language}
+                        openFile={(path, line) => ctx.sidebarRight.openResourceIn(props.sessionId, fileAddressFor(props.sessionId, context.owner.binding.root, path), line === undefined ? {} : { params: { line } })}/></div>
                 }
                 wrapped = props => isSourceSessionId(props.sessionId) ? <BoundMarkdown {...props}/> : createElement(Official, props)
                 const inject = entry.inject as ((sessionId: SessionId) => Record<string, unknown>) | undefined

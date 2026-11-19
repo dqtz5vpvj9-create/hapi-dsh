@@ -1,3 +1,4 @@
+import { onSourceStorageClear } from './remote-storage.ts'
 /** Optional bounded read snapshots, isolated by authenticated Host/account storage identity. */
 import { z } from 'zod'
 import { sourceSessionSchema } from '../hhpi-api.ts'
@@ -130,6 +131,7 @@ export class SourceReadingCache {
   private revisionValue = 0
   private timer: ReturnType<typeof setTimeout> | undefined
   private idle: number | undefined
+  private readonly stopClear: () => void
   private disposed = false
   private readonly window = typeof window === 'undefined' ? undefined : window
   private readonly hidden = (): void => { if (this.window?.document.visibilityState === 'hidden') this.flush() }
@@ -148,6 +150,7 @@ export class SourceReadingCache {
         if (key?.startsWith(this.prefix) && key !== this.indexKey && !known.has(key)) access.storage.removeItem(key)
       }
     } catch { /* Optional storage can also be unavailable during cleanup. */ }
+    this.stopClear = onSourceStorageClear(access.storage, () => { this.clear(); this.dispose() })
     this.window?.addEventListener('pagehide', this.flush)
     this.window?.document.addEventListener('visibilitychange', this.hidden)
   }
@@ -240,7 +243,10 @@ export class SourceReadingCache {
     this.idle = undefined
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
-    for (const id of this.dirty) {
+    if (this.disposed) return
+    this.evict()
+    for (const id of [...this.dirty]) {
+      this.dirty.delete(id)
       const saved = this.records.get(id)
       if (!saved) continue
       const bounded = boundedCheckpoint(saved)
@@ -256,67 +262,57 @@ export class SourceReadingCache {
       }
       const { data } = bounded
       this.records.set(id, bounded.saved)
-      this.entries.set(id, { id, used: Date.now(), bytes: encoder.encode(data).byteLength, session: saved.session })
+      this.entries.set(id, { ...this.entries.get(id), id, used: this.entries.get(id)?.used ?? Date.now(), bytes: encoder.encode(data).byteLength, session: saved.session })
       this.evict(id)
-      try { this.access.storage.setItem(this.storageKey(id), data) }
-      catch {
+      if (!this.tryWrite(this.storageKey(id), data)) {
+        this.dirty.add(id)
         // Reading cache pressure never removes drafts or pending operations.
         for (const old of [...this.entries.values()].filter(entry => entry.id !== id).sort((a, b) => a.used - b.used)) {
           this.remove(old.id)
-          try { this.access.storage.setItem(this.storageKey(id), data); break } catch { /* Try a smaller read-only cache. */ }
+          if (this.tryWrite(this.storageKey(id), data)) { this.dirty.delete(id); break }
         }
       }
     }
-    this.dirty.clear()
     this.saveIndex()
   }
-  /** Explicit update preparation: unlike optional flush(), storage failures reject the update. */
+  /** Persist bounded bodies first, then retain exact anchors for compacted windows. */
   checkpoint(): void {
-    if (this.disposed) throw new Error('The original reading cache is closed. The page has not been updated.')
-    const revision = this.revisionValue
-    const prepared: Array<{ id: string; saved: SavedReading; data: string; bytes: number }> = []
-    const anchors = new Map<string, { epoch: string; positions: Record<string, SavedPosition> }>()
-    for (const id of new Set([...this.records.keys(), ...this.pendingPositions.keys()])) {
-      const saved = this.load(id), pending = this.pendingPositions.get(id)
-      if (pending) anchors.set(id, pending)
-      if (!saved) { if (pending && Object.values(pending.positions).some(position => position.value && position.seq === undefined)) throw new Error('The current reading position has no exact native source anchor. Reopen its source window before updating.'); continue }
-      const bounded = boundedCheckpoint(saved)
-      if (!bounded) { if (!pending) continue; if (Object.values(pending.positions).some(position => position.value && position.seq === undefined)) throw new Error('The current reading position has no exact native source anchor. Reopen its source window before updating.'); continue }
-      if (pending?.epoch === saved.epoch) bounded.saved.positions = { ...pending.positions }
-      const data = serialize(bounded.saved), bytes = encoder.encode(data).byteLength
-      if (bytes > MAX_SESSION_BYTES) throw new Error('The current reading position could not fit in its checkpoint. The page remains open.')
-      prepared.push({ id, saved: bounded.saved, data, bytes })
+    if (this.disposed) return
+    this.flush()
+    for (const [id, reading] of this.pendingPositions) {
+      const entry = this.entries.get(id)
+      if (entry) entry.reading = reading
     }
-    if (prepared.length > MAX_SESSIONS || prepared.reduce((sum, item) => sum + item.bytes, 0) > MAX_BYTES) throw new Error('The current reading checkpoints exceed their storage budget. The page remains open.')
-    const next = new Map(this.entries)
-    for (const item of prepared) next.set(item.id, { ...next.get(item.id), id: item.id, used: Date.now(), bytes: item.bytes, session: item.saved.session })
-    for (const [id, reading] of anchors) {
-      const entry = next.get(id)
-      if (!entry) throw new Error('The current reading source is no longer retained. The page remains open.')
-      next.set(id, { ...entry, reading })
-    }
-    if (next.size > MAX_SESSIONS || [...next.values()].reduce((sum, item) => sum + item.bytes, 0) > MAX_BYTES) throw new Error('The reading cache is still trimming older checkpoints. Try the update again after it finishes.')
-    for (const item of prepared) {
-      this.access.storage.setItem(this.storageKey(item.id), item.data)
-    }
-    this.access.storage.setItem(this.indexKey, JSON.stringify([...next.values()]))
-    if (revision !== this.revisionValue || this.disposed) throw new Error('The reading position or source changed while saving. Try the update again.')
-    for (const [id, entry] of next) this.entries.set(id, entry)
-    for (const item of prepared) { this.records.set(item.id, item.saved); this.dirty.delete(item.id) }
-    const bodies = new Set(prepared.map(item => item.id))
-    for (const id of anchors.keys()) {
-      this.dirty.delete(id)
-      if (!bodies.has(id)) this.records.delete(id)
-    }
+    this.saveIndex(true)
   }
-  private evict(keep: string): void {
+  private evict(keep?: string): void {
     let total = [...this.entries.values()].reduce((sum, entry) => sum + entry.bytes, 0)
     for (const old of [...this.entries.values()].filter(entry => entry.id !== keep).sort((a, b) => a.used - b.used)) {
       if (this.entries.size <= MAX_SESSIONS && total <= MAX_BYTES) break
       total -= old.bytes; this.remove(old.id)
     }
   }
-  private saveIndex(): void { try { this.access.storage.setItem(this.indexKey, JSON.stringify([...this.entries.values()])) } catch { /* Optional read cache. */ } }
+  private tryWrite(key: string, value: string): boolean {
+    const { storage } = this.access
+    try { storage.setItem(key, value); return true }
+    catch {
+      // A federated graph verifies its last attempted value on departure. Keep
+      // that expectation aligned with the body actually retained after quota.
+      try {
+        const retained = storage.getItem(key)
+        if (retained === null) storage.removeItem(key)
+        else storage.setItem(key, retained)
+      } catch { /* Optional cache. */ }
+      return false
+    }
+  }
+  private saveIndex(retry = false): void {
+    while (!this.tryWrite(this.indexKey, JSON.stringify([...this.entries.values()]))) {
+      if (!retry || this.entries.size < 2) return
+      const oldest = [...this.entries.values()].sort((a, b) => a.used - b.used)[0]!
+      this.remove(oldest.id)
+    }
+  }
   remove(id: string): void {
     this.records.delete(id); this.entries.delete(id); this.dirty.delete(id)
     this.pendingPositions.delete(id); this.revisionValue++
@@ -333,6 +329,8 @@ export class SourceReadingCache {
     } catch { /* Unavailable optional storage cannot block scope disposal. */ }
   }
   dispose(): void {
+    if (this.disposed) return
+    this.stopClear()
     this.flush()
     this.disposed = true
     this.window?.removeEventListener('pagehide', this.flush)

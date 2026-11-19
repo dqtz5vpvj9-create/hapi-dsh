@@ -1,5 +1,6 @@
 /** Source-owned folder selection; the official browse backend supplies every path. */
 import { useEffect, useId, useRef, useState } from 'react'
+import { errorMessage } from './controller.ts'
 import { Button, Checkbox, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import type { SourceDirectoryIdentity, SourceDirectoryListing } from '../workspace/source-api.ts'
 
@@ -9,24 +10,24 @@ export function SourceDirectoryPicker({ source, value, disabled, language, brows
 }) {
     const zh = language.startsWith('zh'), text = (en: string, cn: string) => zh ? cn : en, id = useId()
     const [open, setOpen] = useState(false), [page, setPage] = useState<SourceDirectoryListing | null>(null)
-    const [busy, setBusy] = useState(false), [error, setError] = useState(false), [hidden, setHidden] = useState(false)
+    const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null), [hidden, setHidden] = useState(false)
     const pending = useRef<AbortController | null>(null)
     useEffect(() => {
-        setPage(null); setOpen(false); setBusy(false); setError(false)
+        setPage(null); setOpen(false); setBusy(false); setError(null)
         return () => pending.current?.abort()
     }, [browse, source.machineId, source.sourceId, source.engine])
-    const cancel = (): void => { pending.current?.abort(); setOpen(false); setBusy(false); setError(false) }
+    const cancel = (): void => { pending.current?.abort(); setOpen(false); setBusy(false); setError(null) }
     const scan = async (path?: string): Promise<void> => {
         pending.current?.abort()
         const current = new AbortController(); pending.current = current
-        setOpen(true); setBusy(true); setError(false)
+        setOpen(true); setBusy(true); setError(null)
         try {
             if (!browse) throw new Error('The source directory browser is unavailable')
             const next = await browse(source, path, AbortSignal.any([current.signal, AbortSignal.timeout(10_000)]))
             if (current.signal.aborted) return
             if (next.source.machineId !== source.machineId || next.source.sourceId !== source.sourceId || next.source.engine !== source.engine) throw new Error('Wrong source directory result')
             setPage(next)
-        } catch { if (!current.signal.aborted) setError(true) }
+        } catch (cause) { if (!current.signal.aborted) setError(errorMessage(cause) || text('Folders could not be opened.', '无法打开文件夹。')) }
         finally { if (!current.signal.aborted) setBusy(false) }
     }
     const listing = page?.listing
@@ -39,7 +40,7 @@ export function SourceDirectoryPicker({ source, value, disabled, language, brows
             <nav aria-label={text('Source roots', '磁盘与主目录')}><Button type="button" disabled={disabled || busy} onClick={() => { void scan() }}>{text('Home', '主目录')}</Button>
                 {page?.roots.map(root => <Button type="button" key={root.path} disabled={disabled || busy} onClick={() => { void scan(root.path) }}>{root.name}</Button>)}</nav>
             {busy && <p role="status">{text('Loading folders…', '正在加载文件夹…')}</p>}
-            {error && <div><p role="alert">{text('Folders on this source could not be opened. Retry or reconnect its machine.', '暂时无法浏览此来源的文件夹，请重试或重新连接该机器。')}</p>
+            {error && <div><p role="alert">{error}</p>
                 <Button type="button" disabled={disabled || busy} onClick={() => { void scan(listing?.path || value || undefined) }}>{text('Retry', '重试')}</Button></div>}
             {listing && <>
                 <nav aria-label={text('Current folder', '当前文件夹')}>
@@ -52,7 +53,7 @@ export function SourceDirectoryPicker({ source, value, disabled, language, brows
                 <Checkbox className="hapi-create-checkbox" checked={hidden} onChange={setHidden} label={text('Show hidden folders', '显示隐藏文件夹')}/>
             </>}
             <div className="hapi-button-row"><Button type="button" onClick={cancel}>{text('Cancel selection', '取消选择')}</Button>
-                <Button type="button" variant="primary" disabled={disabled || busy || error || !listing} onClick={() => { if (listing) { onChange(listing.path); cancel() } }}>{text('Select this folder', '选择此文件夹')}</Button></div>
+                <Button type="button" variant="primary" disabled={disabled || busy || error !== null || !listing} onClick={() => { if (listing) { onChange(listing.path); cancel() } }}>{text('Select this folder', '选择此文件夹')}</Button></div>
         </section>}
     </div>
 }

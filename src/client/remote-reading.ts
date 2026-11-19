@@ -1,13 +1,51 @@
 /** Pane navigation uses its exact official Conversation and mounted Chat reader. */
 import type { Context } from '@deepseek-ai/cordis'
 import { bindRemoteReadingOwner, remoteReadingOwner } from './remote-reading-owner.ts'
-import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
+import type { SessionBinding, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspacePaneNavigation } from './pane-navigation.ts'
 import { resolveMountedChatForPane } from './mounted-chat-control.ts'
 import { messageNodeTarget } from './reading-anchor.ts'
 import { registerSourceUpdateReadingCheckpoint } from './ordinary-reading-checkpoint.ts'
 
+/** Action controls can mount after the official Session has finished opening. */
+async function waitForAction(root: HTMLElement, kind: 'approval' | 'delivery', id: string, signal: AbortSignal): Promise<HTMLElement> {
+  signal.throwIfAborted()
+  const find = () => Array.from(root.querySelectorAll<HTMLElement>(kind === 'approval' ? '[data-hhpi-request]' : '[data-hhpi-delivery], [data-hhpi-delivery-id]'))
+    .find(row => kind === 'approval' ? row.dataset.hhpiRequest === id : (row.dataset.hhpiDeliveryId ?? row.dataset.hhpiDelivery) === id)
+  const existing = find()
+  if (existing) return existing
+  return new Promise((resolve, reject) => {
+    const observer = new MutationObserver(() => { const row = find(); if (row) { cleanup(); resolve(row) } })
+    const timer = setTimeout(() => { cleanup(); reject(new Error('This source action is no longer pending.')) }, 3000)
+    const stop = (): void => { cleanup(); reject(signal.reason) }
+    const cleanup = (): void => { clearTimeout(timer); observer.disconnect(); signal.removeEventListener('abort', stop) }
+    observer.observe(root, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-hhpi-request', 'data-hhpi-delivery', 'data-hhpi-delivery-id'] })
+    signal.addEventListener('abort', stop, { once: true })
+  })
+}
+
+const boundReaders = new WeakMap<SessionBinding, { root: HTMLElement; navigation: WorkspacePaneNavigation; stop(): void; users: number }>()
+
 export function bindRemotePaneReading(ctx: Context, root: HTMLElement, reference: SessionReference, navigation: WorkspacePaneNavigation): () => void {
+  const binding = reference.binding
+  let current = boundReaders.get(binding)
+  if (!current || current.root !== root || current.navigation !== navigation) {
+    if (current) { boundReaders.delete(binding); current.stop() }
+    current = { root, navigation, stop: installRemotePaneReading(ctx, root, reference, navigation), users: 0 }
+    boundReaders.set(binding, current)
+  }
+  const owner = current
+  ++owner.users
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    if (--owner.users || boundReaders.get(binding) !== owner) return
+    boundReaders.delete(binding); owner.stop()
+  }
+}
+
+function installRemotePaneReading(ctx: Context, root: HTMLElement, reference: SessionReference, navigation: WorkspacePaneNavigation): () => void {
   const releaseOwner = bindRemoteReadingOwner(root, reference)
   let disposed = false, applied = -1, attempting = -1
   let pending: AbortController | undefined
@@ -23,7 +61,11 @@ export function bindRemotePaneReading(ctx: Context, root: HTMLElement, reference
   let restore: 'waiting' | 'running' | 'error' | 'done' = checkpoint ? 'waiting' : 'done'
   const clear = (): void => { error?.remove(); error = undefined }
   const update = (): void => {
-    if (disposed || !navigation.state.getSnapshot().visible) return
+    if (disposed) return
+    if (!navigation.state.getSnapshot().visible) {
+      if (attempting !== -1) { pending?.abort(); pending = undefined; attempting = -1 }
+      return
+    }
     const control = resolveMountedChatForPane(root)
     const intent = navigation.reading.getSnapshot()
     // Only the startup default may yield to an explicitly armed update ticket.
@@ -50,9 +92,16 @@ export function bindRemotePaneReading(ctx: Context, root: HTMLElement, reference
         error.textContent = cause instanceof Error ? cause.message : 'The saved source reading position could not be restored.'
         const retry = root.ownerDocument.createElement('button'); retry.type = 'button'
         retry.textContent = ctx.get('locale', false)?.getSnapshot().active.startsWith('zh') ? '重试恢复阅读位置' : 'Retry reading position'
-        retry.onclick = () => { restore = 'waiting'; clear(); update() }; error.append(retry); root.append(error)
+        retry.onclick = () => { restore = 'waiting'; clear(); update() }
+        const dismiss = root.ownerDocument.createElement('button'); dismiss.type = 'button'
+        dismiss.textContent = ctx.get('locale', false)?.getSnapshot().active.startsWith('zh') ? '关闭' : 'Dismiss'
+        dismiss.onclick = () => { restore = 'done'; clear(); update() }
+        error.append(retry, dismiss); root.append(error)
       }).finally(() => { if (pending === operation) pending = undefined })
       return
+    }
+    if (attempting !== -1 && attempting !== intent?.revision) {
+      pending?.abort(); pending = undefined; attempting = -1; clear()
     }
     if (!intent || intent.sessionId !== reference.sessionId) { root.dataset.hapiReading = 'reader'; return }
     // The official Conversation renders its welcome/composer without mounting
@@ -64,7 +113,7 @@ export function bindRemotePaneReading(ctx: Context, root: HTMLElement, reference
         && !reference.binding.session.getSnapshot().hasMore
     }
     const emptyLatest = !control && intent.target.kind === 'latest' && emptyWindow()
-    if (!control && !emptyLatest) return
+    if (!control && !emptyLatest && (intent.target.kind === 'latest' || intent.target.kind === 'message')) return
     if (intent.revision === applied || intent.revision === attempting) return
     attempting = intent.revision
     pending?.abort(); pending = new AbortController()
@@ -114,18 +163,22 @@ export function bindRemotePaneReading(ctx: Context, root: HTMLElement, reference
         await control!.reveal({ key: node.key, seq }, signal)
       } else {
         const id = intent.target.kind === 'approval' ? intent.target.requestId : intent.target.localId
-        const target = root.querySelector<HTMLElement>(`[data-hhpi-request="${CSS.escape(id)}"]`)
-        if (!target) throw new Error('This source action is no longer pending.')
+        await reference.ready; signal.throwIfAborted()
+        const target = await waitForAction(root, intent.target.kind, id, signal)
+        signal.throwIfAborted()
         target.focus({ preventScroll: true })
       }
       return true
     }
     void read().then(admitted => { if (admitted && !disposed && !signal.aborted) { applied = intent.revision; root.dataset.hapiReading = 'ready' } }, cause => {
       if (disposed || signal.aborted) return
-      root.dataset.hapiReading = 'error'
+      applied = intent.revision; root.dataset.hapiReading = 'error'
       error = root.ownerDocument.createElement('p'); error.setAttribute('role', 'alert')
       error.textContent = cause instanceof Error ? cause.message : 'The source target could not be opened.'
-      root.append(error)
+      const dismiss = root.ownerDocument.createElement('button'); dismiss.type = 'button'
+      dismiss.textContent = ctx.get('locale', false)?.getSnapshot().active.startsWith('zh') ? '关闭' : 'Dismiss'
+      dismiss.onclick = () => { applied = intent.revision; clear(); root.dataset.hapiReading = 'reader' }
+      error.append(dismiss); root.append(error)
     }).finally(() => { if (attempting === intent.revision) attempting = -1; if (!disposed && !signal.aborted && applied !== intent.revision && root.dataset.hapiReading !== 'error') update() })
   }
   const observer = new MutationObserver(update)

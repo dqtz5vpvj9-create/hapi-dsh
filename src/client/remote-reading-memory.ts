@@ -57,15 +57,15 @@ export function installRemoteReadingMemory(ctx: Context, cache: () => SourceRead
         },
       }
   }, { current: () => active && !!cache(), capture(binding, reader) {
-      if (!active || !cache() || !ownsBinding(binding)) throw new Error('The original source reading memory owner changed.')
-      if (!reader.checkpointReading || reader.read().busy) throw new Error('The original reader cannot capture its current position. The page remains open.')
+      if (!active || !cache() || !ownsBinding(binding)) return null
+      if (!reader?.checkpointReading || reader.read().busy) return null
       const owner = cache(), before = sampling, capture = { binding } as NonNullable<typeof sampling>
       sampling = capture
       try {
         reader.checkpointReading()
-        if (cache() !== owner || !ownsBinding(binding) || !capture.saved) throw new Error('The actual source reader did not save its current position. The page remains open.')
+        if (cache() !== owner || !ownsBinding(binding) || !capture.saved) return null
         return capture.saved.position
-      } finally { sampling = before }
+      } catch { return null } finally { sampling = before }
   } })
   return () => { active = false; stop() }
 }
@@ -77,28 +77,12 @@ export function registerSourceReadingCheckpoint(updates: WorkspaceUpdatePreparat
     current(): boolean
     samples(): number
   }): () => void {
-  let captured: MountedChatControlV1 | undefined
-  const identities = new WeakMap<MountedChatControlV1, number>(); let identity = 0
-  return updates.registerCheckpoint({ kind: 'reading', label: 'Conversation reading position',
-    current: () => owner.current() && !!reader(),
-    revision: () => {
-      const control = reader(), snapshot = control?.read()
-      if (control && !identities.has(control)) identities.set(control, ++identity)
-      return JSON.stringify([owner.cache.revision, control ? identities.get(control) : 0, snapshot?.revision, snapshot?.renderRevision])
-    },
-    capture(signal) {
-      captured = undefined; signal.throwIfAborted()
-      const control = reader(), before = owner.samples()
-      if (!control?.checkpointReading || control.read().busy) throw new Error('The original reader cannot capture its current position. The page remains open.')
-      control.checkpointReading()
-      signal.throwIfAborted()
-      if (!owner.current() || reader() !== control || owner.samples() === before) throw new Error('The actual reader did not save its current source position. The page remains open.')
-      captured = control
-    },
-    save(signal) {
-      signal.throwIfAborted()
-      if (reader() !== captured) throw new Error('The original reader changed while saving. The page remains open.')
-      owner.cache.checkpoint(); signal.throwIfAborted()
-    },
+  return updates.register('Conversation reading position', () => {
+    const control = reader()
+    if (!owner.current() || !control?.checkpointReading || control.read().busy) return
+    const before = owner.samples()
+    // The official reader can reject a transient layout even between busy updates.
+    try { control.checkpointReading() } catch { return }
+    if (owner.current() && reader() === control && owner.samples() !== before) owner.cache.checkpoint()
   })
 }

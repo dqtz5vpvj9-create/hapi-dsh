@@ -23,11 +23,13 @@ export function createSourceReadHead(hostId: string, ordinary: Pick<SessionRemot
             signal.throwIfAborted()
             if (page.session.id !== source.sessionId) throw new Error('The reading position belongs to another original session')
             const last = readableHead(page.entries)
-            return last ? { position: { kind: 'hhpi', epoch: page.epoch, seq: last.event.seq }, at: last.event.time } : null
+            if (!last || !Number.isFinite(last.event.time)) return null
+            const at = !page.hasAfter && Number.isFinite(page.session.updatedAt) ? Math.max(last.event.time, page.session.updatedAt) : last.event.time
+            return { position: { kind: 'hhpi', epoch: page.epoch, seq: last.event.seq }, at: Math.max(0, Math.floor(at)) }
         }
         const page = remoteValue(await ordinary.events({ address: { kind: 'session', sessionId: source.sessionId as SessionId }, maxMessages: 1 }, signal))
         signal.throwIfAborted()
         const last = readableHead(page.records)
-        return last ? { position: { kind: 'dsh', seq: last.event.seq }, at: last.event.time } : null
+        return last && Number.isFinite(last.event.time) ? { position: { kind: 'dsh', seq: last.event.seq }, at: Math.max(0, Math.floor(last.event.time)) } : null
     }
 }

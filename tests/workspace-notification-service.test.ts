@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import { SourceAccessDenied } from '../src/remote/errors.ts';
 import type { AppNotification } from '../src/notification-types.ts';
 import { appScopeKey, type AppAccountScope, type AppServiceContext } from '../src/workspace/app-service-types.ts';
 import { AppNotificationService, PushTransportError, createWebPushTransport, type AppPushPayload, type AppPushTransport,
@@ -24,7 +26,7 @@ function fixture(path = ':memory:', overrides: Partial<NotificationServiceOption
     let dispatch: AppPushTransport['send'] = async () => {};
     const sent: Array<{ endpoint: string; payload: AppPushPayload; signal: AbortSignal }> = [], checked: string[] = [];
     const context = (account: AppAccountScope = scope): AppServiceContext => ({ scope: account, authorizeSource(route) {
-        checked.push(route.sessionId); if (!authorized) throw new Error('Source access revoked');
+        checked.push(route.sessionId); if (!authorized) throw new SourceAccessDenied();
     } });
     const store = new NotificationStore(path);
     const transport: AppPushTransport = { publicKey: 'public-vapid', async send(value, payload, options) {
@@ -173,7 +175,7 @@ test('exact old requests resolve as settled and source/account revocation preven
         assert.deepEqual(await f.service.appNotificationResolve(f.context(), { deviceId: 'browser', notificationId: request.id }), { target: request.target, requestState: 'settled' });
         await assert.rejects(f.service.appNotificationResolve(f.context(other), { deviceId: 'browser', notificationId: request.id }), /current account/);
         f.setAuthorized(false);
-        await assert.rejects(f.service.appNotificationResolve(f.context(), { deviceId: 'browser', notificationId: request.id }), /Source access revoked/);
+        await assert.rejects(f.service.appNotificationResolve(f.context(), { deviceId: 'browser', notificationId: request.id }), SourceAccessDenied);
     } finally { await f.service.close(); }
 });
 
@@ -290,4 +292,35 @@ test('server-only VAPID material is absent from persisted notifications and publ
         assert.equal(JSON.stringify(f.service.appNotificationSettings(f.context(), { deviceId: 'browser' })).includes('server-vapid-private-fixture'), false);
         assert.equal((await readFile(path)).includes(Buffer.from('server-vapid-private-fixture')), false);
     } finally { await f.service.close(); }
+}));
+
+test('a transient Runner authorization failure retries and sends only once access is confirmed', async () => {
+    let disconnected = true;
+    const f = fixture(':memory:', { contextForScope: () => ({ scope, authorizeSource() {
+        if (disconnected) throw new Error('The original Runner attention service refused the read (503).');
+    } }) });
+    try {
+        f.service.appPushSubscribe(f.context(), { deviceId: 'browser', subscription: subscription() });
+        await f.service.publish(f.context(), notification());
+        await f.service.drain();
+        assert.equal(f.sent.length, 0);
+        assert.equal(f.store.deliveries(scope, 'notice-one')[0]?.state, 'pending');
+        disconnected = false;
+        f.setNow(1010);
+        await f.service.drain();
+        assert.equal(f.sent.length, 1);
+        assert.equal(f.store.deliveries(scope, 'notice-one')[0]?.state, 'submitted');
+    } finally { await f.service.close(); }
+});
+
+test('idle notification polls remain read-only while a second connection holds a WAL writer lock', () => directory(async path => {
+    const f = fixture(path), writer = new DatabaseSync(path);
+    try {
+        assert.equal(writer.prepare('PRAGMA journal_mode').get()?.journal_mode, 'wal');
+        writer.exec('BEGIN IMMEDIATE');
+        for (const now of [1000, 2000, 61_000]) {
+            f.setNow(now);
+            assert.equal(await f.service.drain(), 0);
+        }
+    } finally { writer.close(); await f.service.close(); }
 }));

@@ -24,7 +24,7 @@ export class NotificationStore {
         if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
         this.db = new DatabaseSync(path);
         if (path !== ':memory:') chmodSync(path, 0o600);
-        this.db.exec(`PRAGMA foreign_keys=ON; PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+        this.db.exec(`PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS app_push_subscriptions (
                 account_id TEXT NOT NULL, origin TEXT NOT NULL, device_id TEXT NOT NULL,
                 registration_id TEXT UNIQUE NOT NULL, endpoint TEXT NOT NULL, payload TEXT NOT NULL, expires_at INTEGER,
@@ -62,7 +62,11 @@ export class NotificationStore {
         for (const row of expired) this.cancelRegistration(String(row.registration_id), 'expired');
         this.db.prepare('DELETE FROM app_notifications WHERE expires_at<=?').run(now);
     }
-    cleanup(now: number): void { this.transaction(() => this.clean(now)); }
+    cleanup(now: number): void {
+        const expired = this.db.prepare(`SELECT 1 WHERE EXISTS (SELECT 1 FROM app_notifications WHERE expires_at<=?)
+            OR EXISTS (SELECT 1 FROM app_push_subscriptions WHERE expires_at<=?)`).get(now, now);
+        if (expired) this.transaction(() => this.clean(now));
+    }
 
     /** A real browser endpoint cannot remain attached to a previous account at this origin. */
     subscribe(value: AppPushRegistration, maxSubscriptions: number): string[] {
@@ -154,6 +158,9 @@ export class NotificationStore {
                 submittedAt: row.submitted_at as number | null, reason: row.reason as NotificationDeliveryReason | null }));
     }
     claimDue(now: number, limit: number, leaseMs: number, maxAttempts: number): NotificationClaim[] {
+        // An idle poll is read-only, even while another connection owns the writer lock.
+        if (!this.db.prepare(`SELECT 1 FROM app_notification_deliveries
+            WHERE (state='pending' AND next_attempt_at<=?) OR (state='sending' AND lease_until<=?) LIMIT 1`).get(now, now)) return [];
         return this.transaction(() => {
             this.clean(now);
             this.db.prepare(`UPDATE app_notification_deliveries SET state='failed',reason='retry-exhausted',next_attempt_at=NULL,lease_until=NULL,claim_id=NULL

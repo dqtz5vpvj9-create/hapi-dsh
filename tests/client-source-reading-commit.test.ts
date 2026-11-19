@@ -216,3 +216,10 @@ test('another Host or Pane never borrows the focused occurrence for a read commi
     assert.equal(a.commits.length, 0); assert.equal(b.commits.length, 1)
     assert.equal(b.commits[0]!.hostId, 'host-b'); assert.equal(b.commits[0]!.paneId, 'pane-b'); assert.strictEqual(b.commits[0]!.sessionBinding, b.binding)
 })
+
+test('fractional source times produce integer read watermarks for visible durable messages', t => {
+    const f = fixture(t)
+    const event = f.native.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'fractional clock' }] }), { surfaceOp: 'append' })
+    f.commit({ ...event, time: 123.75 }); f.frame()
+    assert.equal(f.commits[0]?.at, 123)
+})

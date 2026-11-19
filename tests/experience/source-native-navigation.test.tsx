@@ -156,15 +156,20 @@ test('registered approval dock uses the rendered binding rather than another can
     const canonicalOperate = vi.fn(), operate = vi.fn(async (request: SourceOperation) => ({ sessionId, operationId: request.operationId, status: 'accepted', message: 'Source accepted original approval' }))
     const deliveries: readonly [] = [], snapshot = { removed: false }, empty = { getSnapshot: () => deliveries, subscribe: () => () => {} }
     const session = { sessionId, metadata: { getSnapshot: () => metadata, subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) } },
-        getSnapshot: () => snapshot, subscribe: () => () => {}, controlStatus: { getSnapshot: () => null, subscribe: () => () => {} },
+        getSnapshot: () => snapshot, subscribe: () => () => {}, controlStatus: { getSnapshot: () => 'Original source failure', subscribe: () => () => {} },
         projections: { faceOf: () => ({ getSnapshot: () => false, subscribe: () => () => {} }) }, deliveries: empty, operate }
     let Dock: ComponentType<any> | undefined
-    const ctx = { locale: { getSnapshot: () => ({ active: 'en' }) }, sessions: { binding: () => ({ session: { operate: canonicalOperate } }) },
+    const localeListeners = new Set<() => void>()
+    let active = 'zh'
+    const ctx = { locale: { getSnapshot: () => ({ active }), subscribe(listener: () => void) { localeListeners.add(listener); return () => localeListeners.delete(listener) } }, sessions: { binding: () => ({ session: { operate: canonicalOperate } }) },
         slots: { inject(_name: string, install: () => () => void) { return install() }, register(_options: unknown, component: ComponentType<any>) { Dock = component; return () => {} } },
     } as unknown as Context
     const stop = installRemoteSourceControls(ctx); onTestFinished(stop)
     const BoundDock = Dock!
     render(<BoundDock {...{ sessionId, sessionBinding: { session } }}/>)
+    expect(screen.getByRole('alert')).toHaveTextContent('Original source failure')
+    expect(screen.getByRole('button', { name: '允许' })).toBeVisible()
+    act(() => { active = 'en'; for (const listener of localeListeners) listener() })
     await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
     await waitFor(() => expect(operate).toHaveBeenCalledOnce())
     expect(operate.mock.calls[0]![0]).toMatchObject({ sessionId, requestId: 'original-request', kind: 'approve', decision: 'accept' })

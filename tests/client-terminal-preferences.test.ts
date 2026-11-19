@@ -54,14 +54,14 @@ test('Haven layout, off-bar snippets, navigation pairs, JSON, and explicit reord
   assert.equal(row[row.findIndex(key => key.id === 'slash') - 1]?.id, 'right')
 })
 
-test('browser quota errors keep the edited keys in every live pane and clear only after a successful save', () => {
+test('a restricted browser shares edited keys in memory and persists them once storage recovers', () => {
   const data = new Map<string, string>(); let fail = true
   const shared = createWorkspaceUiPreferences({ getItem: key => data.get(key) ?? null,
     setItem: (key, value) => { if (fail) throw new Error('Quota exceeded'); data.set(key, value) }, removeItem: key => { data.delete(key) } })
   const alpha = new TerminalPreferences(shared), beta = new TerminalPreferences(shared)
   const next = [...DEFAULT_TOUCHBAR_KEYS, { id: 'custom-quota', label: 'Local', send: 'local', row: 0 as const }]
-  assert.equal(alpha.updateKeys(next), false)
-  assert.match(alpha.getSnapshot().error!, /Quota/)
+  assert.equal(alpha.updateKeys(next), true)
+  assert.equal(alpha.getSnapshot().error, null)
   assert.equal(beta.getSnapshot().keys.at(-1)?.send, 'local')
   assert.equal(data.has(TERMINAL_KEYS), false)
   fail = false; assert.equal(alpha.updateKeys(next), true)

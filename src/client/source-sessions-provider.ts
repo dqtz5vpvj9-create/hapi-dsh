@@ -11,7 +11,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller/client'
  * One-time boot composition: no per-pane teardown, remount, or upstream edit.
  */
 import type { Context, Fiber } from '@deepseek-ai/cordis'
-import type { Loader, Entry } from '@deepseek-ai/cordis-plugin-loader'
+import type { Entry } from '@deepseek-ai/cordis-plugin-loader'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import { RemoteSessions } from './remote-sessions.ts'
 import { browserSourceStorage } from './remote-storage.ts'
@@ -41,23 +41,23 @@ export const inject = ['loader']
 
 // Files/Document/Terminal panes omit the workspace shell but still need the
 // source identity and resource providers before their official consumers boot.
-const REQUIRED = ['@deepseek-ai/dsh-client-ui-session', '@deepseek-ai/dsh-client-ui-conversation'] as const
-
-function waitForEntries(loader: Loader, timeoutMs: number): Promise<Map<string, Entry>> {
+function waitForEntries(ctx: Context, timeoutMs: number): Promise<Map<string, Entry> | undefined> {
   const wanted = new Set<string>(SOURCE_SESSION_CONSUMERS)
-  const deadline = Date.now() + timeoutMs
   return new Promise(resolve => {
-    const read = (): Map<string, Entry> => new Map([...loader.entries()]
-      .filter(entry => wanted.has(entry.options.name))
-      .map(entry => [entry.options.name, entry]))
-    const check = (): boolean => {
-      const found = read()
-      if (REQUIRED.every(name => found.has(name))) { resolve(found); return true }
-      if (Date.now() >= deadline) { resolve(found); return true }
-      return false
-    }
-    if (check()) return
-    const timer = setInterval(() => { if (check()) clearInterval(timer) }, 20)
+    const read = () => new Map([...ctx.loader.entries()].filter(entry => wanted.has(entry.options.name))
+      .map(entry => [entry.options.name, entry] as const))
+    if (ctx.fiber.uid === null) { resolve(undefined); return }
+    const found = read()
+    if (found.size) { resolve(found); return }
+    ctx.effect(() => {
+      const deadline = Date.now() + timeoutMs
+      const timer = setInterval(() => {
+        if (ctx.fiber.uid === null) { clearInterval(timer); resolve(undefined); return }
+        const entries = read()
+        if (entries.size || Date.now() >= deadline) { clearInterval(timer); resolve(entries) }
+      }, 20)
+      return () => { clearInterval(timer); resolve(undefined) }
+    })
   })
 }
 
@@ -104,7 +104,11 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     // the microtask gap while command-directory setup is still pending.
     stopQuestions = await installNativeQuestionProvider(ctx)
     stopCommands = await installCommandDirectoryProvider(ctx)
-    const entries = await waitForEntries(ctx.loader, 10_000)
+    const entries = await waitForEntries(ctx, 10_000)
+    if (!entries) {
+      stopHook(); await stopQuestions(); await stopCommands(); await restore()
+      return async () => {}
+    }
     diagnosticMark('hapi-dsh:provider:entries')
     // Entry imports are concurrent in the primary shell. A row whose fiber
     // already exists missed our hook; move it through the public update path.

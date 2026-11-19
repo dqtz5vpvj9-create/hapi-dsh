@@ -1,3 +1,4 @@
+import { cleanPaneFailureError } from './error-policy.ts'
 import type { ISessions, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 
@@ -10,7 +11,7 @@ export function waitForCatalogSession(
     sessions: Pick<ISessions, 'list' | 'refresh'>,
     sessionId: SessionId,
     signal: AbortSignal,
-    options: { timeoutMs?: number; retryMs?: number; accept?: (session: SessionSummary) => boolean } = {},
+    options: { resolveSession?: (id: SessionId, signal: AbortSignal) => Promise<void>; timeoutMs?: number; retryMs?: number; accept?: (session: SessionSummary) => boolean } = {},
 ): Promise<void> {
     signal.throwIfAborted()
     const available = (): boolean => {
@@ -49,16 +50,16 @@ export function waitForCatalogSession(
         const refresh = async (): Promise<void> => {
             if (check()) return
             const resolver = sessions as typeof sessions & { resolveSession?: (id: SessionId, signal: AbortSignal) => Promise<void> }
-            const direct = sessionId.startsWith('hhpi:') && resolver.resolveSession !== undefined
+            const resolve = sessionId.startsWith('hhpi:') && (options.resolveSession ?? resolver.resolveSession?.bind(resolver))
             try {
-                if (direct) await resolver.resolveSession!(sessionId, signal)
+                if (resolve) await resolve(sessionId, signal)
                 else await sessions.refresh()
             }
             catch (error) {
-                if (direct) { settle(error); return }
+                if (resolve) { settle(error); return }
                 lastFailure = error
             }
-            if (direct && !check()) { settle(new Error('The original source did not resolve this conversation.')); return }
+            if (resolve && !check()) { settle(new Error('The original source did not resolve this conversation.')); return }
             if (!check()) retry = setTimeout(() => { void refresh() }, options.retryMs ?? 1_000)
         }
         signal.addEventListener('abort', abort, { once: true })
@@ -93,6 +94,7 @@ export function displaySessionRevision(sessionId: string): number | undefined {
 export type PaneOpenFailure = 'address-invalid' | 'host-offline' | 'catalog-loading' | 'source-offline'
     | 'source-archived' | 'source-not-found' | 'source-hub-changed' | 'session-archived'
     | 'session-not-listed' | 'binding-denied' | 'binding-failed'
+    | 'resource-migration-required' | 'source-reference-incomplete'
 
 export interface PaneOpenState {
     readonly reason: PaneOpenFailure
@@ -100,6 +102,7 @@ export interface PaneOpenState {
     readonly transient: boolean
     /** A manual retry is meaningful once the stated condition changes. */
     readonly retryable: boolean
+    readonly causeMessage?: string
     readonly message: string
     readonly nextStep: string
     readonly detail: string
@@ -207,8 +210,9 @@ export function paneOpenState(context: PaneOpenContext): PaneOpenState {
 
 /** A saved address that cannot be resolved at all is data, not a transient failure. */
 export function invalidPaneAddressState(address: string, error: unknown): PaneOpenState {
+    const causeMessage = cleanPaneFailureError(error)
     return paneOpen('address-invalid', { transient: false, retryable: false,
-        message: 'This saved pane address is not a conversation this workspace can open.',
+        causeMessage, message: causeMessage || 'This saved pane address is not a conversation this workspace can open.',
         nextStep: 'Close the pane or choose a conversation from the sidebar.',
     }, detailOf([`address=${address}`, error instanceof Error ? error.message : error === undefined ? undefined : String(error)]))
 }
@@ -218,14 +222,15 @@ export function bindingFailureState(context: PaneOpenContext): PaneOpenState {
     const raw = context.error ?? ''
     const detail = detailOf([`host=${context.hostId}`, `session=${context.sessionId}`,
         context.sourceSessionId ? `source=${context.sourceSessionId}` : undefined, `error=${raw}`])
-    if (/forbidden|unauthori[sz]ed|permission|denied|access/i.test(raw)) {
+    const causeMessage = cleanPaneFailureError(raw)
+    if (/forbidden|unauthori[sz]ed|permission|denied|\b(?:401|403)\b/i.test(causeMessage)) {
         return paneOpen('binding-denied', { transient: false, retryable: true,
-            message: 'The Host refused to give this workspace access to the conversation.',
+            causeMessage, message: causeMessage || 'The Host refused to give this workspace access to the conversation.',
             nextStep: 'Check the original session permission on the Hub, then retry the pane.',
         }, detail)
     }
     return paneOpen('binding-failed', { transient: false, retryable: true,
-        message: 'The Host could not attach this conversation to the workspace.',
+        causeMessage, message: causeMessage || 'The Host could not attach this conversation to the workspace.',
         nextStep: 'Retry the pane; if it keeps failing, reopen the conversation from the sidebar and check the Host log.',
     }, detail)
 }

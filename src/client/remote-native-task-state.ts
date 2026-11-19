@@ -97,7 +97,7 @@ export class RemoteNativeTasks {
     let cursor: string | null = null
     do {
       const method = this.snapshot.capabilities?.methods[QUEUE_VIEW_METHOD] === 'read' ? QUEUE_VIEW_METHOD : 'thread/queue/list'
-      const page = await this.read(method, { cursor, limit: 1 })
+      const page = await this.read(method, { cursor, limit: 100 })
       if (!record(page) || !Array.isArray(page.data)) throw new Error('The source returned an invalid native queue page.')
       rows.push(...page.data.map(nativeQueueItem))
       cursor = typeof page.nextCursor === 'string' && page.nextCursor ? page.nextCursor : null

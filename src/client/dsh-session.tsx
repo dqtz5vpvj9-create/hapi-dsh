@@ -28,6 +28,7 @@ export function DshSessionForm({ controller, close, t, selectedHostId, initialDi
     const [creatingFolder, setCreatingFolder] = useState(false)
     const [uncertain, setUncertain] = useState(false)
     const attempt = useRef<{ hostId: string; directory: string; sessionId: string } | null>(null)
+    const resetAttempt = (): void => { attempt.current = null; setUncertain(false); setError(null) }
     const scan = useRef<AbortController | null>(null)
     const generation = useRef(0)
     const datalist = useId()
@@ -44,7 +45,7 @@ export function DshSessionForm({ controller, close, t, selectedHostId, initialDi
         setBrowsing(true); setError(null)
         try {
             const next = await navigation.listDirectory(path, current.signal)
-            if (!current.signal.aborted) { setListing(next); setDirectory(next.path) }
+            if (!current.signal.aborted) { resetAttempt(); setListing(next); setDirectory(next.path) }
         } catch (reason) { if (!current.signal.aborted) setError(errorMessage(reason)) }
         finally { if (!current.signal.aborted) setBrowsing(false) }
     }
@@ -54,22 +55,24 @@ export function DshSessionForm({ controller, close, t, selectedHostId, initialDi
         const request = attempt.current ?? { hostId, directory, sessionId: randomId() }
         attempt.current = request
         const current = generation.current
+        let dispatched = uncertain
         setPending(true); setError(null)
-        void controller.createSession(request.hostId, request.directory, request.sessionId, () => generation.current === current).then(() => {
+        void controller.createSession(request.hostId, request.directory, request.sessionId, () => generation.current === current, () => { dispatched = true }).then(() => {
             if (generation.current === current) close()
         }, reason => {
             if (generation.current !== current) return
             // DSH's public named-blank contract makes an explicit retry of this
             // exact identity safe. It never changes the target directory mid-flight.
-            if (reason instanceof WorkspaceDirectoryRequired) { attempt.current = null; setError(t('directoryRequired')) }
-            else { setUncertain(true); setError(errorMessage(reason)) }
+            if (!dispatched) attempt.current = null
+            setUncertain(dispatched)
+            setError(reason instanceof WorkspaceDirectoryRequired ? t('directoryRequired') : errorMessage(reason))
         }).finally(() => { if (generation.current === current) setPending(false) })
     }}>
         {selectedHostId === undefined && <CreationChoice label={t('machine')} value={hostId} disabled={pending || uncertain} placeholder={t('machine')}
             options={hosts.map(item => ({ id: item.id, label: item.id === 'local' ? t('primaryHost') : item.label }))}
-            onChange={next => { scan.current?.abort(); setListing(null); setBrowsing(false); setHostId(next); setDirectory(''); setError(null) }}/>}
+            onChange={next => { scan.current?.abort(); setListing(null); setBrowsing(false); resetAttempt(); setHostId(next); setDirectory('') }}/>}
         <label className="hhpi-create-field">{t('directory')}<Input value={directory} list={datalist} disabled={pending || uncertain}
-            placeholder={t('hostDefaultDirectory')} onChange={event => setDirectory(event.currentTarget.value)}/></label>
+            placeholder={t('hostDefaultDirectory')} onChange={event => { resetAttempt(); setDirectory(event.currentTarget.value) }}/></label>
         <datalist id={datalist}>{directories.map(path => <option key={path} value={path}/>)}</datalist>
         {host?.navigation.listDirectory && host.directoryBrowsing !== false && <Button type="button" disabled={pending || uncertain || browsing} onClick={() => { void browse(directory.trim() || undefined) }}>{t('browseDirectory')}</Button>}
         {listing && <section className="hapi-directory-browser" aria-label={t('browseDirectory')} aria-busy={browsing}>

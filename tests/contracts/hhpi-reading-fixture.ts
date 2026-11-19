@@ -46,7 +46,7 @@ function official(name: string, extension = true, rendering = true): { apply(ctx
     else Reflect.deleteProperty(target, '__ModuleLoader__')
   }
   assert.ok(registration)
-  return registration.factory(rendering ? resolveOfficialBrowserDependency : Object.assign(clientDependencies((id: string) => {
+  return registration.factory(rendering ? clientDependencies(resolveOfficialBrowserDependency) : Object.assign(clientDependencies((id: string) => {
     if (id !== '@deepseek-ai/dsh-client-ui-primitives') return require(id)
     return new Proxy({}, { get: (_target, key) => () => { throw new Error(`The assembly-only fixture cannot render ${String(key)}.`) } })
   }), { asset: (id: string) => id }))

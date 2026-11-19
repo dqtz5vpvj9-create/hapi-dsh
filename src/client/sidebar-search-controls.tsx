@@ -4,6 +4,7 @@
  */
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { NativeSourceSearch, type NativeHistoryTarget, type NativeSearchOccurrence, type NativeThreadSummary } from './sidebar-search-query.ts'
+import { noticeText } from './error-policy.ts'
 import type { WorkspaceTranslate } from './locales.ts'
 import { localDayKey, parseLocalDate, selectSidebarDate } from '../workspace/sidebar-time.ts'
 
@@ -101,6 +102,18 @@ function SidebarCalendar({ id, start, end, activityDates, onDatesChange, onCompl
     </section>
 }
 
+function searchError(message: string, language: string): string {
+    const text = noticeText(message, language)
+    if (!language.startsWith('zh')) return text
+    if (/cursor did not advance/.test(text)) return '来源返回了重复的分页位置，请重新搜索。'
+    if (/another original source|another conversation|exact (current conversation|native thread)/.test(text)) return '无法在当前来源定位该会话，请重新选择会话。'
+    if (/account or connection changed|earlier (query|search)/.test(text)) return '搜索结果已失效，请重新搜索。'
+    if (/invalid (native|thread search)/.test(text)) return '来源返回的搜索结果格式无效。'
+    if (/Native history search is not connected/.test(text)) return '历史搜索尚未连接，请稍后重试。'
+    if (/does not provide this history read|cannot search this conversation/.test(text)) return '当前来源不支持此项历史搜索。'
+    return text
+}
+
 /** This panel queries the source, while SidebarSearchControls filters metadata already on this device. */
 export function NativeSourceSearchPanel({ controller, open, origin, conversationSessionId, language = 'en' }: {
     controller: NativeSourceSearch; open(target: NativeHistoryTarget): void | Promise<void>; origin?: NativeHistoryTarget; conversationSessionId?: string; language?: string
@@ -112,11 +125,11 @@ export function NativeSourceSearchPanel({ controller, open, origin, conversation
     useEffect(() => setQuery(state.query), [state.query])
     const select = async (row: NativeThreadSummary) => {
         const current = generation.current
-        try { await controller.select(row) } catch (cause) { if (current === generation.current) setError(String(cause)) }
+        try { await controller.select(row) } catch (cause) { if (current === generation.current) setError(cause instanceof Error ? cause.message : String(cause)) }
     }
     const back = async () => {
         const current = generation.current
-        try { await controller.returnToOrigin(open, origin) } catch (cause) { if (current === generation.current) setError(String(cause)) }
+        try { await controller.returnToOrigin(open, origin) } catch (cause) { if (current === generation.current) setError(cause instanceof Error ? cause.message : String(cause)) }
     }
     const navigate = async (row: NativeThreadSummary, occurrence?: NativeSearchOccurrence) => {
         const current = generation.current
@@ -148,19 +161,21 @@ export function NativeSourceSearchPanel({ controller, open, origin, conversation
             {searching && <button type="button" onClick={() => { submission.current = null; controller.cancelSearch(); controller.cancelOccurrences() }}>{zh ? '取消搜索' : 'Cancel search'}</button>}
         </form>
         {state.busy && !state.occurrenceBusy && <p role="status">{state.scope === 'conversation' ? zh ? '正在搜索当前会话…' : 'Searching conversation…' : zh ? '正在搜索来源…' : 'Searching source…'}</p>}
-        {(state.error || error) && <p role="alert">{state.error || error}</p>}
+        {(state.error || error) && <p role="alert">{searchError(state.error || error, language)}</p>}
         {state.scope === 'source' && !!state.query.trim() && !state.busy && !state.error && state.complete && !state.rows.length && <p>{zh ? '来源没有返回匹配记录。' : 'The source returned no matches.'}</p>}
-        {state.scope === 'source' && !!state.query.trim() && !state.busy && !state.error && !state.complete && <p role="status">{zh ? '搜索已停止，已找到的结果会保留。可以重新搜索。' : 'Search stopped. Matches already found are kept. You can search again.'}</p>}
+        {state.scope === 'source' && !!state.query.trim() && !state.busy && !state.error && !state.complete && !state.nextCursor && <p role="status">{zh ? '搜索已停止，已找到的结果会保留。可以重新搜索。' : 'Search stopped. Matches already found are kept. You can search again.'}</p>}
         {state.scope === 'source' && <ul>{state.rows.map(row => <li key={row.sessionId}>
             <strong>{row.title}</strong><small> · {row.cwd} · {row.status}</small><p>{row.snippet}</p>
             <button type="button" disabled={opening} onClick={() => { void navigate(row) }}>{zh ? '打开此会话' : 'Open conversation'}</button>
             <button type="button" disabled={state.occurrenceBusy && state.selected?.nativeId === row.nativeId} onClick={() => { void select(row) }}>{zh ? '查看正文命中' : 'Show message matches'}</button>
         </li>)}</ul>}
+        {state.scope === 'source' && state.nextCursor && <button type="button" disabled={searching || opening} onClick={() => { void controller.next() }}>
+            {zh ? '加载更多结果' : 'Load more matches'}</button>}
         {state.selected && <section aria-label={zh ? '正文命中' : 'Message matches'}><h4>{state.selected.title}</h4>
             {state.scope === 'source' && <button type="button" onClick={() => controller.closeOccurrences()}>{zh ? '返回搜索结果' : 'Back to results'}</button>}
             {state.occurrenceBusy && <p role="status">{zh ? '正在查找正文位置…' : 'Finding message positions…'}</p>}
             {state.scope === 'source' && state.occurrenceBusy && <button type="button" onClick={() => controller.cancelOccurrences()}>{zh ? '取消查找位置' : 'Cancel message lookup'}</button>}
-            {state.occurrenceError && <p role="alert">{state.occurrenceError}</p>}
+            {state.occurrenceError && <p role="alert">{searchError(state.occurrenceError, language)}</p>}
             {!state.occurrenceBusy && !state.occurrenceError && !state.occurrences.length && <p>{zh ? '来源没有返回可定位的正文命中。' : 'The source returned no message occurrences.'}</p>}
             <ol>{state.occurrences.map(value => <li key={JSON.stringify([value.turnId, value.itemId])}><p>{value.snippet.slice(0, value.start)}<mark>{value.snippet.slice(value.start, value.end)}</mark>{value.snippet.slice(value.end)}</p>
                 <button type="button" disabled={opening} onClick={() => { void navigate(state.selected!, value) }}>{zh ? '打开此处' : 'Open this match'}</button></li>)}</ol>

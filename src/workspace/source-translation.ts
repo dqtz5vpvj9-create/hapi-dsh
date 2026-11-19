@@ -25,7 +25,7 @@ export class SourceTranslationStorage {
         if (path !== ':memory:') mkdirSync(dirname(path), { recursive: true, mode: 0o700 })
         this.db = new DatabaseSync(path)
         if (path !== ':memory:') chmodSync(path, 0o600)
-        this.db.exec(`PRAGMA journal_mode=DELETE; PRAGMA synchronous=FULL; PRAGMA busy_timeout=5000;
+        this.db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;
             CREATE TABLE IF NOT EXISTS translations (request_id INTEGER PRIMARY KEY AUTOINCREMENT,
                 scope TEXT NOT NULL, session_id TEXT NOT NULL, identity TEXT NOT NULL,
                 request TEXT NOT NULL, result TEXT);

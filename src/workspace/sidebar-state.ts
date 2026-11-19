@@ -8,14 +8,14 @@ export type SidebarPreferences = {
     statusMode: 'standard' | 'detailed';
 }
 export type SidebarSnapshot = {
-    preferences: SidebarPreferences; baseline: number;
+    preferences: SidebarPreferences; baseline: number; pinned: string[]; unpinned: string[];
     seen: Readonly<Record<string, number>>; unread: Readonly<Record<string, number>>;
     readStatus: Readonly<Record<string, 'pending' | 'ready' | 'error' | 'unavailable'>>;
 }
 export interface SidebarReadActions { canMarkSeen(id: string): boolean; markSeen(id: string): void }
 export type ReadIntent = { id: string; kind: 'seen' | 'unread'; at: number }
 const defaults = (): SidebarSnapshot => ({ preferences: { mode: 'recent', filter: 'all', engine: '', machine: '', collapsed: [], expanded: [], folderOrder: [],
-    pinInProgressSessions: false, showActiveSessionsOnly: false, sessionPreviewLimit: DEFAULT_SESSION_PREVIEW_LIMIT, statusMode: 'standard' }, baseline: Date.now(), seen: {}, unread: {}, readStatus: {} })
+    pinInProgressSessions: false, showActiveSessionsOnly: false, sessionPreviewLimit: DEFAULT_SESSION_PREVIEW_LIMIT, statusMode: 'standard' }, baseline: Date.now(), pinned: [], unpinned: [], seen: {}, unread: {}, readStatus: {} })
 const timestamps = (value: unknown): Record<string, number> => {
     if (!value || typeof value !== 'object') return {}
     return Object.fromEntries(Object.entries(value).filter(([id, at]) => id.length <= 256 && typeof at === 'number' && Number.isFinite(at) && at >= 0))
@@ -39,7 +39,7 @@ export class SidebarState {
                 const value = raw as Partial<SidebarSnapshot>
                 const preferences = value.preferences
                 const list = (items: unknown): string[] => Array.isArray(items) ? items.filter((item): item is string => typeof item === 'string' && item.length < 10000).slice(0, 10000) : []
-                this.snapshot = { baseline: typeof value.baseline === 'number' && Number.isFinite(value.baseline) ? value.baseline : Date.now(), seen: timestamps(value.seen), unread: timestamps(value.unread), readStatus: {}, preferences: {
+                this.snapshot = { pinned: list(value.pinned), unpinned: list(value.unpinned), baseline: typeof value.baseline === 'number' && Number.isFinite(value.baseline) ? value.baseline : Date.now(), seen: timestamps(value.seen), unread: timestamps(value.unread), readStatus: {}, preferences: {
                     mode: preferences?.mode === 'folders' ? 'folders' : 'recent',
                     filter: preferences && ['all', 'running', 'attention', 'unread'].includes(preferences.filter) ? preferences.filter : 'all',
                     engine: typeof preferences?.engine === 'string' ? preferences.engine : '', machine: typeof preferences?.machine === 'string' ? preferences.machine : '',
@@ -117,6 +117,11 @@ export class SidebarState {
         this.sourceUnread = next
         this.snapshot = { ...this.snapshot }
         for (const listener of this.listeners) listener()
+    }
+    setPinned(id: string, pin: boolean): void {
+        const { pinned, unpinned } = this.snapshot
+        this.commit({ ...this.snapshot, pinned: pin ? [...new Set([...pinned, id])] : pinned.filter(value => value !== id),
+            unpinned: pin ? unpinned.filter(value => value !== id) : [...new Set([...unpinned, id])] })
     }
     markSeen(id: string, updatedAt: number): void {
         if (!Number.isFinite(updatedAt) || updatedAt < 0) return

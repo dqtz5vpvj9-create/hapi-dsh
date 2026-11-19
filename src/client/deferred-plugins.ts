@@ -21,16 +21,18 @@ export function workspaceDeferredDemand(workspace: WorkspaceController, hostId =
         if (workspace.pendingStartupSourceId) return 'pending';
         const pane = workspace.store.focusedPane(), resource = pane.resource;
         if (resource.kind === 'empty') return hostId === 'local' ? 'ready' : 'pending';
-        const address = parseSessionResourceId(resource.sessionId);
+        let address: ReturnType<typeof parseSessionResourceId>;
+        try { address = parseSessionResourceId(resource.sessionId); } catch { return 'ready'; }
         if (hostId !== 'local' && address.hostId !== hostId) return 'pending';
         if (resource.kind !== 'chat') return 'requested';
+        const surface = document.querySelector<HTMLElement>(`[data-hapi-pane-instance="${CSS.escape(pane.id)}"]`);
+        if (surface?.dataset.hapiPaneBootFailed === 'true') return 'ready';
         if (address.hostId === 'local' && isSourceSessionId(address.sessionId)) {
             try {
                 const { machineId } = parseSourceSessionId(address.sessionId);
-                if (workspace.getSnapshot().catalogDiscovery.hosts.some(host => host.id === machineId && host.phase !== 'unavailable')) return 'pending';
-            } catch { return 'pending'; }
+                if (workspace.getSnapshot().catalogDiscovery.hosts.some(host => host.id === machineId && host.phase === 'pending')) return 'pending';
+            } catch { return 'ready'; }
         }
-        const surface = document.querySelector<HTMLElement>(`[data-hapi-pane-instance="${CSS.escape(pane.id)}"]`);
         if (surface?.dataset.hapiPaneOpening === 'ready') return 'ready';
         const row = workspace.getSnapshot().catalog.byId[resource.sessionId as import('@deepseek-ai/dsh-session/types').SessionId];
         return row?.projectionValues?.hhpiSource?.capabilities.send === false && surface?.querySelector('[data-chat-node-key]') ? 'ready' : 'pending';

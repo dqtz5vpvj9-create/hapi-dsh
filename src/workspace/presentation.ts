@@ -3,7 +3,7 @@
  * from windowIdentity.ts/sessionActivity.ts at 0f8ef697.
  * Copyright HAPI contributors. SPDX-License-Identifier: AGPL-3.0-only
  */
-import { isInternalIdentifier } from '../client/locales.ts'
+import { isInternalIdentifier, readableHost } from '../client/locales.ts'
 import type { WorkspaceCatalogRow } from '../client/controller.ts'
 import { panes, type PaneNode, type WorkspaceState, type WorkspaceWindow } from '../client/model.ts'
 import type { SourceSession } from '../remote/protocol.ts'
@@ -136,9 +136,9 @@ export function stableSessionOrder(previous: readonly string[], rows: readonly P
 }
 
 /** Same path on two machines remains two distinct folders. */
-export function sessionFolder(row: WorkspaceCatalogRow): { key: string; path: string; machine: string } {
+export function sessionFolder(row: WorkspaceCatalogRow, labels?: ReadonlyMap<string, string>): { key: string; path: string; machine: string } {
     const source = sourceProjection(row)
-    const machine = source?.machineId ?? row.hostLabel
+    const machine = readableHost(labels?.get(source?.machineId ?? row.hostId)) || readableHost(source?.machineId) || readableHost(row.hostLabel)
     const identity = source ? JSON.stringify([row.hostId, source.machineId]) : row.hostId
     const path = source?.cwd ?? row.cwd ?? ''
     return { key: JSON.stringify([identity, path]), path, machine }

@@ -1,3 +1,5 @@
+import { RemoteStreamCarrierError } from '@deepseek-ai/dsh-api-gateway/client'
+
 /** Recover only source/transport availability failures, never malformed data or denied access. */
 export function sourceReadFailureCode(error: unknown): string | undefined {
   if (typeof error !== 'object' || error === null) return undefined
@@ -7,7 +9,10 @@ export function sourceReadFailureCode(error: unknown): string | undefined {
 
 export function recoverableSourceRead(error: unknown): boolean {
   const code = sourceReadFailureCode(error)
-  if (code === 'TARGET_UNAVAILABLE') return true
+  if (revokedSourceRead(error)) return false
+  if (code === 'TARGET_UNAVAILABLE' || code === 'HISTORY_UNAVAILABLE' || code === 'gateway/unavailable' || code === 'gateway/timeout') return true
+  if (error instanceof RemoteStreamCarrierError || error instanceof Error && error.cause instanceof RemoteStreamCarrierError) return true
+  if ((!code || code === 'gateway/internal') && error instanceof Error && /ended unexpectedly|stream mux|remote stream/i.test(error.message)) return true
   if (code !== 'gateway/internal' || !(error instanceof Error)) return false
   // The pinned Gateway wraps unary carrier failures with this public prefix.
   // Its other internal failures describe retired methods or local protocol bugs.

@@ -29,6 +29,7 @@ import { parseSourceSessionId, sourceSessionId, type SourceSession } from '../sr
 const machineId = 'fixture-attention-runner', sourceId = 'native-codex';
 const canonical = `hhpi:${machineId}:${sourceId}:codex:short-lived-thread`;
 const antigravity = { id: 'win-agy', machineId, engine: 'antigravity' };
+const claude = { id: 'local-claude', machineId, engine: 'claude' };
 const retired = { id: 'retired-dsh-source', machineId, engine: 'dsh' };
 function configuredRoute(source: typeof antigravity): Extract<AppSourceRoute, { kind: 'hhpi' }> {
     const identity = { sourceId: source.id, machineId: source.machineId, engine: source.engine, nativeId: 'short-lived-thread' };
@@ -59,7 +60,7 @@ async function runnerRoutes(maxEvents = 2048) {
         webServer: { register(route) { routes.push(route); return () => { const index = routes.indexOf(route); if (index >= 0) routes.splice(index, 1); }; } },
     };
     const source = { id: sourceId, machineId, engine: 'codex', command: 'synthetic-private-config-must-not-be-returned' };
-    const stopRoutes = mountSourceAttentionRoutes(services, { machineId, sources: [source, antigravity, retired], gateway, native, signal: lifetime.signal,
+    const stopRoutes = mountSourceAttentionRoutes(services, { machineId, sources: [source, antigravity, claude, retired], gateway, native, signal: lifetime.signal,
         nativeSessionExists: async id => !!ctx.sessions.get(SessionId(id)),
     });
     return { ctx, lifetime, journal, native, session, calls, routes, stopRoutes,
@@ -121,7 +122,7 @@ async function fixture(t: TestContext, maxEvents = 2048) {
 const sourceRoute = (): AppSourceRoute => ({ kind: 'hhpi', hostId: machineId, sessionId: canonical, identity: { sourceId, machineId, engine: 'codex', nativeId: 'short-lived-thread' } });
 const requestTarget = (): Extract<AppNotificationTarget, { kind: 'request' }> => ({ kind: 'request', source: sourceRoute(), requestId: 'exact-request', position: { kind: 'native', turnId: 'original-turn', itemId: 'original-item' } });
 
-test('a configured Antigravity session resolves exact reads while its background feed and retired DSH sources return 404', async t => {
+test('configured Antigravity and Claude sources admit attention polls while retired DSH adapters stay excluded', async t => {
     const f = await runnerRoutes(), signal = f.lifetime.signal;
     t.after(async () => { f.lifetime.abort(); f.stopRoutes(); await f.ctx.fiber.dispose(); });
     // In-process carrier invokes the same registered Runner HTTP handlers as the paired tunnel.
@@ -136,22 +137,31 @@ test('a configured Antigravity session resolves exact reads while its background
         await route.handler(request, response);
         return { status: response.statusCode, body };
     } });
-    assert.deepEqual((await client.listSources(machineId, signal)).map(source => source.id), ['native-dsh', sourceId]);
+    assert.deepEqual((await client.listSources(machineId, signal)).map(source => source.id), ['native-dsh', sourceId, antigravity.id, claude.id]);
     const source = configuredRoute(antigravity), target = { ...requestTarget(), source };
     await client.authorize(machineId, source, signal);
+    await client.authorizeMany!(machineId, [source], signal);
     assert.deepEqual(await client.locate(machineId, source, signal), source);
     assert.equal(await client.requestState(machineId, target, signal), 'pending');
     f.settle();
     assert.equal(await client.requestState(machineId, target, signal), 'settled');
     const disabled = configuredRoute(retired);
+    await assert.rejects(client.authorizeMany!(machineId, [source, disabled], signal), /404/u);
     await assert.rejects(client.authorize(machineId, disabled, signal), /\(404\)/u);
     assert.equal(await client.locate(machineId, disabled, signal), null);
     await assert.rejects(client.requestState(machineId, { ...target, source: disabled }, signal), /\(404\)/u);
-    for (const descriptor of [antigravity, retired]) {
-        const feed = client.feed(machineId, { ...descriptor, routeKind: 'hhpi' });
-        await assert.rejects(feed.attentionEvents(undefined, signal)[Symbol.asyncIterator]().next(), /\(404\)/u);
-    }
     assert.ok(f.calls.length > 0 && f.calls.every(call => call === `resolve:${source.sessionId}`));
+    for (const descriptor of [antigravity, claude]) {
+        const feed = client.feed(machineId, { ...descriptor, routeKind: 'hhpi' }).attentionEvents(undefined, signal)[Symbol.asyncIterator]();
+        try {
+            assert.equal((await feed.next()).value?.reset, true);
+            const sessionId = configuredRoute(descriptor).sessionId;
+            f.journal.publish(sessionId, { id: 'completed', kind: 'completed', position: { kind: 'native', turnId: 'turn', itemId: 'item' }, createdAt: 10 });
+            assert.equal((await feed.next()).value?.events[0]?.sessionId, sessionId);
+        } finally { await feed.return?.(); }
+    }
+    const retiredFeed = client.feed(machineId, { ...retired, routeKind: 'hhpi' });
+    await assert.rejects(retiredFeed.attentionEvents(undefined, signal)[Symbol.asyncIterator]().next(), /\(404\)/u);
     f.denySource();
     await assert.rejects(client.authorize(machineId, source, signal), /\(403\)/u);
 });
@@ -172,7 +182,8 @@ test('exact offline alias location checks the original Runner session without op
 
 test('a paired Runner delivers short native-source tasks before any Pane or session catalog exists', async t => {
     const f = await fixture(t), sources = await f.client.listSources(machineId, f.lifetime.signal);
-    assert.deepEqual(sources, [{ id: 'native-dsh', machineId, engine: 'dsh', routeKind: 'federated-dsh' }, { id: sourceId, machineId, engine: 'codex', routeKind: 'hhpi' }]);
+    assert.deepEqual(sources, [{ id: 'native-dsh', machineId, engine: 'dsh', routeKind: 'federated-dsh' }, { id: sourceId, machineId, engine: 'codex', routeKind: 'hhpi' },
+        { ...antigravity, routeKind: 'hhpi' }, { ...claude, routeKind: 'hhpi' }]);
     const descriptor = sources[1]!, signal = new AbortController(), iterator = f.client.feed(machineId, descriptor).attentionEvents(undefined, signal.signal)[Symbol.asyncIterator]();
     assert.equal((await iterator.next()).value?.reset, true);
     f.publish(); const batch = (await iterator.next()).value!;
@@ -268,7 +279,7 @@ test('a disconnected paired Runner resumes the original cursor and delivers a sh
 test('application body/path/channel limits fail locally and release capacity without replaying a request', async t => {
     const f = await fixture(t); f.oversized(true);
     await assert.rejects(f.client.listSources(machineId, f.lifetime.signal), /exceeded 1 MiB/);
-    f.oversized(false); assert.equal((await f.client.listSources(machineId, f.lifetime.signal)).length, 2);
+    f.oversized(false); assert.equal((await f.client.listSources(machineId, f.lifetime.signal)).length, 4);
     await assert.rejects(f.hub.readApplication(machineId, '/api/mutate', f.lifetime.signal), /read-only/);
     f.hold(true); const controllers = Array.from({ length: MAX_CHANNELS }, () => new AbortController());
     const pending = controllers.map(controller => f.hub.readApplication(machineId, `${SOURCE_ATTENTION_PATH}/catalog`, controller.signal));
@@ -276,7 +287,7 @@ test('application body/path/channel limits fail locally and release capacity wit
     await assert.rejects(f.hub.readApplication(machineId, `${SOURCE_ATTENTION_PATH}/catalog`, f.lifetime.signal), /channel limit/);
     for (const controller of controllers) controller.abort();
     assert.ok((await settled).every(result => result.status === 'rejected'));
-    f.hold(false); assert.equal((await f.client.listSources(machineId, f.lifetime.signal)).length, 2);
+    f.hold(false); assert.equal((await f.client.listSources(machineId, f.lifetime.signal)).length, 4);
     assert.ok(f.upstreamRequests.every(request => request.method === 'GET'));
 })
 

@@ -1,4 +1,5 @@
 /** One durable native creation intent, separate from any mounted creation form. */
+import { sourceReadFailureCode } from './remote-read-recovery.ts'
 import type { HhpiRemoteApi } from '../hhpi-api.ts'
 import { parseSourceSessionId, sourceSessionId, type SourceCatalog, type SourceCreateRequest, type SourceCreationReceipt, type SourceIdentity, type SourceSession } from '../remote/protocol.ts'
 import { randomId } from './random-id.ts'
@@ -98,17 +99,19 @@ export class RemoteCreationController {
       }, this.mirror)
       this.assertCurrent(generation)
       if (!prepared) return null
+      const operationId = decode(prepared).request.operationId
       let claimed = false
       const raw = await this.ledger.transition(this.id, (value, terminal) => {
         this.assertCurrent(generation)
         if (!value || terminal) return null
         const current = decode(value)
-        claimed = current.phase === 'prepared'
+        claimed = current.request.operationId === operationId && current.phase === 'prepared'
         return claimed ? JSON.stringify({ ...current, phase: 'dispatching', message: 'Creating the native conversation.' }) : value
       }, this.mirror)
       this.assertCurrent(generation)
       if (!raw) return null
       const record = decode(raw); this.publish({ record })
+      if (record.request.operationId !== operationId) return null
       return claimed ? await this.callOriginal(record, generation) : record
     } catch (error) { this.publish({ error: error instanceof Error ? error.message : 'The native creation could not be submitted.' }); return null }
     finally { this.publish({ busy: false }) }
@@ -130,6 +133,24 @@ export class RemoteCreationController {
     } catch (error) { this.publish({ error: error instanceof Error ? error.message : 'The original creation receipt is unavailable.' }); return null }
     finally { this.publish({ busy: false }) }
   }
+  async abandon(): Promise<void> {
+    await this.ready()
+    const record = this.state.record, generation = this.generation
+    if (!record || !['dispatching', 'confirming'].includes(record.phase) || this.disposed || this.state.busy || !this.ledger) return
+    this.publish({ busy: true })
+    try {
+      const raw = await this.ledger.transition(this.id, value => {
+        this.assertCurrent(generation)
+        if (!value) return null
+        const current = decode(value)
+        return current.request.operationId === record.request.operationId && current.phase === record.phase ? null : value
+      }, this.mirror)
+      this.assertCurrent(generation)
+      this.publish({ record: raw ? decode(raw) : null, error: null })
+    } catch (error) { this.publish({ error: error instanceof Error ? error.message : String(error) }) }
+    finally { this.publish({ busy: false }) }
+  }
+
   private async callOriginal(original: RemoteCreationRecord, generation: number): Promise<RemoteCreationRecord | null> {
     this.assertCurrent(generation)
     let response: SourceCreationReceipt
@@ -137,7 +158,15 @@ export class RemoteCreationController {
       const result = await this.api.create(original.request)
       if (!result.ok) throw result.error
       response = result.value
-    } catch { response = { sourceId: original.request.sourceId, operationId: original.request.operationId, status: 'indeterminate', message: 'The creation result is unknown. Check the original request; no replacement conversation will be started.' } }
+    } catch (error) {
+      const code = sourceReadFailureCode(error)
+      const message = error && typeof error === 'object' && typeof Reflect.get(error, 'message') === 'string'
+        ? String(Reflect.get(error, 'message')) : String(error)
+      const unknown = code === 'OUTCOME_UNKNOWN' || /^gateway\/(?:timeout|unavailable|disconnected|cancelled)$/.test(code ?? '')
+        || (!code || code === 'gateway/internal') && /transport|disconnect|reply lost|lost reply|network|fetch failed|failed to fetch|socket|timed? ?out|HTTP (?:408|5\d\d)/i.test(message)
+      response = { sourceId: original.request.sourceId, operationId: original.request.operationId,
+        status: unknown ? 'indeterminate' : 'rejected', message }
+    }
     this.assertCurrent(generation)
     if (response.sourceId !== original.request.sourceId || response.operationId !== original.request.operationId) throw new Error('The source returned a different creation receipt. The original request remains unconfirmed.')
     const session = response.session
@@ -152,8 +181,9 @@ export class RemoteCreationController {
       return current.request.operationId !== original.request.operationId || ['accepted', 'rejected'].includes(current.phase) ? value : JSON.stringify(record)
     }, this.mirror)
     this.assertCurrent(generation)
-    if (!raw) return null
-    const saved = decode(raw); this.publish({ record: saved }); return saved
+    const saved = raw ? decode(raw) : null
+    this.publish({ record: saved })
+    return saved?.request.operationId === original.request.operationId ? saved : null
   }
   /** Resolves the exact returned identity, never a title/cwd match. No create call occurs here. */
   async resolveTarget(): Promise<SourceSession> {

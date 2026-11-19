@@ -87,29 +87,29 @@ test('an unarmed or nonreload document, another account, Host or Pane cannot con
     }
 })
 
-test('only a real acknowledged save can prepare; storage failure, reader replacement and changed account prevent activation', async () => {
+test('missing samples, unavailable storage and stale owners leave the optional reload ticket unarmed', async () => {
     const f = fixture()
     try {
         const pane = f.pane('original-pane', first)
-        pane.setAck(false); await assert.rejects(f.updates.checkpoint(), /actual ordinary reader did not save/)
-        pane.setAck(true); f.store.fail(true); await assert.rejects(f.updates.checkpoint(), /Reading storage quota/)
-        assert.throws(() => armOrdinaryReadingForReload(f.updates), /open readers changed/)
+        pane.setAck(false); await f.updates.checkpoint(); armOrdinaryReadingForReload(f.updates); assert.equal(f.store.values.size, 0)
+        pane.setAck(true); f.store.fail(true); await f.updates.checkpoint()
+        armOrdinaryReadingForReload(f.updates); assert.equal(f.store.values.size, 0)
         f.store.fail(false); await f.updates.checkpoint(); pane.replace()
-        assert.throws(() => armOrdinaryReadingForReload(f.updates), /open readers changed/)
+        armOrdinaryReadingForReload(f.updates); assert.equal(f.store.values.size, 0)
         await f.updates.checkpoint(); f.application.set({ accountId: 'another-account', origin: 'https://fixture.invalid' }, 'fixture-device')
-        assert.throws(() => armOrdinaryReadingForReload(f.updates), /open readers changed/)
-        await assert.rejects(f.updates.checkpoint(), /source or account changed/)
+        armOrdinaryReadingForReload(f.updates); assert.equal(f.store.values.size, 0)
+        await f.updates.checkpoint()
     } finally { await f.close() }
 })
 
-test('a reader move during another pending participant blocks update and can be explicitly retried', async () => {
+test('a reader move during a pending draft save invalidates only its reading ticket', async () => {
     const f = fixture(), delayed = Promise.withResolvers<void>()
     try {
         const pane = f.pane('original-pane', first)
         f.updates.register('Actual other draft IO', () => delayed.promise)
         const pending = f.updates.checkpoint(); await new Promise(resolve => setImmediate(resolve)); pane.move(); delayed.resolve()
-        await assert.rejects(pending, /reading position changed while saving/)
-        assert.throws(() => armOrdinaryReadingForReload(f.updates), /open readers changed/)
+        await pending
+        armOrdinaryReadingForReload(f.updates); assert.equal(f.store.values.size, 0)
         await f.updates.checkpoint(); const cancel = armOrdinaryReadingForReload(f.updates)
         cancel(); const reload = fixture(f.store, true)
         try { assert.equal(await reload.pane('original-pane', null).restore(new AbortController().signal), false) } finally { await reload.close() }
@@ -139,7 +139,7 @@ test('disposal of the original memory owner during worker activation invalidates
     const f = fixture()
     try {
         f.pane('original-pane', first); await f.updates.checkpoint(); f.stopMemory()
-        assert.throws(() => armOrdinaryReadingForReload(f.updates), /open readers changed/)
-        await assert.rejects(f.updates.checkpoint(), /source or account changed/)
+        armOrdinaryReadingForReload(f.updates); assert.equal(f.store.values.size, 0)
+        await f.updates.checkpoint()
     } finally { await f.close() }
 })

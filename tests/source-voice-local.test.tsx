@@ -332,6 +332,16 @@ describe('browser-local source dictation', () => {
         expect(app.actions.insertText).not.toHaveBeenCalled()
         app.unmount(); await app.coordinator.dispose()
     })
+    it('reports a known microphone refusal in user-facing words', async () => {
+        dialogs(); const app = mount()
+        try {
+            fireEvent.click(screen.getByRole('button', { name: 'Start dictation' }))
+            await waitFor(() => expect(app.instances).toHaveLength(1))
+            act(() => app.instances[0]!.onerror?.(Object.assign(new Event('error'), { error: 'not-allowed' })))
+            expect(screen.getByRole('status')).toHaveTextContent('Microphone access was denied.')
+            expect(screen.queryByText(/not-allowed/)).not.toBeInTheDocument()
+        } finally { app.unmount(); await app.coordinator.dispose() }
+    })
     it('aborts an active recognizer and ignores its captured late callback; internal native errors are not rendered', async () => {
         dialogs(); const abort = new AbortController(), app = mount({ signal: abort.signal })
         fireEvent.click(screen.getByRole('button', { name: 'Start dictation' }))

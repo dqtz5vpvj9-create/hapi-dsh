@@ -6,7 +6,10 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AssistantBlock, ConversationNodeContext, ConversationStartMatch, ToolResultNode } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
-import { sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
+import { fileAddressFor, absoluteFileAddress, sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
+import { installSourceMarkdown } from '../../src/client/source-markdown.tsx'
+import { fileContext } from '../source-file-context-fixture.ts'
+import type { DocumentPreviewProps } from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client'
 import { PartialArguments } from '@deepseek-ai/dsh-util-values'
 import { installSourceTranscript } from '../../src/client/source-transcript.tsx'
 import { ANTIGRAVITY_CARDS_DATA, AntigravityStepCards, antigravityTurnCardsDefinition } from '../../src/client/antigravity-cards.tsx'
@@ -15,6 +18,7 @@ import type { RemoteSourceSession } from '../../src/client/remote-sessions.ts'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', async () => ({
     ...(await import('../fixtures/native-task-primitives.tsx')).nativeTaskPrimitives,
+    MarkdownDelegateProvider: ({ children }: { children: React.ReactNode }) => children,
     MarkdownText: ({ text }: { text: string }) => <article>{text}</article>,
 }))
 
@@ -46,7 +50,7 @@ test('edits share an artifact preview, preserve its summary, copy its original p
     expect(screen.getAllByText('文档产物')).toHaveLength(1)
     expect(screen.getByText('设计摘要')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: '在侧栏打开' }))
-    expect(f.openResourceIn).toHaveBeenCalledWith(sessionId, sessionFileAddress(sessionId, path))
+    expect(f.openResourceIn).toHaveBeenCalledWith(sessionId, fileAddressFor(sessionId, '/project', path))
     await act(async () => fireEvent.click(screen.getByRole('button', { name: '复制路径' })))
     expect(writeText).toHaveBeenCalledWith(path)
     fireEvent.click(screen.getByRole('button', { name: '预览文档' }))
@@ -69,7 +73,7 @@ test('cached compact arguments render readable artifact previews and question ch
 })
 
 test.each([
-    ['/work', '/work2/.gemini/antigravity-cli/brain/abc/plan.md', false],
+    ['/work', '/work2/.gemini/antigravity-cli/brain/abc/plan.md', true],
     ['/work', '/work/../other/.gemini/antigravity-cli/brain/abc/plan.md', false],
     ['C:\\Repo', 'c:\\repo\\.gemini\\antigravity-cli\\brain\\abc\\plan.md', true],
 ])('brain documents preview independently of workspace access (%s, %s)', (cwd, path, allowed) => {
@@ -260,4 +264,41 @@ test('a pending answer follows its native owner across panes and row remounts', 
     act(() => { deliveries = [{ operation, state: 'rejected', message: '请选择其他选项' }]; for (const fn of listeners) fn() })
     expect(screen.getByRole('alert')).toHaveTextContent('请选择其他选项')
     expect(screen.getByRole('button', { name: '继续' })).toBeEnabled()
+})
+
+test.each(['user/message', 'turn/start'])('cold historical questions stay closed after a subsequent %s', async type => {
+    const f = fixture()
+    const call = assistantCall('ask_question', { questions: [{ question: 'Proceed?', options: ['Continue'] }] }, 'original-call')
+    const data = { turn: 3, name: 'ask_question', callId: 'original-call' }
+    const reading = { entries: [{ event: { type: 'tool/call', seq: 5, data } },
+        { event: { type, seq: 6, data: type === 'turn/start' ? { turn: 4 } : { role: 'user' } } }], hasAfter: false }
+    Object.assign(f.session, { readingView: { snapshot: { subscribe, getSnapshot: () => reading } } })
+    render(<AntigravityStepCards {...f} blocks={[call]}/>)
+    const button = screen.getByRole('button', { name: 'Continue' })
+    expect(button).toBeDisabled()
+    fireEvent.click(button)
+    expect(f.operate).not.toHaveBeenCalled()
+})
+
+
+test('absolute Markdown addresses open in the bound source and foreign session addresses are rejected', async () => {
+    const f = fixture(), context = fileContext()
+    const id = context.owner.binding.target.sessionId as SessionId
+    let Preview!: ComponentType<DocumentPreviewProps>
+    Object.assign(f.ctx, {
+        fileDrag: { actions: {} },
+        hhpiSessions: { captureWorkspaceAccess: () => ({ scope: context.owner.scope, signal: new AbortController().signal, assertCurrent() {} }) },
+        slots: { inject: (_name: string, setup: () => () => void) => setup(), entries: () => [{
+            options: { key: '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/markdown' }, component: () => null,
+        }], subscribe, register: (_options: unknown, component: typeof Preview) => { Preview = component; return () => {} } },
+    })
+    const stop = installSourceMarkdown(f.ctx, { async resolve() { return context } })
+    onTestFinished(stop)
+    const props = { sessionId: id, resourceAddress: absoluteFileAddress('/home/user/.gemini/antigravity-cli/brain/id/plan.md'),
+        content: { kind: 'text', text: 'Brain artifact', eof: true }, useResource: () => ({ value: undefined }) } as unknown as DocumentPreviewProps
+    const view = render(<Preview {...props}/>)
+    expect(await screen.findByText('Brain artifact')).toBeVisible()
+    view.rerender(<Preview {...props} resourceAddress={sessionFileAddress('another-session', 'plan.md')}/>)
+    expect(screen.queryByText('Brain artifact')).toBeNull()
+    expect(screen.getByRole('alert')).toHaveTextContent('所属会话')
 })

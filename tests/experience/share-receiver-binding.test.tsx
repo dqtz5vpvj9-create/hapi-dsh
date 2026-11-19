@@ -48,8 +48,9 @@ function fixture(fallback = false) {
     const bridge = { addFiles: vi.fn(async () => prepare ? await prepare : () => {}) } as unknown as SourceComposerBridge
     const ctx = context({ slots: registered.registry, get: () => undefined,
         inject(_names: unknown, apply: (owner: unknown) => () => void) { const stop = apply(ctx); return { dispose: async () => stop() } },
-        hapiWorkspaceUi: { shareInbox: inbox, handoffs: { subscribe: () => () => {} } },
-        sessions: { binding: () => catalog.binding }, conversation: { input: { for: (value: unknown) => value } },
+        hapiWorkspaceUi: { shareInbox: inbox, application: { getSnapshot: () => ({ scope: 'account' }), subscribe: () => () => {} },
+            handoffs: { subscribe: () => () => {}, blocksSource: () => false } },
+        sessions: { binding: () => catalog.binding }, conversation: { input: { for: (value: unknown) => value }, blocks: { storeFor: () => ({ getSnapshot: () => undefined, subscribe: () => () => {} }) } },
         locale: { getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {} },
     })
     const stop = installShareReceiver(ctx, bridge), Receiver = registered.component('hapi.share-receiver')

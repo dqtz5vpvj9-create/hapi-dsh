@@ -2,13 +2,14 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { createPortal } from 'react-dom'
 import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
 import { filterSessions, sessionLocation, type WorkspaceController } from './controller.ts'
+import { isSourceSessionId } from '../remote/protocol.ts'
 import { isInternalIdentifier, readableEngine, readableHost, stableLabel } from './locales.ts'
 import type { WorkspaceKey, WorkspaceTranslate } from './locales.ts'
 import { paneRectangles, panes, splitBoundaries, type PaneNode, type SplitBoundary, type WorkspaceWindow } from './model.ts'
 import { PrefixKeys, runWorkspaceCommand, WORKSPACE_PREFIX_TIMEOUT_MS } from './shortcuts.ts'
 import type { SessionSidebarProps, WorkspaceRootProps } from './slots.ts'
 import { SourceCreateDialog } from './source-create-dialog.tsx'
-import { sessionModel, sourceProjection, paneTitle, sessionActivity, sessionDestinations, sessionFolder, windowActivity, windowAlias, windowTitle, type ActivityKind } from '../workspace/presentation.ts'
+import { sourceProjection, paneTitle, sessionActivity, sessionDestinations, sessionFolder, windowActivity, windowAlias, windowTitle, type ActivityKind } from '../workspace/presentation.ts'
 import { useNarrowViewport, useWorkspaceViewport } from '../workspace/viewport.ts'
 import { workspaceFocusesSinglePane } from '../shared/workspace-presentation.ts'
 import { useDebouncedSidebarQuery } from './sidebar-search-query.ts'
@@ -16,7 +17,7 @@ import { pendingTarget } from '../workspace/pending-target.ts'
 import { SourceResumeMenu } from './source-resume-menu.tsx'
 import { sourceResumeIdentity } from './source-resume-command.ts'
 import type { WorkspaceCatalogRow } from './controller.ts'
-import type { SourceResolutionStatus } from './source-session-state.ts'
+import { PaneOpenError } from './pane-open-error.tsx'
 import type { SidebarFilter } from '../workspace/sidebar-state.ts'
 import { projectSidebarRows, sidebarTree, type SidebarBranch, type SidebarTreeRow } from '../workspace/sidebar-tree.ts'
 import { SidebarActionSurface } from './sidebar-action-surface.tsx'
@@ -37,31 +38,16 @@ import { localDayKey, matchesSidebarTime, SidebarRecency, sidebarDayLabel, sideb
 import { nextSidebarPreview, previousSidebarPreview, sidebarActiveRoots, sidebarActivityBuckets, sidebarBranchFacts, sidebarPreview, sidebarSessionActive, type SidebarActivityBucket } from '../workspace/sidebar-sections.ts'
 
 const activityLabel: Record<ActivityKind, WorkspaceKey> = { error: 'activityError', permission: 'waitingPermission', input: 'waitingInput', running: 'running', background: 'background', completed: 'completedResult', idle: 'idle', offline: 'offline' }
-const sourceResolutionLabel: Record<SourceResolutionStatus, WorkspaceKey> = {
-    loading: 'sourceLoading', 'not-found': 'sourceNotFound', removed: 'sourceRemoved', denied: 'sourceDenied',
-    transport: 'sourceTransport', 'not-connected': 'sourceNotConnected', 'not-ready': 'sourceNotReady', ambiguous: 'sourceAmbiguous', identity: 'sourceIdentityMismatch', unknown: 'sourceResolveFailed',
-}
-
 /** One readable label for a conversation; identifiers never stand in for titles. */
 function readableTitle(raw: string | null | undefined, t: WorkspaceTranslate, max = 48): string {
     const label = stableLabel(raw, max)
     return !label || isInternalIdentifier(raw) ? t('untitledConversation') : label
 }
 
-/** Split raw failures (JSON, stack traces) into a readable line plus optional detail. */
-function errorParts(message: string, t: WorkspaceTranslate): { summary: string; detail: string | null } {
-    const text = (message ?? '').trim()
-    if (!text) return { summary: t('errorSummary'), detail: null }
-    const raw = /^[\[{]/.test(text) || /"code"\s*:|"stack"\s*:/.test(text)
-    const first = text.split('\n')[0]!.trim()
-    return { summary: raw ? t('errorSummary') : first.length > 180 ? `${first.slice(0, 180)}…` : first,
-        detail: raw || text.includes('\n') || first !== text ? text : null }
-}
-function ActivityDot({ kind, pending, compacting, model, latest, t }: { kind: ActivityKind; pending?: boolean; compacting?: boolean; model?: string | null | undefined; latest?: boolean; t: WorkspaceTranslate }) {
-    const astra = kind === 'running' && /astra/i.test(model ?? '')
-    const title = [astra ? model : null, t(latest && kind === 'completed' ? 'latestResult' : compacting && kind === 'running' ? 'compacting' : activityLabel[kind])].filter(Boolean).join(' · ')
+function ActivityDot({ kind, pending, compacting, latest, t }: { kind: ActivityKind; pending?: boolean; compacting?: boolean; latest?: boolean; t: WorkspaceTranslate }) {
+    const title = t(latest && kind === 'completed' ? 'latestResult' : compacting && kind === 'running' ? 'compacting' : activityLabel[kind])
     return <span className={`hapi-activity hapi-activity-${kind}`} data-activity={kind} title={title} aria-label={title}>
-        <span className={`hapi-dot hapi-dot-${kind}${astra ? ' hapi-dot-astra' : ''}${latest && kind === 'completed' ? ' hapi-dot-latest' : ''}`}/>{pending && kind !== 'permission' && kind !== 'input' && <span className="hapi-pending-badge" title={t('attention')}>!</span>}
+        <span className={`hapi-dot hapi-dot-${kind}${latest && kind === 'completed' ? ' hapi-dot-latest' : ''}`}/>{pending && kind !== 'permission' && kind !== 'input' && <span className="hapi-pending-badge" title={t('attention')}>!</span>}
     </span>
 }
 
@@ -119,14 +105,22 @@ function RenameDialog({ title, initial, save, close, t }: {
 
 function ResizeHandle({ boundary, controller, stage, t }: { boundary: SplitBoundary; controller: WorkspaceController; stage: HTMLDivElement | null; t: WorkspaceTranslate }) {
     const drag = useRef<{ pointerId: number; coordinate: number; pixels: number; left: number; right: number } | null>(null)
+    const [previewRatio, setPreviewRatio] = useState<number | null>(null)
     const horizontal = boundary.axis === 'horizontal'
-    const style: CSSProperties = horizontal
-        ? { left: `${boundary.position}%`, top: `${boundary.crossStart}%`, height: `${boundary.crossSize}%` }
-        : { top: `${boundary.position}%`, left: `${boundary.crossStart}%`, width: `${boundary.crossSize}%` }
     const ratio = boundary.leftWeight / (boundary.leftWeight + boundary.rightWeight)
+    const position = boundary.position + ((previewRatio ?? ratio) - ratio) * boundary.pairSize
+    const style: CSSProperties = horizontal
+        ? { left: `${position}%`, top: `${boundary.crossStart}%`, height: `${boundary.crossSize}%` }
+        : { top: `${position}%`, left: `${boundary.crossStart}%`, width: `${boundary.crossSize}%` }
+    const pointerRatio = (event: ReactPointerEvent<HTMLDivElement>): number | null => {
+        const current = drag.current
+        if (!current || current.pointerId !== event.pointerId) return null
+        const delta = ((horizontal ? event.clientX : event.clientY) - current.coordinate) / current.pixels
+        return Math.max(0.08, Math.min(0.92, current.left / (current.left + current.right) + delta))
+    }
     return <div className={`hapi-resize ${horizontal ? 'hapi-resize-horizontal' : 'hapi-resize-vertical'}`} style={style}
         role="separator" tabIndex={0} aria-label={t('resize')} aria-orientation={horizontal ? 'vertical' : 'horizontal'}
-        aria-valuemin={8} aria-valuemax={92} aria-valuenow={Math.round(ratio * 100)} title={t('resizeHelp')}
+        aria-valuemin={8} aria-valuemax={92} aria-valuenow={Math.round((previewRatio ?? ratio) * 100)} title={t('resizeHelp')}
         onPointerDown={event => {
             if (event.button !== 0 || !stage) return
             const rect = stage.getBoundingClientRect()
@@ -136,15 +130,17 @@ function ResizeHandle({ boundary, controller, stage, t }: { boundary: SplitBound
             event.currentTarget.setPointerCapture(event.pointerId)
             drag.current = { pointerId: event.pointerId, coordinate: horizontal ? event.clientX : event.clientY, pixels, left: boundary.leftWeight, right: boundary.rightWeight }
         }}
-        onPointerMove={event => {
-            const current = drag.current
-            if (!current || current.pointerId !== event.pointerId) return
-            const delta = ((horizontal ? event.clientX : event.clientY) - current.coordinate) / current.pixels * (current.left + current.right)
-            const left = Math.max((current.left + current.right) * 0.08, Math.min((current.left + current.right) * 0.92, current.left + delta))
-            controller.store.resize(boundary.splitId, boundary.boundary, left, current.left + current.right - left)
+        onPointerMove={event => { if (drag.current?.pointerId === event.pointerId) setPreviewRatio(pointerRatio(event)) }}
+        onPointerUp={event => {
+            const value = pointerRatio(event)
+            if (value === null) return
+            const total = boundary.leftWeight + boundary.rightWeight
+            drag.current = null
+            setPreviewRatio(null)
+            event.currentTarget.releasePointerCapture(event.pointerId)
+            if (value !== ratio) controller.store.resize(boundary.splitId, boundary.boundary, total * value, total * (1 - value))
         }}
-        onPointerUp={event => { if (drag.current?.pointerId === event.pointerId) { drag.current = null; event.currentTarget.releasePointerCapture(event.pointerId) } }}
-        onPointerCancel={() => { drag.current = null }}
+        onLostPointerCapture={() => { drag.current = null; setPreviewRatio(null) }}
         onDoubleClick={() => controller.store.resize(boundary.splitId, boundary.boundary, 1, 1)}
         onKeyDown={event => {
             const increase = horizontal ? event.key === 'ArrowRight' : event.key === 'ArrowDown'
@@ -158,10 +154,10 @@ function ResizeHandle({ boundary, controller, stage, t }: { boundary: SplitBound
         }}/>
 }
 
-function WorkspacePane({ pane, window, focused, hidden, style, controller, bind, create, t }: {
-    pane: PaneNode; window: WorkspaceWindow; focused: boolean; hidden: boolean; style: CSSProperties;
+function WorkspacePane({ pane, window, focused, hidden, mobile, style, controller, bind, create, language, t }: {
+    pane: PaneNode; window: WorkspaceWindow; focused: boolean; hidden: boolean; mobile: boolean; style: CSSProperties;
     controller: WorkspaceController; bind: (pane: PaneNode, visible: boolean) => ReactNode; create: () => void;
-    t: WorkspaceTranslate
+    language: string; t: WorkspaceTranslate
 }) {
     const snapshot = controller.getSnapshot()
     const summary = pane.resource.kind !== 'empty' ? snapshot.catalog.byId[pane.resource.sessionId] : undefined
@@ -197,10 +193,9 @@ function WorkspacePane({ pane, window, focused, hidden, style, controller, bind,
         data-hapi-pane-visible={!hidden} aria-label={`${t('pane')}: ${title}`} tabIndex={focused && !hidden ? 0 : -1} {...drop.handlers}
         onFocusCapture={() => { if (!hidden) controller.store.focus(pane.id) }} onPointerDownCapture={() => { if (!hidden) controller.focusPane(pane.id) }}>
         <header className="hapi-pane-header" data-hapi-pane-header={pane.id}>
-            <button type="button" className="hapi-pane-back" aria-label={t('allChats')} onClick={controller.requestSessionPicker}><WorkspaceIcon kind="back"/></button>
             <div className="hapi-pane-heading" data-hapi-pane-drag title={[title, location.machineName, summary?.cwd, t('paneDrag')].filter(Boolean).join('\n')} draggable={!hidden}
                 onDragStart={event => { event.stopPropagation(); writeWorkspaceDrag(event.dataTransfer, { kind: 'pane', paneId: pane.id }) }}>
-                {summary && <ActivityDot {...activity} model={sessionModel(summary)} t={t}/>}
+                {summary && <ActivityDot {...activity} t={t}/>}
                 <span>{readableTitle(title, t, 200)}</span>
             </div>
             <div className="hapi-pane-toolbar" role="group" aria-label={t('paneActions')}>
@@ -217,23 +212,8 @@ function WorkspacePane({ pane, window, focused, hidden, style, controller, bind,
             </div>
         </header>
         <div className="hapi-pane-body">
-            {pane.resource.kind === 'empty' ? <div className="hapi-empty"><WorkspaceIcon kind="grid" size={34}/><h2>{t('chooseSession')}</h2><p>{t('emptyHelp')}</p><button type="button" onClick={controller.requestSessionPicker}>{t('openConversation')}</button><button type="button" onClick={create}>{t('newSession')}</button><kbd>Ctrl B → %</kbd></div>
-                : lease?.status === 'failed' ? (() => {
-                    const error = errorParts(lease.error ?? '', t)
-                    const detail = lease.sourceResolution && lease.error ? lease.error : error.detail
-                    return <div className="hapi-lease-error" role="alert"><h2>{t('openFailed')}</h2>
-                        <p>{lease.sourceResolution ? t(sourceResolutionLabel[lease.sourceResolution]) : error.summary}</p>
-                        <button type="button" onClick={() => controller.retryPane(pane.id)}>{t('retry')}</button>
-                        <details><summary>{t('technicalDetails')}</summary>{detail && <pre>{detail}</pre>}
-                        <button type="button" onClick={() => {
-                            try {
-                                const data = controller.exportSavedPaneReference(pane.id)
-                                const url = URL.createObjectURL(new Blob([data], { type: 'application/json' }))
-                                const link = document.createElement('a'); link.href = url; link.download = 'saved-pane-reference.json'; link.click()
-                                setTimeout(() => URL.revokeObjectURL(url), 1000)
-                            } catch (cause) { controller.report(cause) }
-                        }}>{t('exportSavedReference')}</button></details></div>
-                })()
+            {pane.resource.kind === 'empty' ? <div className="hapi-empty"><WorkspaceIcon kind="grid" size={34}/><h2>{t('chooseSession')}</h2><p>{t('emptyHelp')}</p><button type="button" onClick={controller.requestSessionPicker}>{t('openConversation')}</button><button type="button" onClick={create}>{t('newSession')}</button>{!mobile && <kbd>Ctrl B → %</kbd>}</div>
+                : lease?.status === 'failed' ? <PaneOpenError lease={lease} language={language} t={t} retry={() => controller.retryPane(pane.id)}/>
                 : bind(pane, !hidden)}
         </div>
         {drop.position && <div className="hapi-dock-indicator" data-hapi-drop={drop.position} aria-hidden="true"/>}
@@ -457,7 +437,7 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
                         const rectangle = rectangles.find(item => item.id === pane.id)!
                         const focused = pane.id === focusedId
                         const position = singlePane && focused ? { left: 0, top: 0, width: 100, height: 100 } : rectangle
-                        return <WorkspacePane key={pane.id} pane={pane} window={window} focused={focused} hidden={!visible || singlePane && !focused}
+                        return <WorkspacePane mobile={mobile} key={pane.id} language={language} pane={pane} window={window} focused={focused} hidden={!visible || singlePane && !focused}
                             style={{ left: `${position.left}%`, top: `${position.top}%`, width: `${position.width}%`, height: `${position.height}%` }} controller={controller} bind={bind} create={() => controller.requestNewSession()} t={t}/>
                     })}
                     {!singlePane && splitBoundaries(window.root).map(boundary => <ResizeHandle key={`${boundary.splitId}:${boundary.boundary}`} boundary={boundary} controller={controller} stage={stage} t={t}/>)}
@@ -471,7 +451,7 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
             <div className="hapi-pane-tabs" role="tablist" aria-label={t('pane')} ref={paneTabs}>
                 {panes(active.root).map((pane, index) => {
                     const paneName = paneTitle(pane, snapshot.catalog.byId, t('newPane'), snapshot.sourcePaneTitles)
-                    return <button type="button" role="tab" key={pane.id} aria-selected={pane.id === activePane.id} onClick={() => controller.store.focus(pane.id)}
+                    return <button type="button" role="tab" key={pane.id} aria-selected={pane.id === activePane.id} aria-label={paneName} onClick={() => controller.focusPane(pane.id)}
                         title={paneName}><span>P{index + 1}</span></button>
                 })}
             </div>
@@ -528,6 +508,7 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
             <button role="menuitem" type="button" onClick={() => { closeWindowMenu(true); setRename(windowMenu.window) }}>{t('renameWindow')}</button>
             <button role="menuitem" type="button" onClick={() => { closeWindowMenu(); action(() => { controller.store.createWindow(); controller.requestSessionPicker() }) }}>{t('newWindow')}</button>
             <button role="menuitem" type="button" onClick={() => { closeWindowMenu(); controller.store.closeWindow(windowMenu.window.id) }}>{t('closeWindow')}</button>
+            {controller.store.canRestoreWindow() && <button role="menuitem" type="button" onClick={() => { closeWindowMenu(); controller.store.restoreWindow() }}>{t('restoreWindow')}</button>}
             <button role="menuitem" type="button" onClick={() => { closeWindowMenu(true); setSwitcher(true) }}>{t('windowList')}</button>
             <hr role="separator"/>
             {layout.windows.filter(other => other.id !== windowMenu.window.id).map(other => <button role="menuitem" type="button" key={other.id}
@@ -555,6 +536,9 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
     // otherwise every session bind rebuilds the entire virtualized sidebar.
     const sidebarSnapshot = useMemo(() => {
         let previous = controller.getSnapshot()
+        let layout = previous.layout
+        const destinationKey = () => JSON.stringify([layout.focused[layout.activeWindowId], [...sessionDestinations(layout)]])
+        let key = destinationKey()
         return () => {
             const next = controller.getSnapshot()
             const discovery = next.catalogDiscovery, previousDiscovery = previous.catalogDiscovery
@@ -563,14 +547,21 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
                     const before = previousDiscovery.hosts[index]
                     return !before || host.id !== before.id || host.phase !== before.phase || host.error !== before.error || host.label !== before.label
                 })
-            if (next.catalog !== previous.catalog || next.layout !== previous.layout
+            let destinationsChanged = false
+            if (layout !== next.layout) {
+                layout = next.layout
+                const nextKey = destinationKey()
+                destinationsChanged = nextKey !== key
+                key = nextKey
+            }
+            if (next.catalog !== previous.catalog || destinationsChanged
                 || next.pickingSession !== previous.pickingSession || next.machines !== previous.machines || discoveryChanged) previous = next
             return previous
         }
     }, [controller])
     const snapshot = useSyncExternalStore(controller.subscribe, sidebarSnapshot)
     const sidebar = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.getSnapshot)
-    const { engine, machine, mode, filter, collapsed, expanded, folderOrder, pinInProgressSessions, showActiveSessionsOnly, sessionPreviewLimit, statusMode } = sidebar.preferences
+    const { engine, machine, mode, filter, collapsed, expanded, folderOrder, pinInProgressSessions, showActiveSessionsOnly, sessionPreviewLimit } = sidebar.preferences
     const workspaces = useWorkspaces(state => state)
     const mobile = useNarrowViewport()
     const showRows = wide || mobile && snapshot.pickingSession
@@ -601,18 +592,19 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
     const bookmarkScope = JSON.stringify([query.trim().toLocaleLowerCase(), engine, machine, filter, archived, dateFrom, dateThrough, showActiveSessionsOnly])
     const revealSidebar = useRef(expandSidebar)
     revealSidebar.current = expandSidebar
+    const machineLabels = useMemo(() => new Map(snapshot.machines.map(machine => [machine.id, readableHost(machine.label) || readableHost(machine.host)])), [snapshot.machines])
     const { engines, machines } = useMemo(() => {
         const locations = rows.map(sessionLocation)
         return {
             engines: [...new Set(locations.flatMap(l => l.engine ? [l.engine] : []))].sort(),
             machines: [...new Map(locations.flatMap(l => {
                 const id = l.machineId ?? l.machineName
-                return id ? [[id, l.machineName ?? id] as const] : []
+                return id ? [[id, machineLabels.get(id) || readableHost(l.machineName) || readableHost(id) || t('machine')] as const] : []
             })).entries()].sort((a, b) => a[1].localeCompare(b[1])),
         }
-    }, [rows])
+    }, [rows, machineLabels, t])
     const archivedIds = useMemo(() => new Set<string>([...workspaces.archivedSessionIds, ...rows.filter(row => row.archived).map(row => row.id)]), [workspaces.archivedSessionIds, rows])
-    const pinnedIds = useMemo(() => new Set<string>([...workspaces.pinnedSessionIds, ...rows.filter(row => row.pinned).map(row => row.id)]), [workspaces.pinnedSessionIds, rows])
+    const pinnedIds = useMemo(() => new Set<string>([...workspaces.pinnedSessionIds.filter(id => !isSourceSessionId(id)), ...rows.filter(row => row.pinned).map(row => row.id)]), [workspaces.pinnedSessionIds, rows])
     const globalPinnedIds = pinnedIds
     const selected = controller.store.focusedPane().resource
     const selectedId = selected.kind === 'empty' ? undefined : selected.sessionId
@@ -620,8 +612,19 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
     const { matching, matchingTree } = useMemo(() => {
         const filtered = filterSessions(rows, query, engine, machine, searchIndex).filter(row => (archived ? archivedIds.has(row.id) : !archivedIds.has(row.id)) && matchesSidebarTime(row.updatedAt, timeRange))
         const matchingIds = new Set(filtered.map(row => row.id as string))
-        return { matching: filtered, matchingTree: sidebarTree(hasQuery ? filtered : orderedIds.filter(id => matchingIds.has(id)).map(id => snapshot.catalog.byId[id]!)) }
-    }, [rows, query, engine, machine, searchIndex, archived, archivedIds, timeRange, hasQuery, orderedIds, snapshot.catalog.byId])
+        const ordered = hasQuery ? filtered : orderedIds.filter(id => matchingIds.has(id)).map(id => snapshot.catalog.byId[id]!)
+        // A pinned child must be reachable even when its parent is collapsed.
+        const matchingTree = sidebarTree(ordered.map(row => {
+            if (!row.parentId || !pinnedIds.has(row.id)) return row
+            const { parentId: _parent, ...root } = row
+            return root
+        }))
+        return { matching: filtered, matchingTree }
+    }, [rows, query, engine, machine, searchIndex, archived, archivedIds, timeRange, hasQuery, orderedIds, snapshot.catalog.byId, pinnedIds])
+    const markMatchingRead = () => {
+        controller.sidebar.markAllSeen(matching)
+        controller.sidebar.requestAllSeen(matching)
+    }
     const branchFacts = useMemo(() => sidebarBranchFacts(matchingTree, selectedId), [matchingTree, selectedId])
     const { counts, tree } = useMemo(() => {
         void sidebar
@@ -631,25 +634,31 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         for (const branch of scoped) {
             const { row } = branch, activity = sessionActivity(row)
             const needsAttention = ['error', 'permission', 'input'].includes(activity.kind) || Boolean(branchFacts.get(row.id)?.pending)
-            const isUnread = controller.sidebar.isUnread(row.id, row.updatedAt)
+            let branchUnread = 0
+            const pending = [branch]
+            while (pending.length) {
+                const { row, children } = pending.pop()!
+                if (controller.sidebar.isUnread(row.id, row.updatedAt)) branchUnread++
+                for (const child of children) pending.push(child)
+            }
             if (activity.running) running++
             if (needsAttention) attention++
-            if (isUnread) unread++
+            unread += branchUnread
             if (filter === 'all' || (filter === 'running' && activity.running) || (filter === 'attention' && needsAttention)
-                || (filter === 'unread' && (isUnread || branchFacts.get(row.id)?.selected))) filtered.push(branch)
+                || (filter === 'unread' && (branchUnread > 0 || branchFacts.get(row.id)?.selected))) filtered.push(branch)
         }
         return { counts: { all: scoped.length, running, attention, unread }, tree: filtered }
     }, [matchingTree, branchFacts, showActiveSessionsOnly, filter, sidebar, controller])
     const expandedIds = useMemo(() => new Set(expanded), [expanded])
     const showChildren = useCallback((branch: SidebarBranch): boolean => {
         const facts = branchFacts.get(branch.row.id)
-        return Boolean(query.trim()) || Boolean(timeRange) || expandedIds.has(branch.row.id)
+        return filter === 'unread' || Boolean(query.trim()) || Boolean(timeRange) || expandedIds.has(branch.row.id)
             || facts?.pendingDescendant === true || facts?.selected === true && selectedId !== branch.row.id
-    }, [branchFacts, query, timeRange, expandedIds, selectedId])
+    }, [branchFacts, query, timeRange, expandedIds, selectedId, filter])
     const recentRows = useMemo(() => {
         if (mode !== 'recent') return []
         let previousRootTime: number | undefined
-        return tree.flatMap(branch => {
+        return [...tree].sort((a, b) => Number(pinnedIds.has(b.row.id)) - Number(pinnedIds.has(a.row.id))).flatMap(branch => {
             const time = recency.timeFor(branch.row)
             return projectSidebarRows([branch], showChildren).map(item => {
                 const followingDay = previousRootTime !== undefined
@@ -658,7 +667,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
                 return { kind: 'display' as const, item, id: item.id, heading, followingDay, day: localDayKey(time) }
             })
         })
-    }, [mode, tree, recency, showChildren, t, language])
+    }, [mode, tree, recency, showChildren, t, language, pinnedIds])
     const action = (id: string, kind: 'pin' | 'unpin' | 'archive' | 'unarchive' | 'fork'): void => {
         void controller.sessionAction(id, kind).catch(controller.report)
     }
@@ -682,13 +691,13 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         window.addEventListener('keydown', close)
         return () => { window.removeEventListener('keydown', close) }
     }, [mobile, snapshot.pickingSession, controller])
-    if (!showRows) return <div className="hapi-session-rail"><IconButton label={t('showSidebar')} icon="sidebar" onClick={expandSidebar}/><span>{snapshot.catalog.ids.length}</span></div>
     const renderRow = ({ branch, depth, expanded: childrenVisible }: SidebarTreeRow): ReactNode => {
         const { row, children } = branch
         const title = readableTitle(row.displayTitle, t, 120)
         const facts = sidebarActionFacts(row)
         const location = sessionLocation(row)
-        const machineLabel = readableHost(location.machineName ?? row.hostLabel)
+        const machineLabel = machineLabels.get(location.machineId ?? row.hostId) || readableHost(location.machineName) || readableHost(row.hostLabel)
+        const nativeActionsAvailable = !facts.source || Boolean(sourceProjection(row)?.codex)
         const activity = sessionActivity(row)
         const isSelected = selectedId === row.id
         const unread = controller.sidebar.isUnread(row.id, row.updatedAt)
@@ -707,7 +716,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
                     {facts.source && <SourceResumeMenu identity={sourceResumeIdentity(row)}
                         target={{ hostId: row.hostId, sessionId: row.sourceSessionId }} host={controller.host(row.hostId)}
                         application={controller.options.application} chinese={language.startsWith('zh')}/>}
-                    {<button role="menuitem" type="button" onClick={() => setRename({ id: row.id, title: isInternalIdentifier(row.displayTitle) ? '' : row.displayTitle })}>{t('rename')}</button>}
+                    {nativeActionsAvailable && <button role="menuitem" type="button" onClick={() => setRename({ id: row.id, title: isInternalIdentifier(row.displayTitle) ? '' : row.displayTitle })}>{t('rename')}</button>}
                     <button role="menuitem" type="button" onClick={() => {
                         if (unread) {
                             controller.sidebar.markSeen(row.id, row.updatedAt)
@@ -715,7 +724,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
                         } else controller.sidebar.markUnread(row.id, row.updatedAt)
                     }}>{t(unread ? 'markRead' : 'markUnread')}</button>
                     {<button role="menuitem" type="button" onClick={() => action(row.id, pin)}>{t(pin)}</button>}
-                    {<button role="menuitem" type="button" onClick={() => action(row.id, 'fork')}>{t('fork')}</button>}
+                    {nativeActionsAvailable && <button role="menuitem" type="button" onClick={() => action(row.id, 'fork')}>{t('fork')}</button>}
                     <button role="menuitem" type="button" onClick={() => setExportRow(row)}>{t('exportSession')}</button>
                     {<button role="menuitem" type="button" onClick={() => action(row.id, archive)}>{t(archive)}</button>}
                     <hr role="separator"/>
@@ -730,7 +739,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
                 }} title={[title, readableEngine(location.engine), machineLabel, row.cwd].filter(Boolean).join('\n')}
                     onPointerEnter={() => controller.preloadSession(row.id)} onFocus={() => controller.preloadSession(row.id)}
                     draggable onDragStart={event => { event.stopPropagation(); writeWorkspaceDrag(event.dataTransfer, { kind: 'session', sessionId: row.id }) }}>
-                    <div className="hapi-session-title"><ActivityDot {...activity} model={sessionModel(row)} t={t}/><span>{pinnedIds.has(row.id) && '⌁ '}{title}</span>{unread && <span className="hapi-unread-dot" aria-label={t('unread')}/>}<SessionTime at={row.updatedAt} t={t}/></div>
+                    <div className="hapi-session-title"><ActivityDot {...activity} t={t}/><span>{pinnedIds.has(row.id) && '⌁ '}{title}</span>{unread && <span className="hapi-unread-dot" aria-label={t('unread')}/>}<SessionTime at={row.updatedAt} t={t}/></div>
                     <div className="hapi-session-meta">
                         <span className="hapi-ellipsis hapi-session-directory">{row.cwd?.split(/[\\/]/).filter(Boolean).at(-1) ?? t('unknownFolder')}</span>
                         <span aria-hidden="true">·</span><span className="hapi-session-engine">{readableEngine(location.engine)}</span>
@@ -762,7 +771,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         const floated = new Set(Object.values(activityBuckets).flat().map(branch => branch.row.id))
         const folderGroups = new Map<string, { path: string; machine: string; children: SidebarBranch[]; sourceRow: WorkspaceCatalogRow; updatedAt: number }>()
         for (const branch of unpinned) {
-            const folder = sessionFolder(branch.row)
+            const folder = sessionFolder(branch.row, machineLabels)
             const group = folderGroups.get(folder.key) ?? { ...folder, children: [], sourceRow: branch.row, updatedAt: 0 }
             if (!floated.has(branch.row.id)) {
                 group.children.push(branch)
@@ -782,7 +791,8 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
             keys.sort((left, right) => score.get(right)! - score.get(left)!)
         }
         return { pinned: pinnedRows, buckets: activityBuckets, groups: folderGroups, groupKeys: keys }
-    }, [mode, tree, globalPinnedIds, pinInProgressSessions, pinnedIds, hasQuery, searchIndex, folderOrder])
+    }, [mode, tree, globalPinnedIds, pinInProgressSessions, pinnedIds, hasQuery, searchIndex, folderOrder, machineLabels])
+    if (!showRows) return <div className="hapi-session-rail"><IconButton label={t('showSidebar')} icon="sidebar" onClick={expandSidebar}/><span>{snapshot.catalog.ids.length}</span></div>
     const moveFolder = (key: string, delta: -1 | 1): void => {
         const index = groupKeys.indexOf(key), next = [...groupKeys]
         const target = index + delta
@@ -813,7 +823,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
             activityDates={activityDates} expanded={searchExpanded} onExpandedChange={setSearchExpanded} inputRef={input} t={t}/>
         <SidebarScope mode={mode} onModeChange={next => { if (next === 'recent') reseed(); controller.sidebar.change({ mode: next }) }} filter={filter} counts={counts} onFilter={filter => controller.sidebar.change({ filter })}
             engines={engines} selectedEngine={engine} onEngineChange={engine => controller.sidebar.change({ engine })}
-            onMarkAllRead={() => { controller.sidebar.markAllSeen(rows); controller.sidebar.requestAllSeen(rows) }} t={t}/>
+            onMarkAllRead={markMatchingRead} t={t}/>
         <div className="hapi-session-list" aria-label={t('allChats')} ref={setScrollElement}>
             <SidebarScrollAnchor view={mode} scope={bookmarkScope} bookmarks={bookmarks} hasSessions={recentRows.length > 0} sessions={recentRows} onScrollRestored={onScrollRestored}>
             {!tree.length && <div className="hapi-list-empty" role="status">
@@ -857,7 +867,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         <div className="hapi-sidebar-toolbar">
             <IconButton label={t('refresh')} icon="refresh" onClick={() => { reseed(); void controller.refresh() }}/>
             <button type="button" className="hapi-mark-all" disabled={!matching.some(row => controller.sidebar.isUnread(row.id, row.updatedAt))}
-                onClick={() => { controller.sidebar.markAllSeen(matching); controller.sidebar.requestAllSeen(matching) }} title={t('markAllRead')} aria-label={t('markAllRead')}>✓</button>
+                onClick={markMatchingRead} title={t('markAllRead')} aria-label={t('markAllRead')}>✓</button>
         </div>
         <div className="hapi-sidebar-options">
             <div className="hapi-session-filters">
@@ -867,8 +877,6 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
             <label><input type="checkbox" checked={pinInProgressSessions} onChange={event => controller.sidebar.change({ pinInProgressSessions: event.currentTarget.checked })}/>{t('floatActiveSessions')}</label>
             <label><input type="checkbox" checked={showActiveSessionsOnly} onChange={event => controller.sidebar.change({ showActiveSessionsOnly: event.currentTarget.checked })}/>{t('activeSessionsOnly')}</label>
             <label>{t('sessionPreviewLimit')}<input type="number" min={1} max={99} step={1} value={sessionPreviewLimit} onChange={event => { if (event.currentTarget.value) controller.sidebar.change({ sessionPreviewLimit: event.currentTarget.valueAsNumber }) }}/></label>
-            <label>{t('mobileStatusMode')}<select aria-label={t('mobileStatusMode')} value={statusMode} onChange={event => controller.sidebar.change({ statusMode: event.currentTarget.value === 'detailed' ? 'detailed' : 'standard' })}>
-                <option value="standard">{t('standardStatus')}</option><option value="detailed">{t('detailedStatus')}</option></select></label>
         </div>
         <label className="hapi-archived-toggle"><input type="checkbox" checked={archived} onChange={event => setArchived(event.currentTarget.checked)}/>{t('showArchived')}</label>
         <div className="hapi-sidebar-native">

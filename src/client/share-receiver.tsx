@@ -1,7 +1,7 @@
 import { useWorkspacePane } from './surface/pane-context.tsx'
 import { sourceRoute } from '../shared/source-capability.ts'
 /** A view-local hand-off into the actual official composer, preserving semantic chips. */
-import { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
 import { installSourceComposerBridge, type SourceComposerBridge } from './source-composer.tsx';
@@ -27,6 +27,7 @@ export function installShareReceiver(ctx: Context, existingBridge?: SourceCompos
             const current = useRef({ props }); current.current = { props };
             const input = props.useInput(value => value), pane = useWorkspacePane(owner);
             const state = useSyncExternalStore(inbox.subscribe, inbox.getSnapshot);
+            const [dismissed, setDismissed] = useState<string>();
             const language = useSyncExternalStore(listener => owner.locale.subscribe(listener), () => owner.locale.getSnapshot().active);
             const tr = (en: string, zh: string) => language.startsWith('zh') ? zh : en;
             const targets = useMemo((): ShareTarget[] => {
@@ -39,9 +40,14 @@ export function installShareReceiver(ctx: Context, existingBridge?: SourceCompos
                     if (latest.sessionId !== props.sessionId || latest.inputActions !== props.inputActions) return undefined;
                     return latest.sessionBinding ?? owner.sessions.binding(latest.sessionId);
                 };
+                const blocks = owner.conversation.blocks.storeFor(props.sessionId);
                 const ready = () => {
                     const binding = liveBinding();
                     if (!binding || !pane || !pane.state.getSnapshot().visible || !pane.state.getSnapshot().focused) return false;
+                    const account = owner.hapiWorkspaceUi.application.getSnapshot();
+                    if (blocks.getSnapshot() !== undefined || account && handoffs.blocksSource({
+                        hubId: JSON.stringify([account.scope, pane.hostId]), sessionId: props.sessionId,
+                    })) return false;
                     return !['adjudicating', 'submitting'].includes(owner.conversation.input.for(binding.ctx).state.getSnapshot().phase);
                 };
                 const receiver: ShareReceiver = { paneId: pane?.paneId, ready, async insert(payload, signal, options) {
@@ -60,19 +66,25 @@ export function installShareReceiver(ctx: Context, existingBridge?: SourceCompos
                     } catch (error) { undo(); throw error; }
                 } };
                 const stops = targets.map(target => inbox.register(target, receiver));
+                stops.push(blocks.subscribe(inbox.wake), owner.hapiWorkspaceUi.application.subscribe(inbox.wake));
                 stops.push(pane?.state.subscribe(inbox.wake) ?? (() => {}));
                 return () => { for (const stop of stops) stop(); };
             }, [inbox, handoffs, props.sessionId, props.sessionBinding, props.inputActions, pane, targets]);
             useEffect(inbox.wake, [inbox, input.phase, input.draftRev]);
             const target = state.record?.hapiDshDelivery?.target;
-            if (!target || !targets.some(value => shareTargetKey(value) === shareTargetKey(target))) return null;
-            if (state.phase === 'idle' || state.phase === 'pick') return null;
+            const matches = !!target && targets.some(value => shareTargetKey(value) === shareTargetKey(target));
+            const id = state.record?.id;
+            useEffect(() => {
+                if (matches && state.phase === 'inserted' && !input.draft && !input.attachmentIds.length) setDismissed(id);
+            }, [matches, state.phase, id, input.draft, input.attachmentIds.length]);
+            if (!matches || !id || dismissed === id || state.phase === 'idle' || state.phase === 'pick') return null;
             return <div className="hapi-incoming-share-status" data-share-delivery={state.phase}>
                 <span>{state.phase === 'inserted' ? tr('Shared content is in this draft. Review it before sending.', '分享内容已放入当前草稿，请检查后发送。')
                     : state.phase === 'waiting' ? tr('Shared content is waiting for this conversation to be ready.', '分享内容正在等待当前会话就绪。')
                     : state.phase === 'inserting' ? tr('Adding shared content…', '正在加入分享内容…')
                     : tr('The original share is retained for review.', '原始分享内容仍保留，可检查恢复。')}</span>
                 <button type="button" onClick={inbox.show}>{tr('Review share', '检查分享')}</button>
+                <button type="button" aria-label={tr('Dismiss notice', '关闭提示')} onClick={() => setDismissed(id)}>×</button>
             </div>;
         };
         const stop = owner.slots.inject('conversation.input.dock', () => owner.slots.register({ name: 'conversation.input.dock', id: 'hapi.share-receiver', order: -80 }, Receiver));

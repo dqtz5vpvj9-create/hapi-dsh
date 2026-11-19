@@ -5,7 +5,7 @@ export interface TurnShareSnapshot { html: string; text: string; styles: Readonl
 const excluded = 'script,iframe,object,embed,audio,video,source,input,textarea,select,[data-hapi-share-exclude],[data-hapi-share-dialog],[data-chat-group-part="reasoning"],[data-variant="think"],[data-clock],[data-chat-flow-kind="turn-process"],.hapi-native-user-actions,[data-slot="conversation.chat.assistant-actions"]';
 
 /** Read-only export of the pinned official Chat DOM. No renderer is replaced. */
-export async function captureShareTurn(surface: HTMLElement, selection: ShareTurnSelection, signal: AbortSignal): Promise<TurnShareSnapshot> {
+export async function captureShareTurn(surface: HTMLElement, selection: ShareTurnSelection, signal: AbortSignal, sourceFetch: typeof fetch = fetch): Promise<TurnShareSnapshot> {
     signal.throwIfAborted();
     const all = [...surface.querySelectorAll<HTMLElement>('[data-chat-turn]')].filter(row => Number(row.dataset.chatTurn) === selection.turn);
     const keys = new Set(all.filter(row => row.dataset.chatGroupPart !== 'reasoning').map(row => row.dataset.chatNodeKey).filter(Boolean));
@@ -36,7 +36,8 @@ export async function captureShareTurn(surface: HTMLElement, selection: ShareTur
         if (!data) {
             const url = new URL(original, location.href);
             if (!['blob:', 'data:', 'https:', 'http:'].includes(url.protocol)) throw new Error('An image cannot be read for this export.');
-            const response = await fetch(url, { signal, mode: 'cors', credentials: 'same-origin' });
+            const fetchImage = url.origin === location.origin && (url.protocol === 'https:' || url.protocol === 'http:') ? sourceFetch : fetch;
+            const response = await fetchImage(url, { signal, mode: 'cors', credentials: 'same-origin' });
             if (!response.ok) throw new Error('An image in this turn could not be loaded for export.');
             const blob = await response.blob(); total += blob.size;
             if (total > SHARE_MAX_MEDIA) throw new Error('Images in this turn exceed the 8 MB export limit.');

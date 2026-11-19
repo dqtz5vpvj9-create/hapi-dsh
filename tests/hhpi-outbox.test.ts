@@ -498,3 +498,49 @@ test('a stale context cannot abandon an intent already claimed by another contex
   assert.deepEqual(retired, [])
   assert.equal(storage.length, 1, 'an in-flight intent retains its durable identity')
 })
+
+test('reloaded transcript user turns retire only previously accepted file-backed sends', { timeout: 3000 }, async t => {
+  const session = { ...metadata, engine: 'antigravity' as const, id: 'hhpi:machine:source:antigravity:thread' }
+  const outbox = new RemoteOutbox(async value => accepted(value))
+  t.after(() => outbox.dispose())
+  outbox.setStorage({ storage: new BrowserStorage(), scope: 'anonymous-history' })
+  outbox.acceptCatalog([session])
+  const request = { ...operation('anonymous'), sessionId: session.id }
+  outbox.enqueue(request); outbox.start(request.operationId)
+  const view = outbox.view(session.id)
+  await when(view, () => outbox.get(request.operationId)?.state === 'accepted')
+  const entry = history('unused')[0]!
+  if (entry.event.type !== 'user/message') throw new Error('expected user message fixture')
+  entry.event.data.source = { kind: 'user' }
+  outbox.observe(session.id, [entry])
+  assert.equal(view.getSnapshot().length, 1, 'older pages cannot acknowledge a new send')
+  outbox.observe(session.id, [{ ...entry, event: { ...entry.event, time: Date.now() } }])
+  assert.equal(view.getSnapshot().length, 0)
+})
+
+
+test('an anonymous user turn arriving before the receipt retires a single send across clock skew', { timeout: 3000 }, async t => {
+  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
+  const session = { ...metadata, id: 'hhpi:machine:source:antigravity:thread', engine: 'antigravity' }
+  const outbox = new RemoteOutbox(async value => { started.resolve(); await finish.promise; return accepted(value) })
+  t.after(() => outbox.dispose())
+  outbox.setStorage({ storage: new BrowserStorage(), scope: 'skewed-history' })
+  outbox.acceptCatalog([session])
+  outbox.observe(session.id, [], 'disk-epoch', 0)
+  const first = { ...operation('first', 'continue'), sessionId: session.id }, second = { ...first, operationId: 'second' }
+  outbox.enqueue(first); outbox.start(first.operationId)
+  outbox.enqueue(second); outbox.start(second.operationId)
+  await started.promise
+  const source = history('unused')[0]!.event
+  if (source.type !== 'user/message') throw new Error('expected user message fixture')
+  const entry: SourceEntry = { type: 'event', event: { ...source, data: { ...source.data, source: { kind: 'user' }, content: [{ type: 'text', text: 'continue' }] } } }
+  outbox.observe(session.id, [entry], 'disk-epoch')
+  assert.equal(outbox.get(first.operationId)?.state, 'sending')
+  finish.resolve()
+  await when(outbox.view(session.id), () => outbox.get(second.operationId)?.state === 'accepted')
+  assert.equal(outbox.get(first.operationId), undefined)
+  outbox.observe(session.id, [entry], 'disk-epoch')
+  assert.equal(outbox.get(second.operationId)?.state, 'accepted', 'replaying the first turn cannot retire a second identical send')
+  outbox.discard(second.operationId)
+  await when(outbox.view(session.id), () => !outbox.get(second.operationId))
+})

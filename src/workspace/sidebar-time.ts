@@ -62,9 +62,9 @@ export function selectSidebarDate(start: string, end: string, value: string): { 
 /** Whole local dates, including a 23/25-hour DST day; never fixed 24h addition. */
 export function sidebarTimeRange(start: string, end: string): { start: number; end: number } | null {
     const from = parseLocalDate(start), through = parseLocalDate(end)
-    if (!from || !through || through.getTime() < from.getTime()) return null
-    through.setDate(through.getDate() + 1)
-    return { start: from.getTime(), end: through.getTime() }
+    if ((!from && !through) || (start && !from) || (end && !through) || (from && through && through < from)) return null
+    if (through) through.setDate(through.getDate() + 1)
+    return { start: from?.getTime() ?? -Infinity, end: through?.getTime() ?? Infinity }
 }
 
 export function matchesSidebarTime(time: number, range: ReturnType<typeof sidebarTimeRange>): boolean {

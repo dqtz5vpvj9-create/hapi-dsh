@@ -195,7 +195,15 @@ test('vacancy cleanup retains occupied resources, identities, close guards and s
     store.resize(split.id, 0, 3, 1)
     store.split('vertical')
     const occupiedWindow = store.active().id
+    const emptySplit = store.focusedPane().id
+    store.pruneEmptyPanes()
+    assert.equal(store.focusedPane().id, emptySplit)
     store.createWindow()
+    const emptyWindow = store.active().id
+    store.pruneEmptyPanes()
+    assert.equal(store.active().id, emptyWindow)
+    assert.equal(store.getSnapshot().windows.length, 2)
+    store.focus(second)
     store.pruneEmptyPanes()
     assert.equal(guards, 0)
     assert.equal(store.getSnapshot().windows.length, 1)

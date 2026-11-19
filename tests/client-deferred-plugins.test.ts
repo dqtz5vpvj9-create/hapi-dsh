@@ -125,9 +125,10 @@ test('official cumulative resource activation and late locale keep the focused r
     Object.defineProperty(globalThis, 'document', { configurable: true, value: document });
     Object.defineProperty(globalThis, 'CSS', { configurable: true, value: { escape: (value: string) => value } });
     try {
+        let hostPhase = 'ready';
         let selectedResource: { kind: string; sessionId?: string } = { kind: 'empty' };
         const workspace = { store: { focusedPane: () => ({ id: 'p1', resource: selectedResource }), subscribe: () => () => {} },
-            getSnapshot: () => ({ catalogDiscovery: { hosts: [] }, catalog: { byId: { 'readonly-thread': { projectionValues: { hhpiSource: { capabilities: { send: false } } } } } } }) } as unknown as WorkspaceController;
+            getSnapshot: () => ({ catalogDiscovery: { hosts: [{ id: 'machine', phase: hostPhase }] }, catalog: { byId: { 'readonly-thread': { projectionValues: { hhpiSource: { capabilities: { send: false } } } } } } }) } as unknown as WorkspaceController;
         const demand = workspaceDeferredDemand(workspace);
         assert.equal(demand(), 'ready', 'an empty workspace can load independent views');
         selectedResource = { kind: 'terminal', sessionId: 'readonly-thread' };
@@ -136,7 +137,15 @@ test('official cumulative resource activation and late locale keep the focused r
         const readonly = document.createElement('section'); readonly.dataset.hapiPaneInstance = 'p1';
         readonly.append(Object.assign(document.createElement('article'), { textContent: 'Source-readable body' }));
         readonly.firstElementChild!.setAttribute('data-chat-node-key', 'source-body'); document.body.append(readonly);
-        assert.equal(demand(), 'ready', 'a legitimate readonly reader does not need a composer'); readonly.remove();
+        assert.equal(demand(), 'ready', 'a legitimate readonly reader does not need a composer');
+        selectedResource = { kind: 'chat', sessionId: 'hapi-remote:invalid' };
+        assert.equal(demand(), 'ready', 'invalid saved addresses cannot wedge passive loading');
+        selectedResource = { kind: 'chat', sessionId: 'hhpi:machine:source:codex:original' };
+        readonly.dataset.hapiPaneOpening = 'ready';
+        assert.equal(demand(), 'ready', 'a discovered host does not block a ready reader');
+        hostPhase = 'pending'; assert.equal(demand(), 'pending');
+        readonly.dataset.hapiPaneBootFailed = 'true'; assert.equal(demand(), 'ready');
+        readonly.remove();
         await prepareOfficialBrowserLibrary();
         let registration: { factory: (require: unknown) => typeof import('@deepseek-ai/dsh-client-locale/client') } | undefined;
         new Function('window', readFileSync(require.resolve('@deepseek-ai/dsh-client-locale/client'), 'utf8'))({ __ModuleLoader__: { load(value: typeof registration) { registration = value; } } });

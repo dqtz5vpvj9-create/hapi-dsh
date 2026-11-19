@@ -61,7 +61,7 @@ function ShareDialog({ ctx, binding, surface, messageId, metadata, target, curre
             const turn = await loadShareTurn({ binding, conversation: ctx.uiConversation.binding(binding), messageId, current, signal: abort.signal });
             await frame(); await frame(); abort.signal.throwIfAborted();
             if (!current()) throw new Error(tr('The original conversation has closed.', '原会话已经关闭。'));
-            const result = await captureShareTurn(surface, turn, abort.signal);
+            const result = await captureShareTurn(surface, turn, abort.signal, ctx.get('sourceWorkspaceTransport')?.fetch);
             abort.signal.throwIfAborted(); setSnapshot(result);
         })().catch(failure => { if (lifetime.current === abort && !dialog.current?.hasAttribute('data-closing')) setError(errorText(failure)); })
             .finally(() => clearTimeout(timeout));

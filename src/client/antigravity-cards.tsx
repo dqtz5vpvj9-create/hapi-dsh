@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AssistantBlock, ConversationMatch, ConversationNodeDefinition } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
 import { Button, MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
-import { isAbsoluteWorkspacePath, sessionFileAddress, workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
+import { isAbsoluteWorkspacePath, fileAddressFor, workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
 import { sourceIsOffline } from '../shared/source-connectivity.ts'
 import { randomId } from './random-id.ts'
+import type { RemotePaneSession } from './remote-reading-session.ts'
+import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { RemoteSourceSession } from './remote-sessions.ts'
 import { sourceMarkdownLabels } from './source-markdown.tsx'
 
@@ -133,7 +135,7 @@ function ArtifactCard({ card, sessionId, ctx, cwd, language }: {
                 try { await navigator.clipboard.writeText(card.path); setError('') }
                 catch { setError(zh ? '复制失败，请手动复制路径。' : 'Copy failed. Copy the path manually.') }
             }}>{zh ? '复制路径' : 'Copy path'}</Button>
-            {insideWorkspace(card.path, cwd) && <Button size="sm" variant="ghost" onClick={() => ctx.sidebarRight.openResourceIn(sessionId, sessionFileAddress(sessionId, card.path))}>
+            {(insideWorkspace(card.path, cwd) || cwd && brainDocument.test(card.path) && !card.path.split(/[/\\]/).includes('..')) && <Button size="sm" variant="ghost" onClick={() => ctx.sidebarRight.openResourceIn(sessionId, fileAddressFor(sessionId, cwd, card.path))}>
                 {zh ? '在侧栏打开' : 'Open in sidebar'}</Button>}
         </div>
         {error && <p role="alert">{error} <code>{card.path}</code></p>}
@@ -157,8 +159,8 @@ function questionAnswer(owner: RemoteSourceSession['metadata'] | undefined, key:
     return answer
 }
 
-function QuestionCard({ card, session, sessionId, questionKey, canSend, zh }: {
-    card: Question; session: RemoteSourceSession | undefined; sessionId: SessionId; questionKey: string; canSend: boolean; zh: boolean
+function QuestionCard({ card, session, sessionId, questionKey, canSend, isCurrent, zh }: {
+    card: Question; session: RemoteSourceSession | undefined; sessionId: SessionId; questionKey: string; canSend: boolean; isCurrent(): boolean; zh: boolean
 }) {
     const [selection, select] = useState<string[]>([]), [reply, setReply] = useState('')
     const owner = session?.metadata
@@ -182,7 +184,7 @@ function QuestionCard({ card, session, sessionId, questionKey, canSend, zh }: {
     const disabled = !canSend || !!submitted
     const send = async (choices: string[]) => {
         const previous = answer?.getSnapshot()
-        if (!session || !canSend || !answer || (previous && !previous.rejected) || !choices.length) return
+        if (!session || !canSend || !isCurrent() || !answer || (previous && !previous.rejected) || !choices.length) return
         answer.set({ choices })
         try {
             const operationId = randomId()
@@ -205,17 +207,51 @@ function QuestionCard({ card, session, sessionId, questionKey, canSend, zh }: {
     </section>
 }
 
+// All turn-tail cards in the pane share the same accepted event array. Index
+// its later turns and user messages once, including on a cold transcript load.
+const settledByWindow = new WeakMap<readonly SessionEventLikeEntry[], ReadonlySet<string>>()
+function settledQuestions(entries: readonly SessionEventLikeEntry[]): ReadonlySet<string> {
+    const prior = settledByWindow.get(entries)
+    if (prior) return prior
+    const settled = new Set<string>()
+    let userSeq = -1, latestTurn = -1
+    for (let i = entries.length - 1; i >= 0; --i) {
+        const { event } = entries[i]!
+        if (event.type === 'user/message') userSeq = Math.max(userSeq, event.seq)
+        const data = event.data
+        if (!record(data) || !('turn' in data) || typeof data.turn !== 'number') continue
+        if (event.seq < userSeq || data.turn < latestTurn) {
+            if (event.type === 'tool/call' && questionTool(event.data.name)) settled.add(event.data.callId)
+            if (event.type === 'assistant/message') for (const block of event.data.message.content) {
+                if (block.type === 'tool-call' && questionTool(block.name)) settled.add(block.id)
+            }
+        }
+        latestTurn = Math.max(latestTurn, data.turn)
+    }
+    settledByWindow.set(entries, settled)
+    return settled
+}
+
 export function AntigravityStepCards({ ctx, sessionId, session, blocks, toolCallId }: {
     ctx: Context; sessionId: SessionId; session?: RemoteSourceSession | undefined; blocks: readonly AssistantBlock[]; toolCallId?: string
 }) {
     const cards = useMemo(() => stepCards(blocks), [blocks])
     const language = useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active)
     const metadata = useSyncExternalStore(session?.metadata.subscribe ?? noUpdates, session?.metadata.getSnapshot ?? noMetadata)
-    const canSend = metadata?.id === sessionId && metadata.capabilities.send && !sourceIsOffline(metadata)
+    const reading = (session as unknown as RemotePaneSession | undefined)?.readingView?.snapshot ?? session?.eventSource
+    const readWindow = (): { entries: readonly SessionEventLikeEntry[]; hasAfter?: boolean } | undefined => reading?.getSnapshot()
+    const subscribe = useCallback((changed: () => void) => reading?.subscribe(changed) ?? (() => {}), [reading])
+    const snapshot = useSyncExternalStore(subscribe, readWindow)
+    const settled = snapshot && settledQuestions(snapshot.entries)
+    const canSend = !snapshot?.hasAfter && metadata?.id === sessionId && metadata.capabilities.send && !sourceIsOffline(metadata)
     return <>{cards.filter(card => toolCallId === undefined || toolCallId === card.callId).map(card => {
         if (card.kind === 'artifact') return <ArtifactCard key={card.path} card={card} ctx={ctx} sessionId={sessionId}
             cwd={metadata?.id === sessionId ? metadata.cwd : undefined} language={language}/>
         const key = JSON.stringify([sessionId, card.callId, card.index, card.question, [...card.options.keys()], card.multi])
-        return <QuestionCard key={key} questionKey={key} card={card} session={session} sessionId={sessionId} canSend={canSend} zh={language.startsWith('zh')}/>
+        return <QuestionCard key={key} questionKey={key} card={card} session={session} sessionId={sessionId} canSend={canSend && !settled?.has(card.callId)} isCurrent={() => {
+            const current = readWindow(), metadata = session?.metadata.getSnapshot()
+            return !!metadata && metadata.id === sessionId && metadata.capabilities.send && !sourceIsOffline(metadata)
+                && (!current || !current.hasAfter && !settledQuestions(current.entries).has(card.callId))
+        }} zh={language.startsWith('zh')}/>
     })}</>
 }

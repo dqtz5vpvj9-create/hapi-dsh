@@ -35,7 +35,7 @@ function metadata(nativeId = 'thread', send = false): SourceSession {
     status: 'idle', activeTurnId: null, capabilities: { send, steer: send, cancel: send, approve: false, files: false }, pendingRequests: [] }
 }
 
-async function fixture(t: TestContext, initial = metadata()) {
+async function fixture(t: TestContext, initial = metadata(), cold = false) {
   const peer = metadata('other-thread', true), ctx = new Context(), index = new SourceEventIndex(':memory:', initial)
   const sent = Promise.withResolvers<void>()
   const writes: SourceOperation[] = [], references: SessionReference[] = []
@@ -54,11 +54,11 @@ async function fixture(t: TestContext, initial = metadata()) {
     create: async () => { throw new Error('Creation is outside this capability regression') },
     resource: async () => { throw new Error('Resource reads are outside this capability regression') },
   }
-  const original = { list: store({ ids: [], byId: {}, phase: 'ready' as const, projectionsBySession: {} }), windowCommit: {},
+  const original = { list: store({ ids: [], byId: {}, phase: 'ready' as const, projectionsBySession: {} }), windowCommit: { readingOccurrences: 1 },
     searchResultLimit: 100, refresh: async () => {}, binding: () => undefined,
     retainInfo: () => store({ referenceCount: 0, retainedBy: {} }) } as unknown as ISessions
   ctx.reflect.provide('remote', { $stream: options => new RemoteStream({ generation: store({} as never) }, options) } as Context['remote'])
-  const sessions = new Sessions(ctx, original, api, { storage: new BrowserStorage(), scope: 'synthetic-source' })
+  const sessions = new Sessions(ctx, original, api, cold ? undefined : { storage: new BrowserStorage(), scope: 'synthetic-source' })
   t.after(async () => {
     for (const reference of references.reverse()) reference.release()
     sessions.dispose()
@@ -199,7 +199,7 @@ test('the official fork and rename entry points use the same exact-source action
   assert.equal(requests.length, 1)
   assert.equal(requests[0]?.params?.threadId, initial.nativeId)
   assert.equal(f.sessions.nativeActions.get(initial.id, 'fork')?.outcome?.targetNativeId, 'confirmed-child')
-  await f.sessions.sourceActions.rename(initial.id as never, 'new native name')
+  assert.equal((await f.face.rename('new native name')).ok, true)
   assert.equal(requests.length, 2)
   assert.equal(requests[1]?.method, 'thread/name/set')
   assert.deepEqual(requests[1]?.params, { threadId: initial.nativeId, name: 'new native name' })
@@ -243,4 +243,30 @@ test('source archive projections follow accepted receipts and permit exact archi
   await f.sessions.sourceActions.archive(initial.id as never, false)
   assert.equal(archived(), false)
   assert.deepEqual(requests, ['thread/archive', 'thread/unarchive'])
+})
+
+
+test('first storage scope attaches to an already open session and overlapping pane references stay independent', async t => {
+  const f = await fixture(t, metadata(), true)
+  const held = f.sessions.openReadingView(f.reference, 'same-pane')!
+  const binding = held.binding
+  t.after(() => held.release())
+  f.sessions.setReadingStorage({ storage: new BrowserStorage(), scope: 'synthetic-source' }, false)
+  assert.equal(f.sessions.ownsBinding(binding), true)
+  assert.equal(f.reference.binding.session, f.face)
+  const remount = f.sessions.openReadingView(f.reference, 'same-pane')!
+  t.after(() => remount.release())
+  assert.notEqual(remount.binding.viewId, binding.viewId)
+  held.release()
+  assert.equal(f.sessions.ownsBinding(remount.binding), true)
+})
+
+test('a closed running pane yields its metadata to the next catalog', async t => {
+  const initial = metadata(), f = await fixture(t, initial)
+  await f.accept({ ...initial, title: 'Active turn', status: 'running', activeTurnId: 'active' })
+  assert.equal(f.face.getSnapshot().running, true)
+  f.reference.release()
+  const idle = { ...initial, title: 'Completed', capabilities: { ...initial.capabilities, send: true } }
+  f.advertise([idle]); await f.sessions.refresh()
+  assert.deepEqual(f.row(), idle)
 })

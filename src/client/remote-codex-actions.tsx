@@ -38,8 +38,8 @@ export function CodexActions({ ctx, session, metadata, zh, onSubpageChange, acti
   }, [session, metadata.connection?.state])
   const disabled = busy || !owner || sourceIsOffline(metadata)
   const intentOf = (kind: NativeActionKind): string => kind === 'plan' ? 'settings' : kind
-  const unresolved = records.filter(record => projectNativeAction([record], record.intent).pending !== null)
-  const blocked = (kind: NativeActionKind, method: string): boolean => disabled || capabilities?.methods[method] !== 'write' || projectNativeAction(records, intentOf(kind)).pending !== null
+  const unresolved = records.filter(record => projectNativeAction([record], record.intent).pending !== undefined)
+  const blocked = (kind: NativeActionKind, method: string): boolean => disabled || capabilities?.methods[method] !== 'write' || projectNativeAction(records, intentOf(kind)).pending !== undefined
   const openFork = (record: NativeActionRecord): void => {
     if (record.phase === 'accepted' && record.outcome?.targetNativeId) pane?.openSession(sourceSessionId({ ...metadata, nativeId: record.outcome.targetNativeId }), { beside: 'horizontal' })
   }

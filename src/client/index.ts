@@ -200,9 +200,9 @@ async function installWorkspace(ctx: Context, workspaceUi: ReturnType<typeof cre
     disposers.push(installNativeComposerAdmission(ctx.sessions, ctx.conversation.blocks, {
         t: ctx.locale.bind('hapiWorkspace'), subscribe: listener => ctx.locale.subscribe(listener),
     }))
+    const tr = (en: string, zh: string): string => ctx.locale.getSnapshot().active.startsWith('zh') ? zh : en
     const prepareWorkspaceDeparture = async (): Promise<void> => {
         const ui = ctx.get('hapiWorkspaceUi')
-        const tr = (en: string, zh: string): string => ctx.locale.getSnapshot().active.startsWith('zh') ? zh : en
         if (!ui) throw new Error(tr('The workspace editors are not ready.', '工作区编辑器尚未就绪。'))
         if (ui.voice.getSnapshot()) throw new Error(tr('Finish the active voice call before leaving the workspace.', '请先结束正在进行的语音通话，再离开工作区。'))
         if (controller.getSnapshot().creation) throw new Error(tr('Finish or close the new-session form before leaving the workspace.', '请先完成或关闭新建会话表单，再离开工作区。'))
@@ -259,10 +259,10 @@ async function installWorkspace(ctx: Context, workspaceUi: ReturnType<typeof cre
             ctx.hapiWorkspaceUi.shareInbox.setScope(scope)
         }, armForReload: () => armOrdinaryReadingForReload(ctx.hapiWorkspaceUi.updates), prepareUpdate: async () => {
         const ui = ctx.get('hapiWorkspaceUi')
-        if (!ui) throw new Error('The workspace editors are not ready.')
-        if (ui.voice.getSnapshot()) throw new Error('Finish the active voice call before updating the workspace.')
-        if (controller.getSnapshot().creation) throw new Error('Finish or close the new-session form before updating the workspace.')
-        if (['loading', 'creating', 'inserting'].includes(ui.shareInbox.getSnapshot().phase)) throw new Error('Wait for the incoming share to finish preparing.')
+        if (!ui) throw new Error(tr('The workspace editors are not ready.', '工作区编辑器尚未就绪。'))
+        if (ui.voice.getSnapshot()) throw new Error(tr('Finish the active voice call before updating the workspace.', '请先结束正在进行的语音通话，再更新工作区。'))
+        if (controller.getSnapshot().creation) throw new Error(tr('Finish or close the new-session form before updating the workspace.', '请先完成或关闭新建会话表单，再更新工作区。'))
+        if (['loading', 'creating', 'inserting'].includes(ui.shareInbox.getSnapshot().phase)) throw new Error(tr('Wait for the incoming share to finish preparing.', '请等待正在接收的分享完成准备。'))
         await ui.updates.checkpoint()
     } }))
     return async () => {

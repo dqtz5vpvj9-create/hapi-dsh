@@ -1,7 +1,7 @@
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
@@ -35,8 +35,8 @@ export function DocumentSelectionButton({ ctx, sessionId, owner, path, version, 
             const access = ctx.hhpiSessions.captureWorkspaceAccess(sessionId), application = ctx.hapiWorkspaceUi.application.getSnapshot()
             access.signal.throwIfAborted(); access.assertCurrent(); lifetime.signal.throwIfAborted()
             const hostId = pane?.hostId ?? ctx.get('sourceWorkspaceTransport')?.hostId ?? 'local'
-            if (access.scope !== owner.scope || owner.binding.target.sessionId !== sessionId || owner.binding.target.hostId !== hostId) throw new Error('This document belongs to an earlier account or source. Reopen it before quoting.')
-            if (!pane || !application) throw new Error('Open this document from its original conversation before adding the selection.')
+            if (access.scope !== owner.scope || owner.binding.target.sessionId !== sessionId || owner.binding.target.hostId !== hostId) throw new Error(zh ? '此文档属于先前的账户或来源，请重新打开后再引用。' : 'This document belongs to an earlier account or source. Reopen it before quoting.')
+            if (!pane || !application) throw new Error(zh ? '请从原会话打开文档后再引用选区。' : 'Open this document from its original conversation before adding the selection.')
             const signal = AbortSignal.any([lifetime.signal, access.signal, application.signal, AbortSignal.timeout(10_000)])
             const paneId = pane.focusConversation()
             await ctx.hapiWorkspaceUi.handoffs.appendText({ hubId: JSON.stringify([application.scope, hostId]), hostId,
@@ -54,12 +54,12 @@ export function DocumentSelectionButton({ ctx, sessionId, owner, path, version, 
         if (!selection || !selection.rangeCount || selection.isCollapsed || !root?.contains(selection.anchorNode) || !root.contains(selection.focusNode)) {
             setMessage(zh ? '先在当前文档中选择文字。' : 'Select text in this document first.'); return
         }
-        const text = selectionQuote(path, selection.toString(), version)
+        const text = selectionQuote(path, selection.toString(), version, zh)
         try {
             const access = ctx.hhpiSessions.captureWorkspaceAccess(sessionId)
             access.signal.throwIfAborted(); access.assertCurrent()
             const hostId = pane?.hostId ?? ctx.get('sourceWorkspaceTransport')?.hostId ?? 'local'
-            if (access.scope !== owner.scope || owner.binding.target.sessionId !== sessionId || owner.binding.target.hostId !== hostId) throw new Error('This document belongs to an earlier account or source. Reopen it before quoting.')
+            if (access.scope !== owner.scope || owner.binding.target.sessionId !== sessionId || owner.binding.target.hostId !== hostId) throw new Error(zh ? '此文档属于先前的账户或来源，请重新打开后再引用。' : 'This document belongs to an earlier account or source. Reopen it before quoting.')
             if (localStorage.getItem(key)) throw new Error(zh ? '此前选区仍未加入草稿，请先重试已保留的选区。' : 'A previous selection is still retained. Retry that saved selection before quoting another.')
             localStorage.setItem(key, text); setPending(text)
             void append(text)
@@ -71,9 +71,10 @@ export function DocumentSelectionButton({ ctx, sessionId, owner, path, version, 
 
 export function installDocumentSelections(ctx: Context): () => void {
     const BoundAction = (props: PropsRuntime<'sidebar.right.tab.document.actions'>) => {
+        const zh = useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active).startsWith('zh')
         const [owner, setOwner] = useState<SourceFileOwner>()
         useEffect(() => { const stop = new AbortController(); void ctx.sourceFiles.resolve(props.sessionId, stop.signal).then(value => { if (!stop.signal.aborted) setOwner(value.owner) }).catch(() => {}); return () => stop.abort() }, [props.sessionId])
-        return owner ? <DocumentSelectionButton ctx={ctx} sessionId={props.sessionId} owner={owner} path={props.absolutePath} zh={ctx.locale.getSnapshot().active.startsWith('zh')}/> : null
+        return owner ? <DocumentSelectionButton ctx={ctx} sessionId={props.sessionId} owner={owner} path={props.absolutePath} zh={zh}/> : null
     }
     const Action = (props: PropsRuntime<'sidebar.right.tab.document.actions'>) => isSourceSessionId(props.sessionId) ? <BoundAction {...props}/> : null
     const stops = [ctx.slots.inject('sidebar.right.tab.document.actions', () => ctx.slots.register({ name: 'sidebar.right.tab.document.actions', id: 'hhpi.document-selection' }, Action))]

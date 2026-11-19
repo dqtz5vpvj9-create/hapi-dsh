@@ -352,7 +352,7 @@ test('offline native sources do not block the same machine’s DSH Agent', async
 test('an unknown native creation remains protected while an unrelated DSH Agent can be selected', async () => {
     const local = sourceHost('unknown-create')
     const result = await local.api.catalog(); if (!result.ok) throw new Error('fixture catalog')
-    vi.mocked(local.api.create).mockRejectedValue(new Error('Synthetic lost acknowledgement'))
+    vi.mocked(local.api.create).mockRejectedValue(Object.assign(new Error('Synthetic lost acknowledgement'), { code: 'gateway/timeout' }))
     await local.creation.start(result.value.sources[0]!, '/original')
     const controller = new WorkspaceController({ sessions: local.sessions, navigation: local.navigation, sourceCreation: local.sourceCreation,
         workspaces: { create: vi.fn() } as never, storageKey: 'unknown-native-other-agent' })

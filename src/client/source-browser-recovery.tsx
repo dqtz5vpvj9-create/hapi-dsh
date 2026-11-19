@@ -4,9 +4,10 @@ import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from './workspace-ui.ts'
 
-const prefixes = ['hapi-dsh:composer-draft:v1:', 'dsh.conversation.', 'hapi-dsh:workspace:v1:',
+const prefixes = ['hapi-dsh:composer-draft:v1:', 'hhpi:composer-draft:v2:', 'dsh.conversation.', 'hapi-dsh:workspace:v1:',
     'hapi.scratchlist.v1.', 'hapi-dsh:schedule:', 'hapi-dsh:note-draft:', 'hapi-dsh:title-draft:']
-const databaseNames = new Set(['hapi-dsh-composer-attachments', 'hapi-dsh-source-document-drafts', 'hapi-dsh-draft-handoffs', 'hapi-dsh-composer-parking', 'hapi-dsh-initial-task', 'hapi-share-transfers'])
+const databaseNames = new Set(['hapi-dsh-composer-attachments', 'hapi-dsh-source-document-drafts', 'hapi-dsh-draft-handoffs', 'hapi-dsh-composer-parking', 'hapi-dsh-initial-task', 'hapi-share-transfers',
+    'hhpi-workspace-document-drafts', 'hhpi-workspace-file-mutations', 'hhpi-operations-v1'])
 const selectedKey = (key: string) => prefixes.some(prefix => key.startsWith(prefix))
     || /^hapi-dsh:host:[^:]+:pane:[^:]+:dsh\.conversation\./u.test(key)
 export interface BrowserRecoverySnapshot {

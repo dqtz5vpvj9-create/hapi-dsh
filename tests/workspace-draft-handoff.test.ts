@@ -125,16 +125,14 @@ test('a retired source graph hides immediately but disposes only after the trans
     await another.stop(true); held(); assert.equal(disposed, 2);
 });
 
-test('Done waits for actual editor durability and retains the backup on a failed checkpoint or concurrent target edit', async () => {
-    const storage = new Memory(), original = endpoint(from, draft('source', 'Keep until durable')), target = endpoint(to, draft('target'));
-    let checkpoint: () => Promise<void> = async () => { throw new Error('Attachment write failed'); };
-    const handoffs = new WorkspaceDraftHandoffs('window', storage, () => checkpoint());
-    handoffs.register(original.api); handoffs.register(target.api); await handoffs.prepare(from, to); await handoffs.transfer(target.current, false);
-    await assert.rejects(handoffs.keepBoth(), /Attachment write/); assert.equal(storage.entry?.record?.status, 'complete');
-    checkpoint = async () => { target.set({ ...target.current, revision: target.current.revision + 1, text: 'Newer input' }); };
-    await assert.rejects(handoffs.keepBoth(), /target draft changed/); assert.equal(storage.entry?.record?.status, 'complete');
-    checkpoint = async () => {};
-    await handoffs.keepBoth(); assert.equal(storage.entry?.record, null); assert.equal(target.current.text, 'Newer input'); handoffs.dispose();
+test('a completed handoff stays closed on reload and Done releases it with the target gone', async () => {
+    const { storage, target, handoffs } = await setup();
+    await handoffs.transfer(target.current, false); handoffs.dispose();
+    const restored = new WorkspaceDraftHandoffs('this-window', storage, async () => { throw new Error('Target unavailable'); });
+    await Promise.resolve();
+    assert.equal(restored.getSnapshot().record?.status, 'complete'); assert.equal(restored.getSnapshot().opened, false);
+    await restored.keepBoth();
+    assert.equal(storage.entry?.record, null); assert.equal(target.current.text, 'Original unsent text'); restored.dispose();
 });
 
 test('public mutation coordinates collapse each semantic reference and command to its actual one-cell span', () => {

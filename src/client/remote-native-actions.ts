@@ -72,7 +72,7 @@ export class NativeActionOwner {
   }
   setStorage(access: SourceStorage | undefined): void {
     if (this.disposed || access?.scope === this.access?.scope && access?.storage === this.access?.storage) return
-    ++this.generation
+    if (this.access || !access || this.generation > 0) ++this.generation
     this.stopRevocation?.()
     this.access = access
     this.ledger = access ? (this.options.createLedger?.(access) ?? new RemoteOperationLedger(access)) : undefined
@@ -132,6 +132,28 @@ export class NativeActionOwner {
     } }
   }
   get(sessionId: string, intent: string): NativeActionRecord | undefined { return this.entries.get(nativeActionKey(sessionId, intent)) }
+  composer(sessionId: string, requestId: string): NativeActionRecord | undefined {
+    const current = this.get(sessionId, `composer:${requestId}`)
+    if (current) return current
+    const legacy = this.get(sessionId, 'composer')
+    return legacy?.request.operationId === requestId ? legacy : undefined
+  }
+  async abandon(sessionId: string, intent: string): Promise<void> {
+    const access = this.access, ledger = this.ledger, assertCurrent = this.captureAuthorization(sessionId)
+    if (!access || !ledger) return
+    const id = nativeActionKey(sessionId, intent), original = this.get(sessionId, intent)
+    if (!original) return
+    const raw = await ledger.transition(id, value => {
+      assertCurrent()
+      if (!value) return null
+      const record = decode(value)
+      return record.request.operationId === original.request.operationId && ['prepared', 'confirming', 'rejected'].includes(record.phase) ? null : value
+    }, value => this.mirror(access, id, value))
+    assertCurrent()
+    if (raw !== null) throw new Error('The native action has already advanced.')
+    ++this.restoreRevision
+    this.entries.delete(id); this.publish()
+  }
   /** Pin account/source authorization while a caller resolves native input before admission. */
   captureAuthorization(sessionId: string): () => void {
     const generation = this.generation, revocation = this.revocations.get(sessionId)
@@ -260,7 +282,21 @@ export class NativeActionOwner {
     if (!access.storage.getItem(key)) {
       let count = 0
       for (let i = 0; i < access.storage.length; i++) if (access.storage.key(i)?.startsWith(prefix)) count++
-      if (count >= 256) throw new Error('The saved native action index is full. Existing actions have been kept; nothing new was sent.')
+      if (count >= 256) {
+        // Retire an old settled composer entry to a payload-free tombstone.
+        // Rechecking that ID after expiry cannot dispatch another native write.
+        const oldest = [...this.entries.values()].filter(row => settled(row) && row.intent.startsWith('composer:'))
+          .sort((a, b) => a.updatedAt - b.updatedAt).find(row => access.storage.getItem(prefix + encodeURIComponent(nativeActionKey(row.sessionId, row.intent))))
+        if (!oldest) throw new Error('The saved native action index is full. Existing actions have been kept; nothing new was sent.')
+        const expired = nativeActionKey(oldest.sessionId, oldest.intent)
+        const expiredKey = prefix + encodeURIComponent(expired)
+        access.storage.removeItem(expiredKey); this.entries.delete(expired)
+        void this.ledger?.transition(expired, value => {
+          if (!value) return null
+          const record = decode(value)
+          return record.request.operationId === oldest.request.operationId && settled(record) ? null : value
+        }, value => { if (!value) access.storage.removeItem(expiredKey) }).catch(() => {})
+      }
     }
     const record = decode(raw)
     access.storage.setItem(key, JSON.stringify({ version: 1, sessionId: record.sessionId, intent: record.intent } satisfies ActionPointer))

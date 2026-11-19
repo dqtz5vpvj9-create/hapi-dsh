@@ -29,6 +29,11 @@ const message = (error: unknown): string => error instanceof Error ? error.messa
   : error && typeof error === 'object' && typeof Reflect.get(error, 'message') === 'string' ? String(Reflect.get(error, 'message'))
     : 'The source did not confirm this file operation.'
 
+function missingUpload(error: unknown): boolean {
+  return (typeof error === 'object' && error !== null && Reflect.get(error, 'code') === 'UPLOAD_NOT_FOUND')
+    || message(error).includes('The original upload is unavailable in this source account.')
+}
+
 /** Paths are source paths; this only compares spelling and never opens a filesystem. */
 export function sourceFileContains(parent: string, path: string): boolean {
   const canonical = (value: string): string => {
@@ -166,7 +171,7 @@ export class SourceFileMutation {
     if (this.disposed || this.busy || !this.owner) return
     await this.load()
     const current = this.entry, request = current?.receipt.request
-    if (!current || request?.action !== 'upload' || !request.uploadId || !this.context.services.uploads) return
+    if (!current || request?.action !== 'upload' || !['pending', 'unknown'].includes(current.receipt.phase)) return
     this.localBusy = true; this.publish({ error: null })
     let acquired = false
     try {
@@ -174,15 +179,28 @@ export class SourceFileMutation {
         acquired = true
         const fresh = await this.journal.read(this.owner!)
         if (this.disposed || fresh?.revision !== current.revision) { if (fresh) this.adopt(fresh); return }
-        await this.settle(current.receipt.operationId, async () => {
-          const status = await this.context.services.uploads!.cancel({ target: this.owner!.binding.target, uploadId: request.uploadId! }, this.access)
-          if (status.state === 'finished') return this.uploadResult(request, current.receipt.operationId, status.result)
-          if (status.state === 'cancelled') return this.cancelledUpload(current.receipt.operationId)
-          throw new Error('The source did not confirm upload cancellation. Its original operation remains unresolved.')
-        })
+        const uploads = this.context.services.uploads
+        if (request.uploadId) {
+          if (!uploads) throw new Error('File upload is not registered on this source.')
+          const status = await uploads.cancel({ target: this.owner!.binding.target, uploadId: request.uploadId }, this.access).catch(error => {
+            if (!missingUpload(error)) throw error
+          })
+          if (status) {
+            await this.settle(current.receipt.operationId, async () => {
+              if (status.state === 'finished') return this.uploadResult(request, current.receipt.operationId, status.result)
+              if (status.state === 'cancelled') return this.cancelledUpload(current.receipt.operationId)
+              throw new Error('The source did not confirm upload cancellation.')
+            })
+            return
+          }
+        }
+        // There is no transfer to cancel. Release local admission without
+        // claiming that the source cancelled or committed the upload.
+        this.adopt(await this.journal.write(this.owner!, fresh.revision, { ...fresh.receipt, phase: 'reviewed', error: null, updatedAt: Date.now() }))
+        this.uploadFile = undefined
       })
       if (!flight.acquired) { this.remoteBusy = true; this.publish({ error: 'Another view or window is still using this source upload.' }) }
-    } catch (error) { this.publish({ storageError: message(error) }) }
+    } catch (error) { this.publish({ error: message(error) }) }
     finally { this.localBusy = false; if (acquired) this.remoteBusy = false; this.publish(); void this.load(true) }
   }
   private async retainUpload(operationId: string, uploadId: string): Promise<void> {
@@ -191,11 +209,14 @@ export class SourceFileMutation {
     this.adopt(await this.journal.write(this.owner!, current.revision, { ...current.receipt,
       request: { ...current.receipt.request, uploadId }, updatedAt: Date.now() }))
   }
+  private samePath(left: string, right: string): boolean {
+    return this.context.owner.binding.pathStyle === 'win32' ? left.replaceAll('\\', '/') === right.replaceAll('\\', '/') : left === right
+  }
   private async transferUpload(request: Extract<Request, { action: 'upload' }>, operationId: string, transfer: WorkspaceUploadTransfer, file: Blob): Promise<Result> {
     const uploads = this.context.services.uploads!
     if (transfer.operationId !== operationId || transfer.target.hostId !== this.context.owner.binding.target.hostId
       || transfer.target.sessionId !== this.context.owner.binding.target.sessionId || transfer.destination.kind !== 'file'
-      || transfer.destination.path !== request.path || transfer.bytes !== request.bytes || transfer.chunkBytes <= 0
+      || !this.samePath(transfer.destination.path, request.path) || transfer.bytes !== request.bytes || transfer.chunkBytes <= 0
       || transfer.receivedBytes < 0 || transfer.receivedBytes > file.size) throw new Error('The source upload does not match this saved file intent.')
     this.publish({ uploadedBytes: transfer.receivedBytes })
     for (let offset = transfer.receivedBytes; offset < file.size;) {
@@ -212,7 +233,7 @@ export class SourceFileMutation {
     if (result.operationId !== operationId) throw new Error('The source returned a receipt for a different upload.')
     if (result.status !== 'applied') return result
     if (result.value.kind !== 'file' || result.value.resource.target.hostId !== this.context.owner.binding.target.hostId
-      || result.value.resource.target.sessionId !== this.context.owner.binding.target.sessionId || result.value.file.absolutePath !== request.path) throw new Error('This upload did not confirm its saved source file destination.')
+      || result.value.resource.target.sessionId !== this.context.owner.binding.target.sessionId || !this.samePath(result.value.file.absolutePath, request.path)) throw new Error('This upload did not confirm its saved source file destination.')
     return { status: 'applied', operationId, value: { ...result.value.file,
       name: request.path.split(/[\\/]/).at(-1) || request.path, type: 'file', bytes: result.value.file.bytes ?? request.bytes } }
   }
@@ -295,10 +316,12 @@ export class SourceFileMutation {
         let result: Result | null | undefined
         if (request.action === 'upload') {
           if (request.uploadId && this.context.services.uploads) {
-            const status = await this.context.services.uploads.status({ target: owner.binding.target, uploadId: request.uploadId }, this.access)
-            if (status.state === 'finished') result = this.uploadResult(request, current.receipt.operationId, status.result)
-            else if (status.state === 'cancelled') result = this.cancelledUpload(current.receipt.operationId)
-            else this.publish({ uploadedBytes: status.transfer.receivedBytes, error: 'This original upload is still staged. Resume it explicitly with the original file; no bytes were sent by inspection.' })
+            const status = await this.context.services.uploads.status({ target: owner.binding.target, uploadId: request.uploadId }, this.access).catch(error => {
+              if (!missingUpload(error)) throw error
+            })
+            if (status?.state === 'finished') result = this.uploadResult(request, current.receipt.operationId, status.result)
+            else if (status?.state === 'cancelled') result = this.cancelledUpload(current.receipt.operationId)
+            else if (status?.state === 'uploading') this.publish({ uploadedBytes: status.transfer.receivedBytes, error: 'This original upload is still staged. Resume it explicitly with the original file; no bytes were sent by inspection.' })
           }
         } else result = await this.context.services.mutations?.receipt(current.receipt.operationId, this.access) as Result | null | undefined
         const paths = 'destination' in request ? [request.path, request.destination] : [request.path]
@@ -349,7 +372,7 @@ export class SourceFileMutation {
       uncertain: receipt?.phase === 'pending' || receipt?.phase === 'unknown', busy: this.busy,
       error: storageError ?? this.actionError ?? receipt?.error ?? null,
       canReview: !this.busy && Boolean(receipt && ['pending', 'unknown'].includes(receipt.phase)
-        && receipt.request.action !== 'upload' && this.reviewRevision === this.entry?.revision && observed?.length),
+        && this.reviewRevision === this.entry?.revision && observed?.length),
       hasUploadFile: this.uploadFile?.operationId === receipt?.operationId && !!this.uploadFile,
       ...patch }
     if (this.disposed) return

@@ -153,7 +153,7 @@ export class AppNotificationHost {
             authorizationSignal: this.lifetime.signal, status: status('native-dsh') });
         for (const source of this.options.sources ?? []) {
             // The former HAPI-backed DSH adapter is being retired. Actual DSH uses its committed event owner above.
-            if (source.engine !== 'codex') continue;
+            if (source.engine === 'dsh') continue;
             this.observer.observeSource({ context, hostId: 'local', source,
                 feed: { attentionEvents: (cursor, signal) => this.options.gateway.attentionEvents(source.id, cursor, this.access(principal), signal) },
                 authorizationSignal: this.lifetime.signal, status: status(source.id) });

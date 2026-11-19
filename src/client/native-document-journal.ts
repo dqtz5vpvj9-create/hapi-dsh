@@ -41,7 +41,7 @@ export class BrowserNativeDocumentJournal implements NativeDocumentJournal {
             request.onsuccess = () => {
                 if (request.result == null) { resolve(null); return; }
                 const decoded = recordSchema.safeParse(request.result);
-                if (decoded.success) resolve(decoded.data); else reject(new Error('The saved source file draft is incompatible. Its original bytes have been retained.'));
+                resolve(decoded.success ? decoded.data : null);
             };
             request.onerror = () => reject(request.error ?? new Error('The source file draft could not be read.'));
         });

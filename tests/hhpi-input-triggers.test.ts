@@ -102,3 +102,19 @@ test('skill and plugin picks keep typed references bound to their own Pane and e
   }
   assert.deepEqual(calls.map(call => [call.method, call.params]), [['skills/list', { cwds: ['/workspace'] }], ['plugin/installed', { cwds: ['/workspace'] }]])
 })
+
+
+test('local trigger errors follow the active locale and native file picks preserve Windows separators', async () => {
+  let chinese = false
+  const api = { async nativeCall() { return { ok: true, value: { status: 'accepted', result: { entries: [{ fileName: 'notes.md' }] } } } } } as unknown as HhpiRemoteApi
+  const sources = codexInputSources(api, () => ({ ...source, cwd: 'C:\\work' }), () => chinese)
+  const claim = await sources[0]!.matchClaim!(session, '/compact', signal)
+  assert.ok(claim)
+  assert.match((await claim.submit('', {} as Context, [])).text ?? '', /native action service/i)
+  chinese = true
+  assert.match((await claim.submit('', {} as Context, [])).text ?? '', /原生操作服务/)
+  const skill = sources.find(row => row.name === 'codex-skills')!
+  await assert.rejects(Promise.resolve().then(() => skill.codec!.serialize('missing', signal)), /引用所属的会话/)
+  const rows = await sources[1]!.candidates(session, { query: '', position: 'inline', drilled: false, signal })
+  assert.equal(rows[0]?.value, 'C:\\work\\notes.md')
+})

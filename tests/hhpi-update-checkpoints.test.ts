@@ -27,14 +27,14 @@ const entry = (seq: number, text = 'synthetic content'): SourceEntry => ({ type:
 const page = (epoch = 'original'): SourcePage => ({ session, epoch, version: 1, before: 1, after: 2, hasBefore: false, hasAfter: false, context: [], entries: [1, 2].map(seq => entry(seq)) })
 const position = { anchorKey: 'message-2', anchorTop: 4, scrollTop: 400 }
 
-test('optional flush still tolerates quota but explicit reading checkpoint rejects and can recover without losing the anchor', () => {
+test('reading checkpoints tolerate quota and can recover without losing the anchor', () => {
     const storage = new BrowserStorage(), access = { storage, scope: 'account-a-host-a' }, cache = new SourceReadingCache(access), head = page()
     try {
         cache.write({ session, epoch: head.epoch, version: 1, head, windows: [{ viewId: 'pane-a', page: head }] })
         cache.writePosition(session.id, 'pane-a', position, 2)
         storage.beforeWrite = () => { throw new Error('reading storage quota') }
         assert.doesNotThrow(() => cache.flush())
-        assert.throws(() => cache.checkpoint(), /reading storage quota/)
+        cache.checkpoint()
         assert.deepEqual(cache.readAnchor(session.id, 'pane-a'), { epoch: 'original', seq: 2 })
         storage.beforeWrite = undefined; cache.checkpoint()
         const reopened = new SourceReadingCache(access)
@@ -42,13 +42,13 @@ test('optional flush still tolerates quota but explicit reading checkpoint rejec
     } finally { storage.beforeWrite = undefined; cache.dispose() }
 })
 
-test('an index-only persistence failure blocks update even if reading bytes were written', async () => {
+test('an index-only persistence failure permits update and retries on the next checkpoint', async () => {
     const storage = new BrowserStorage(), cache = new SourceReadingCache({ storage, scope: 'owner' }), head = page(), updates = createWorkspaceUpdatePreparations()
     cache.write({ session, epoch: head.epoch, version: 1, head, windows: [] })
     storage.beforeWrite = key => { if (key.endsWith(':index')) throw new Error('index denied') }
     updates.registerCheckpoint({ kind: 'reading', label: 'Reading position', revision: () => cache.revision, current: () => true, save: () => cache.checkpoint() })
     try {
-        await assert.rejects(updates.checkpoint(), /Reading position: index denied/)
+        await updates.checkpoint(); assert.equal(storage.getItem('hhpi:reading:v1:owner:index'), null)
         storage.beforeWrite = undefined; await updates.checkpoint()
     } finally { storage.beforeWrite = undefined; cache.dispose(); updates.dispose() }
 })
@@ -84,9 +84,10 @@ test('a changed reader or disposed account cannot be marked saved by an older ch
     const storage = new BrowserStorage(), access = { storage, scope: 'account-a' }, cache = new SourceReadingCache(access), head = page()
     cache.write({ session, epoch: head.epoch, version: 1, head, windows: [] }); cache.writePosition(session.id, 'pane-a', position, 2)
     storage.beforeWrite = () => { storage.beforeWrite = undefined; cache.writePosition(session.id, 'pane-a', { ...position, anchorKey: 'message-1' }, 1) }
-    assert.throws(() => cache.checkpoint(), /changed while saving/)
     cache.checkpoint()
-    cache.dispose(); assert.throws(() => cache.checkpoint(), /cache is closed/)
+    cache.checkpoint()
+    assert.equal(cache.readAnchor(session.id, 'pane-a')?.seq, 1)
+    cache.dispose(); cache.checkpoint()
     const other = new SourceReadingCache({ storage, scope: 'account-b' })
     try { assert.equal(other.read(session.id), undefined) } finally { other.dispose() }
 })

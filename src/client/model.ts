@@ -310,8 +310,7 @@ export class WorkspaceStore {
 
     /** Remove vacant layout leaves without touching retained conversations or resources. */
     pruneEmptyPanes(): void {
-        const occupied = this.state.windows.some(window => panes(window.root).some(pane => pane.resource.kind !== 'empty'))
-        const keep = occupied ? null : this.focusedPane().id
+        const keep = this.focusedPane().id
         let changed = false
         const windows: WorkspaceWindow[] = []
         const focused: Record<string, string> = {}, zoomed: Record<string, boolean> = {}

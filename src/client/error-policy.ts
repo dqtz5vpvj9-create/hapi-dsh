@@ -10,7 +10,7 @@
 export type ClientErrorKind = 'cancel' | 'transient' | 'auth' | 'operation'
 
 const CANCELLED = /was (aborted|cancelled)|gateway\/cancelled|abort(ed)?\b/i
-const AUTH = /\b401\b|\b403\b|unauthori[sz]ed|forbidden|token|credential|auth/i
+const AUTH = /\b(?:401|403|unauthori[sz]ed|forbidden|credentials?|auth(?:entication|ori[sz]ation)?|(?:invalid|expired|missing|access|refresh|bearer) token|token (?:expired|invalid|required))\b/i
 const TRANSIENT = /disconnect|connect(ion)? (failed|lost)|network|fetch failed|transport failure|HTTP\s+5\d\d\b|ECONN|socket|reconnect|timed? ?out|timeout/i
 
 /**
@@ -48,26 +48,35 @@ export function catalogFailureText(error: unknown, language: string): string {
 /** HAPI keeps a reconnect banner off screen for this long before showing it. */
 export const TRANSIENT_NOTICE_DELAY_MS = 4_000
 
+/** Remove gateway method wrappers while retaining the backend's explanation. */
+export function cleanPaneFailureError(error: unknown): string {
+    const message = typeof error === 'string' ? error : error && typeof error === 'object' ? Reflect.get(error, 'message') : undefined
+    if (typeof message !== 'string') return ''
+    return message.trim().replace(/^(?:client api:\s*(?:[\w/-]+ failed:\s*)?|(?:hapi|hhpi)\/[\w/-]+(?:\s+failed)?\s*:\s*)+/i, '').trim()
+}
+
+export const missingSourceOwner = /No registered source owns this session identity/i
+
 /** A user-facing message without internal Remote endpoint names. */
-export function noticeText(error: unknown): string {
-    const message = error instanceof Error ? error.message : String(error)
-    // The gateway prefixes every failure with its internal endpoint. Strip the
-    // whole "client api: …" segment before any user sees it.
-    const stripped = message
-        .replace(/^\s*client api:\s*.*?(?::\s*)?/i, '')
-        .replace(/^hapi\/[A-Za-z]+\s*(failed|was (aborted|cancelled))?:?\s*/i, '')
-        .trim()
-    if (/The paired source Runner is unavailable/i.test(stripped)) return '远端节点当前离线或连接已断开，请稍后重试。'
-    if (/Source reader failed:\s*TARGET_UNAVAILABLE|The native transcript is unavailable/i.test(stripped))
-        return '无法读取会话历史，该会话可能尚未生成记录或远端已离线。'
-    if (/This source no longer permits sending/i.test(stripped)) return '当前会话暂时无法发送消息，已为你保留草稿。'
-    if (/The saved-message queue is full/i.test(stripped)) return '待发送队列已满，已为你保留草稿。'
-    if (/original remote Host is unavailable/i.test(message)) return '远程节点当前离线，请检查机器连接状态。'
-    if (/HISTORY_INCOMPLETE|not completed this record/i.test(message)) return '会话记录仍在写入中，请稍候刷新。'
-    if (/HISTORY_UNAVAILABLE|TARGET_UNAVAILABLE/i.test(message)) return '当前会话记录暂不可用，请稍后重试。'
-    if (/transport failure for|\/api\/|HTTP\s+\d{3}\b/i.test(message)) return classifyClientError(error) === 'auth'
-        ? '连接认证失败，请检查登录或访问权限。' : '连接暂时不可用，请稍后重试。'
-    if (!stripped || /^(failed|failed to fetch)\.?$/i.test(stripped)) return '连接中断，正在重连…'
+export function noticeText(error: unknown, language = 'zh'): string {
+    const chinese = language.startsWith('zh')
+    const stripped = cleanPaneFailureError(error)
+    if (/Invalid remote conversation address|^URI malformed$/i.test(stripped)) return chinese ? '会话地址无效，请从侧边栏重新打开。' : 'Invalid conversation address. Reopen it from the sidebar.'
+    if (missingSourceOwner.test(stripped)) return chinese ? '当前节点未注册该会话所属的数据源，请等待原机器连接或从侧边栏重新打开。' : 'This host has no registered source for the conversation. Reconnect its original machine or reopen it from the sidebar.'
+    if (/The paired source Runner is unavailable/i.test(stripped)) return chinese ? '远端节点当前离线或连接已断开，请稍后重试。' : 'The source runner is offline or disconnected. Retry when it reconnects.'
+    if (/^Source reader failed:\s*TARGET_UNAVAILABLE\.?$/i.test(stripped)) return chinese ? '远端节点或会话暂时不可用，请点击重试。' : 'The source machine or conversation is temporarily unavailable. Retry opening it.'
+    if (/The native transcript is unavailable/i.test(stripped))
+        return chinese ? '无法读取会话历史，该会话可能尚未生成记录或远端已离线。' : 'The conversation history is unavailable. The transcript may be empty or the source offline.'
+    if (/This source no longer permits sending/i.test(stripped)) return chinese ? '当前会话暂时无法发送消息，已为你保留草稿。' : 'Sending is unavailable. Your draft has been saved.'
+    if (/The saved-message queue is full/i.test(stripped)) return chinese ? '待发送队列已满，已为你保留草稿。' : 'The send queue is full. Your draft has been saved.'
+    if (/original remote Host is unavailable/i.test(stripped)) return chinese ? '远程节点当前离线，请检查机器连接状态。' : 'The remote host is offline. Check its connection.'
+    if (/HISTORY_INCOMPLETE|not completed this record/i.test(stripped)) return chinese ? '会话记录仍在写入中，请稍候刷新。' : 'The conversation history is still being written. Refresh shortly.'
+    if (/^(?:Source reader failed:\s*)?(?:HISTORY_UNAVAILABLE|TARGET_UNAVAILABLE)\.?$/i.test(stripped)) return chinese ? '当前会话记录暂不可用，请稍后重试。' : 'The conversation history is temporarily unavailable. Retry shortly.'
+    if (/\((?:TARGET_UNAVAILABLE|HISTORY_UNAVAILABLE)\)$/.test(stripped)) return stripped
+    if (/transport failure for|\/api\/|HTTP\s+\d{3}\b/i.test(stripped)) return classifyClientError(error) === 'auth'
+        ? (chinese ? '连接认证失败，请检查登录或访问权限。' : 'Authentication failed. Check your sign-in and access permissions.')
+        : (chinese ? '连接暂时不可用，请稍后重试。' : 'The connection is temporarily unavailable. Retry shortly.')
+    if (!stripped || /^(failed|failed to fetch)\.?$/i.test(stripped)) return chinese ? '连接中断，正在重连…' : 'Connection interrupted. Reconnecting…'
     return stripped
 }
 
@@ -101,14 +110,14 @@ export class NoticeGate {
             if (this.timer !== undefined) return
             this.timer = setTimeout(() => {
                 this.timer = undefined
-                this.shown = noticeText(error)
+                this.shown = noticeText(error, globalThis.document?.documentElement.lang || 'zh')
                 this.publish(this.shown)
             }, TRANSIENT_NOTICE_DELAY_MS)
             return
         }
         // A real auth or operation failure replaces any pending transient notice.
         this.recovered()
-        this.shown = noticeText(error)
+        this.shown = noticeText(error, globalThis.document?.documentElement.lang || 'zh')
         this.publish(this.shown)
     }
 

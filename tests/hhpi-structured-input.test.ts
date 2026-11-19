@@ -52,35 +52,35 @@ test('lost acknowledgement survives owner restart with image bytes in the transa
   restored.setStorage({ storage: f.storage, scope: 'structured' }); await restored.restore()
   t.after(() => restored.dispose())
   assert.equal(f.calls.length, 1); assert.equal(f.receipts.length, 0, 'restore must never send or reconcile by itself')
-  assert.deepEqual(restored.get(metadata.id, 'composer')?.request, before)
-  await submitRemoteStructuredInput({ ...f.owner, nativeActions: restored }, metadata, parts, 'queue', 'new-composer-attempt', async () => [])
-  assert.equal(f.calls.length, 1); assert.deepEqual(f.receipts, [before]); assert.equal(restored.get(metadata.id, 'composer')?.phase, 'accepted')
+  assert.deepEqual(restored.get(metadata.id, 'composer:original-id')?.request, before)
+  await submitRemoteStructuredInput({ ...f.owner, nativeActions: restored }, metadata, parts, 'queue', 'original-id', async () => [])
+  assert.equal(f.calls.length, 1); assert.deepEqual(f.receipts, [before]); assert.equal(restored.get(metadata.id, 'composer:original-id')?.phase, 'accepted')
 })
 
 test('a changed draft cannot replace uncertain native input, even when source metadata looks equal', async t => {
   const f = fixture(t, async () => ({ status: 'indeterminate', message: 'uncertain' }))
   await assert.rejects(submitRemoteStructuredInput(f.owner, metadata, content(), 'queue', 'original', async () => []), /uncertain/)
   const changed = content(); changed[0] = { type: 'text', text: 'Different instructions ' }
-  await assert.rejects(submitRemoteStructuredInput(f.owner, { ...metadata }, changed, 'queue', 'replacement', async () => []), /original result/)
-  assert.equal(f.calls.length, 1); assert.equal(f.receipts.length, 0); assert.equal(f.actions.get(metadata.id, 'composer')?.phase, 'confirming')
+  await assert.rejects(submitRemoteStructuredInput(f.owner, { ...metadata }, changed, 'queue', 'original', async () => []), /original result/)
+  assert.equal(f.calls.length, 1); assert.equal(f.receipts.length, 0); assert.equal(f.actions.get(metadata.id, 'composer:original')?.phase, 'confirming')
 })
 
 test('upload resolution failure or source revocation during resolution never dispatches the native write', async t => {
   const f = fixture(t), parts = [...content(), { type: 'file' as const, receiptId: '00000000-0000-4000-8000-000000000002' as never }]
   await assert.rejects(submitRemoteStructuredInput(f.owner, metadata, parts, 'queue', 'unresolved', async () => { throw new Error('receipt belongs to another session') }), /another session/)
-  assert.equal(f.calls.length, 0); assert.equal(f.actions.get(metadata.id, 'composer'), undefined)
+  assert.equal(f.calls.length, 0); assert.equal(f.actions.get(metadata.id, 'composer:unresolved'), undefined)
   const waiting = Promise.withResolvers<NativeComposerInput[]>(), entered = Promise.withResolvers<void>()
   const pending = submitRemoteStructuredInput(f.owner, metadata, parts, 'queue', 'revoked', async () => { entered.resolve(); return waiting.promise })
   await entered.promise; await f.actions.revokeSession(metadata.id); waiting.resolve([{ type: 'localImage', path: '/old/path' }])
   await assert.rejects(pending, /revoked/)
-  assert.equal(f.calls.length, 0); assert.equal(f.actions.get(metadata.id, 'composer'), undefined)
+  assert.equal(f.calls.length, 0); assert.equal(f.actions.get(metadata.id, 'composer:revoked'), undefined)
 })
 
 test('native steering keeps the exact active turn and refuses a different delivery intent after uncertainty', async t => {
   const f = fixture(t, async () => ({ status: 'indeterminate', message: 'uncertain' }))
   await assert.rejects(submitRemoteStructuredInput(f.owner, metadata, content(), 'steer', 'steer-1', async () => []), /uncertain/)
   assert.equal(f.calls[0]?.method, 'turn/steer'); assert.equal(f.calls[0]?.params?.expectedTurnId, 'exact-turn')
-  await assert.rejects(submitRemoteStructuredInput(f.owner, metadata, content(), 'queue', 'queue-1', async () => []), /different delivery mode/)
+  await assert.rejects(submitRemoteStructuredInput(f.owner, metadata, content(), 'queue', 'steer-1', async () => []), /different delivery mode/)
   assert.equal(f.calls.length, 1)
 })
 
@@ -91,5 +91,42 @@ test('an account switch during upload resolution cannot admit the old draft into
   f.actions.setStorage({ storage: f.storage, scope: 'another-account' })
   gate.resolve([])
   await assert.rejects(pending, /scope changed/)
-  assert.equal(f.calls.length, 0); assert.equal(f.actions.get(metadata.id, 'composer'), undefined)
+  assert.equal(f.calls.length, 0); assert.equal(f.actions.get(metadata.id, 'composer:old-account'), undefined)
+})
+
+
+test('identical sends retain independent composer identities and can dismiss one uncertain action', async t => {
+  const f = fixture(t, async () => ({ status: 'indeterminate', message: 'uncertain' }))
+  await Promise.all(['first', 'second'].map(id => assert.rejects(submitRemoteStructuredInput(f.owner, metadata,
+    [{ type: 'text', text: 'continue' }], 'queue', id, async () => []), /uncertain/)))
+  assert.deepEqual(new Set(f.calls.map(call => call.operationId)), new Set(['first', 'second']))
+  await f.actions.abandon(metadata.id, 'composer:first')
+  await f.actions.restore()
+  assert.equal(f.actions.composer(metadata.id, 'first'), undefined)
+  assert.equal(f.actions.composer(metadata.id, 'second')?.phase, 'confirming')
+  await assert.rejects(submitRemoteStructuredInput(f.owner, metadata, [{ type: 'text', text: 'continue' }], 'queue', 'first', async () => []), /revoked/)
+  assert.equal(f.calls.length, 2)
+})
+
+test('restored singleton composer records apply only to their original request ID', async t => {
+  const f = fixture(t, async () => ({ status: 'indeterminate', message: 'uncertain' }))
+  const part = { type: 'text' as const, text: 'ok' }
+  const request = { sourceId: metadata.sourceId, method: 'thread/queue/add', operationId: 'legacy',
+    params: { threadId: metadata.nativeId, clientUserMessageId: 'legacy', input: [{ ...part, text_elements: [] }] } }
+  await f.actions.submit({ sessionId: metadata.id, kind: 'queue', intent: 'composer', request })
+  await submitRemoteStructuredInput(f.owner, metadata, [part], 'queue', 'legacy', async () => [])
+  await assert.rejects(submitRemoteStructuredInput(f.owner, metadata, [part], 'queue', 'separate', async () => []), /uncertain/)
+  assert.deepEqual(f.calls.map(call => call.operationId), ['legacy', 'separate'])
+  assert.deepEqual(f.receipts, [request])
+})
+
+test('settled composer history makes room at the index limit while expired identities cannot send again', async t => {
+  const f = fixture(t)
+  const submit = (id: number) => f.actions.submit({ sessionId: metadata.id, intent: `composer:${id}`, kind: 'queue',
+    request: { sourceId: metadata.sourceId, method: 'thread/queue/add', operationId: String(id),
+      params: { threadId: metadata.nativeId, clientUserMessageId: String(id), input: [{ type: 'text', text: 'continue', text_elements: [] }] } } })
+  for (let id = 0; id <= 256; ++id) await submit(id)
+  assert.equal(f.storage.length, 256)
+  await assert.rejects(submit(0), /revoked/)
+  assert.equal(f.calls.length, 257)
 })

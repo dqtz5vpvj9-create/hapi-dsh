@@ -35,7 +35,7 @@ test('free answers keep exact question IDs and an old card cannot answer a chang
   expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue('')
   await user.type(screen.getByRole('textbox', { name: 'Reply' }), 'Fresh answer')
   await user.click(screen.getByRole('button', { name: 'Submit answers' }))
-  await waitFor(() => expect(session.operate).toHaveBeenCalledWith(expect.objectContaining({ requestId: 'new-question', response: { answers: { 'free-id': { answers: ['Fresh answer'] } } } })))
+  await waitFor(() => expect(session.operate).toHaveBeenCalledWith(expect.objectContaining({ requestId: 'new-question', response: { answers: { 'free-id': { answers: ['user_note: Fresh answer'] } } } })))
 })
 
 test('an uncertain structured answer checks its original payload and never offers a replacement answer', async () => {
@@ -43,7 +43,7 @@ test('an uncertain structured answer checks its original payload and never offer
   render(<SourceNativeQuestion session={{ sessionId: 'hhpi:a:b:codex:thread', operate }} request={request} zh={false}/> )
   await user.click(screen.getByRole('radio', { name: /Second/ }))
   await user.click(screen.getByRole('button', { name: 'Submit answers' }))
-  await screen.findByText('Awaiting original answer')
+  expect(await screen.findByRole('status')).toHaveTextContent('Waiting for native confirmation')
   expect(screen.getByRole('radio', { name: /First/ })).toBeDisabled()
   await user.click(screen.getByRole('button', { name: 'Check original answer' }))
   await waitFor(() => expect(operate).toHaveBeenCalledTimes(2))
@@ -85,4 +85,21 @@ test('a replacement MCP form clears an old field even when the native request ID
   view.rerender(<SourceNativeQuestion session={session} request={{ ...form, params: { ...form.params, message: 'Replacement service question' } }} zh={false}/> )
   expect(screen.getByRole('textbox', { name: 'Answer' })).toHaveValue('')
   expect(session.operate).not.toHaveBeenCalled()
+})
+
+test('native multi-select, optional unanswered fields, and free-text Other preserve the source answer shape', async () => {
+  const user = userEvent.setup(), operate = vi.fn(async (_request: SourceOperation) => ({
+    sessionId: 'hhpi:a:b:codex:thread', operationId: 'answer', status: 'accepted' as const, message: 'Source accepted'
+  }))
+  const session = { sessionId: 'hhpi:a:b:codex:thread', operate }
+  const questions = [{ id: 'multi', question: 'Choose platforms', multiple: true, options: [{ label: 'Linux' }, { label: 'macOS' }] },
+    { id: 'optional', question: 'Extra notes', required: false }, { id: 'choice', question: 'Choose color', header: 'Specify color', isOther: true, options: [{ label: 'Red' }] }]
+  render(<SourceNativeQuestion session={session} request={{ ...request, params: { questions } }} zh/>)
+  await user.click(screen.getByRole('checkbox', { name: 'Linux' }))
+  await user.click(screen.getByRole('checkbox', { name: 'macOS' }))
+  await user.type(screen.getByRole('textbox', { name: 'Specify color' }), 'blue')
+  await user.click(screen.getByRole('button', { name: '提交回答' }))
+  expect(operate.mock.calls[0]?.[0].response).toEqual({ answers: { multi: { answers: ['Linux', 'macOS'] },
+    optional: { answers: [] }, choice: { answers: ['None of the above', 'user_note: blue'] } } })
+  expect(await screen.findByRole('status')).toHaveTextContent('源端已收到回答')
 })

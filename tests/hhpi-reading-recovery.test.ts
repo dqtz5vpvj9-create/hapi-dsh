@@ -1,6 +1,8 @@
 /** Real history owner/feed recovery; only authenticated source IO is controlled. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { RemoteStreamCarrierError } from '@deepseek-ai/dsh-api-gateway/client'
+import { recoverableSourceRead } from '../src/client/remote-read-recovery.ts'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { MessageId } from '@deepseek-ai/dsh-llm'
 import { SessionSeq } from '@deepseek-ai/dsh-session'
@@ -55,13 +57,15 @@ test('closing the final pending opener cancels recovery without cancelling a sur
   assert.equal(reads, 2, 'no opener remains to own another source read')
 })
 
-test('a temporary domain failure resumes live updates from the accepted source cursor', async t => {
+test('a wrapped gateway carrier failure resumes live updates from the accepted source cursor', async t => {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const requests: SourceChangesRequest[] = [], update = Promise.withResolvers<void>()
   const transport: RemoteHistoryTransport = { read: async () => page(),
     async *changes(request, signal) {
       requests.push(request)
-      if (requests.length === 1) throw unavailable()
+      if (requests.length === 1) throw new RemoteError('gateway/internal', 'HHPI source updates ended unexpectedly', {}, {
+        cause: new RemoteStreamCarrierError('socket closed'),
+      })
       await update.promise
       if (signal?.aborted) return
       yield { session, epoch: 'epoch', base: 1, version: 2, reset: false, upserts: [entry(2)], removed: [] }
@@ -108,10 +112,12 @@ test('an unavailable foreground source exits its RPC budget and an explicit retr
   let online = false
   const owner = new RemoteSourceHistory(session.id, { read: async () => { if (!online) throw unavailable(); return page() }, changes: idle })
   t.after(() => owner.dispose())
-  const failed = assert.rejects(owner.prepare(), { code: 'TARGET_UNAVAILABLE', message: /within 30 seconds/ })
+  const failed = assert.rejects(owner.prepare(), error => error instanceof RemoteError && error.details?.sourceCode === 'TARGET_UNAVAILABLE' && error.message.includes('Source temporarily unavailable'))
   await turn(); t.mock.timers.tick(30_000); await failed
+  assert.ok(owner.openError instanceof RemoteError)
   online = true
   assert.equal((await owner.openView('retry', budget)).initial.entries[0]?.event.seq, 1)
+  assert.equal(owner.openError, undefined)
 })
 
 test('a source read that ignores cancellation cannot keep a foreground opener pending forever', async t => {
@@ -145,13 +151,14 @@ test('same-epoch replay expiry revalidates the whole retained interval without j
       const start = request.after !== undefined ? request.after + 1 : request.before !== undefined ? request.before - 160 : 840
       if (gap) revalidated.resolve()
       const entries = Array.from({ length: request.limit ?? 160 }, (_, offset) => entry(start + offset)).filter(value => !gap || value.event.seq !== 700)
-      return { session, epoch: 'epoch', version, entries, before: start, after: entries.at(-1)!.event.seq, hasBefore: true, hasAfter: request.after !== undefined, context: [] }
+      return { session, epoch: 'epoch', version, entries, before: start, after: entries.at(-1)!.event.seq, hasBefore: true, hasAfter: request.around !== undefined || request.after !== undefined, context: [] }
     },
     async *changes(request, signal) { yield await reset.promise; yield* idle(request, signal) },
   })
   t.after(() => owner.dispose())
-  const feed = await owner.openView('pane', budget)
+  const feed = await owner.openView('pane', budget, undefined, 'pane', { kind: 'around', seq: 920 })
   const older = await feed.read({ kind: 'before', cursor: feed.initial.before! }, budget, new AbortController().signal)
+  assert.equal(older.hasAfter, true)
   feed.publication!.accept(older.version)
   version = 2; gap = true
   const abort = new AbortController(), stream = feed.changes(older.version, abort.signal)[Symbol.asyncIterator](), next = stream.next()
@@ -217,4 +224,131 @@ test('retained-range recovery extends the live revision already published during
   assert.equal(appended.snapshot!.entries[0], revised)
   assert.equal(reads, 2, 'one retained-range read recovers without another latest read or reconnect')
   abort.abort(); await stream.return?.()
+})
+
+test('carrier and transient gateway failures retry while explicit access denials stay terminal', () => {
+  const carrier = new RemoteStreamCarrierError('socket closed')
+  for (const error of [carrier, new Error('wrapped', { cause: carrier }), new Error('stream mux closed'),
+    new Error('remote stream interrupted'), ...['HISTORY_UNAVAILABLE', 'gateway/unavailable', 'gateway/timeout'].map(code => Object.assign(new Error(), { code }))]) {
+    assert.equal(recoverableSourceRead(error), true)
+  }
+  assert.equal(recoverableSourceRead(Object.assign(new Error('remote stream denied'), { code: 'remote-access/denied' })), false)
+})
+
+test('an inactive reader resumes after full snapshots exhaust the replay byte budget', async t => {
+  const resume = Promise.withResolvers<void>(), drained = Promise.withResolvers<void>()
+  const initial = entry(1, 'x'.repeat(2 * 1024 * 1024))
+  const owner = new RemoteSourceHistory(session.id, { read: async () => ({ ...page(), entries: [initial] }),
+    async *changes(request, signal) {
+      await resume.promise
+      for (let version = 2; version <= 24; ++version) {
+        yield { session, epoch: 'epoch', base: version - 1, version, reset: false, upserts: [entry(version)], removed: [] }
+      }
+      drained.resolve(); yield* idle(request, signal)
+    } })
+  t.after(() => owner.dispose())
+  const feed = await owner.openView('background', budget), signal = new AbortController().signal
+  feed.publication!.accept(feed.initial.version)
+  resume.resolve(); await drained.promise
+  const stream = feed.changes(feed.initial.version, signal)[Symbol.asyncIterator]()
+  let current = feed.initial.version, tail = 1
+  while (tail < 24) {
+    const delta = (await stream.next()).value!
+    assert.equal(delta.base, current)
+    if (tail === 1) assert.equal(delta.changes[0]!.kind, 'replace')
+    feed.publication!.accept(delta.version)
+    tail = delta.snapshot!.entries.at(-1)!.event.seq; current = delta.version
+  }
+  await stream.return?.()
+})
+
+test('discarded same-epoch navigation yields a publishable restored window', async t => {
+  const owner = new RemoteSourceHistory(session.id, { read: async request => page(request.around ?? 1), changes: idle })
+  t.after(() => owner.dispose())
+  const feed = await owner.openView('pane', budget), signal = new AbortController().signal
+  feed.publication!.accept(feed.initial.version)
+  const moved = await feed.read({ kind: 'around', target: { key: 'later', seq: SessionSeq(4) } }, budget, signal)
+  feed.publication!.discard(moved.version)
+  const stream = feed.changes(moved.version, signal)[Symbol.asyncIterator]()
+  const restored = (await stream.next()).value!
+  assert.equal(restored.base, moved.version)
+  assert.deepEqual(restored.snapshot!.entries, feed.initial.entries)
+  feed.publication!.accept(restored.version)
+  await stream.return?.()
+})
+
+test('return to latest reads the source even if its original opening page is still cached', async t => {
+  let reads = 0
+  const owner = new RemoteSourceHistory(session.id, { read: async request => {
+    ++reads
+    if (request.around !== undefined) return { ...page(), hasAfter: true }
+    return page(reads)
+  }, changes: idle })
+  t.after(() => owner.dispose())
+  const feed = await owner.openView('pane', budget), signal = new AbortController().signal
+  await feed.read({ kind: 'around', target: { key: 'old', seq: SessionSeq(1) } }, budget, signal)
+  const latest = await feed.read({ kind: 'latest' }, budget, signal)
+  assert.equal(latest.entries.at(-1)?.event.seq, 3)
+})
+
+test('a long turn keeps a sparse dependency header while trimming its contiguous body', async t => {
+  const header = { type: 'event', event: { type: 'turn/start', seq: 1, time: 0, data: { turn: 1 } } } as SourceEntry
+  const owner = new RemoteSourceHistory(session.id, { read: async request => {
+    const seqs = request.after === undefined ? [200, 201] : [202, 203]
+    return { ...page(), entries: [header, ...seqs.map(seq => entry(seq))], context: [1],
+      before: seqs[0]!, after: seqs[1]!, hasBefore: true, hasAfter: request.after === undefined }
+  }, changes: idle }, { events: 4, bytes: 2048 })
+  t.after(() => owner.dispose())
+  const feed = await owner.openView('pane', budget)
+  const snapshot = await feed.read({ kind: 'after', cursor: feed.initial.after! }, budget, new AbortController().signal)
+  assert.deepEqual(snapshot.entries.map(row => row.event.seq), [1, 201, 202, 203])
+  assert.deepEqual(JSON.parse(snapshot.before!), ['epoch', 201])
+  feed.publication!.accept(snapshot.version)
+})
+
+test('a popped same-epoch candidate remains publishable while background recovery reads', async t => {
+  const update = Promise.withResolvers<void>(), reset = Promise.withResolvers<void>()
+  const recovering = Promise.withResolvers<void>(), release = Promise.withResolvers<void>()
+  const owner = new RemoteSourceHistory(session.id, {
+    read: async request => {
+      if (request.after === undefined) return page()
+      recovering.resolve(); await release.promise
+      return { ...page(3), entries: [entry(1), entry(2)], before: 1, after: 2 }
+    },
+    async *changes(request, signal) {
+      await update.promise
+      yield { session, epoch: 'epoch', base: 1, version: 2, reset: false, upserts: [entry(2)], removed: [] }
+      await reset.promise
+      yield { session, epoch: 'epoch', base: 2, version: 3, reset: true, upserts: [], removed: [] }
+      yield* idle(request, signal)
+    },
+  })
+  t.after(() => { owner.dispose(); release.resolve() })
+  const feed = await owner.openView('pane', budget)
+  feed.publication!.accept(feed.initial.version)
+  const stream = feed.changes(feed.initial.version, new AbortController().signal)[Symbol.asyncIterator]()
+  update.resolve()
+  const popped = (await stream.next()).value!
+  reset.resolve(); await recovering.promise
+  feed.publication!.accept(popped.version)
+  release.resolve()
+  assert.equal((await stream.next()).value!.base, popped.version)
+  await stream.return?.()
+})
+
+test('another pane may keep a row trimmed out of the advancing pane', async t => {
+  const owner = new RemoteSourceHistory(session.id, { read: async request => {
+    const seqs = request.around !== undefined ? [1] : request.after !== undefined ? [5] : [1, 2, 3, 4]
+    return { ...page(), entries: seqs.map(seq => entry(seq)), before: seqs[0]!, after: seqs.at(-1)!, hasAfter: seqs.at(-1)! < 5 }
+  }, changes: idle }, { events: 4, bytes: 2048 })
+  t.after(() => owner.dispose())
+  const feed = await owner.openView('advancing', budget)
+  feed.publication!.accept(feed.initial.version)
+  const other = await owner.openView('historical', budget, undefined, 'historical', { kind: 'around', seq: 1 })
+  other.publication!.accept(other.initial.version)
+  const snapshot = await feed.read({ kind: 'after', cursor: feed.initial.after! }, budget, new AbortController().signal)
+  feed.publication!.accept(snapshot.version)
+  assert.deepEqual(snapshot.entries.map(row => row.event.seq), [3, 4, 5])
+  assert.equal(owner.acceptedReadingPosition('historical', other.initial.version, 1)?.seq, 1)
+  assert.equal(owner.retainedEvents, 4)
 })

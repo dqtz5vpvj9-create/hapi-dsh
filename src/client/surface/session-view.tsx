@@ -459,6 +459,7 @@ export interface SessionViewMount {
     readonly target: HTMLElement
     readonly navigation: WorkspacePaneNavigation
     /** The reference is ready and its registered view has committed. */
+    readonly retryOpen?: (() => void) | undefined
     readonly onReady?: (() => void) | undefined
     readonly onError?: ((error: unknown) => void) | undefined
 }
@@ -543,19 +544,23 @@ export function SessionContent({ sessionId, useSession, useConversation, useSess
     }, { slots: { views: ChatViews } })
 }
 
-function Failure({ error, retry }: { error: unknown; retry?: (() => void) | undefined }): ReactNode {
-    return <div className="hapi-empty" role="alert"><p>{error instanceof Error ? error.message : String(error)}</p>
-        {retry && <button type="button" onClick={retry}>重试打开</button>}</div>
+function paneLanguage(ctx: Context, target: HTMLElement): string {
+    return ctx.get('locale')?.getSnapshot().active || target.ownerDocument.documentElement.lang || 'en'
 }
 
-class ViewBoundary extends Component<{ onError?: ((error: unknown) => void) | undefined; children: ReactNode }, { error?: unknown }> {
+function Failure({ error, retry, chinese }: { chinese?: boolean; error: unknown; retry?: (() => void) | undefined }): ReactNode {
+    return <div className="hapi-empty" role="alert"><p>{error instanceof Error ? error.message : String(error)}</p>
+        {retry && <button type="button" onClick={retry}>{chinese ? '重试打开' : 'Retry opening'}</button>}</div>
+}
+
+class ViewBoundary extends Component<{ chinese?: boolean; retry?: (() => void) | undefined; onError?: ((error: unknown) => void) | undefined; children: ReactNode }, { error?: unknown }> {
     override state: { error?: unknown } = {}
     static getDerivedStateFromError(error: unknown): { error: unknown } { return { error } }
     override componentDidCatch(error: unknown): void { this.props.onError?.(error) }
-    override render(): ReactNode { return this.state.error === undefined ? this.props.children : <Failure error={this.state.error}/> }
+    override render(): ReactNode { return this.state.error === undefined ? this.props.children : <Failure chinese={this.props.chinese ?? false} error={this.state.error} retry={this.props.retry}/> }
 }
 
-function ViewFrame({ entry, children }: { entry: Entry; children: ReactNode }): ReactNode {
+function ViewFrame({ entry, children, chinese }: { chinese: boolean; entry: Entry; children: ReactNode }): ReactNode {
     const announced = useRef(false)
     useLayoutEffect(() => {
         entry.lifetime.mounted = true
@@ -569,13 +574,13 @@ function ViewFrame({ entry, children }: { entry: Entry; children: ReactNode }): 
         style={{ display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%', width: '100%', overflow: 'hidden', position: 'relative' }}>
         {children}
         {entry.phase === 'error' && <div className="hapi-session-loading hapi-session-loading-overlay">
-            <Failure error={entry.error} retry={entry.retryAdmission}/>
+            <Failure chinese={chinese} error={entry.error} retry={entry.retryAdmission ?? entry.retryOpen}/>
         </div>}
         {settling && <div className={`hapi-session-loading${entry.phase === 'measuring' ? ' hapi-session-loading-overlay' : ''}`}
             role="status" aria-live="polite" data-hapi-session-loading={entry.phase}>
             <span className="hapi-session-loading-spinner" aria-hidden="true"/>
-            <p>正在准备可读窗口…</p>
-            <p className="hapi-session-loading-hint">大型会话首次打开可能需要更久</p>
+            <p>{chinese ? '正在加载会话…' : 'Loading conversation…'}</p>
+            <p className="hapi-session-loading-hint">{chinese ? '较长的会话首次打开可能需要更久' : 'Long conversations may take longer to open the first time.'}</p>
         </div>}
     </div>
 }
@@ -605,10 +610,11 @@ const SessionOccurrence = memo(function SessionOccurrence({ ctx, entry, candidat
         entry.lifetime.stopReadingObservers = stop
         return () => { stop(); if (entry.lifetime.stopReadingObservers === stop) delete entry.lifetime.stopReadingObservers }
     }, [ctx, entry.phase, entry.reference, entry.target, entry.navigation, onReadCommit])
+    const chinese = paneLanguage(ctx, entry.target).startsWith('zh')
     return <WorkspacePaneProvider value={entry.navigation}>
         <PreparationContext.Provider value={candidate}>
-        <ViewBoundary onError={entry.onRenderError}>
-            <ViewFrame entry={entry}>
+        <ViewBoundary onError={entry.onRenderError} chinese={chinese} retry={entry.retryOpen}>
+            <ViewFrame entry={entry} chinese={chinese}>
                 {entry.phase === 'loading' || (entry.phase === 'error' && !entry.retryAdmission) ? null : <div data-hapi-session-reveal={entry.phase === 'ready' ? 'ready' : 'pending'}
                     style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, width: '100%', height: '100%',
                         visibility: entry.phase === 'ready' ? 'visible' : 'hidden', pointerEvents: entry.phase === 'ready' ? 'auto' : 'none' }}>
@@ -725,7 +731,7 @@ export function installSessionViewHost(ctx: Context, options: { onReadCommit?: S
             const identity = options.instanceId ?? options.paneId
             if (entries.has(identity)) throw new Error(`Pane ${options.paneId} already has a session view on this Host`)
             if (isSourceSessionId(options.reference.sessionId)) {
-                const reference = ctx.sessions.openReadingView?.(options.reference, identity)
+                const reference = (ctx.get('hhpiSessions') ?? ctx.sessions).openReadingView?.(options.reference, identity)
                 if (!reference) throw new Error('This Host has no independent official source reader.')
                 try {
                     const intent = options.navigation.reading.getSnapshot()
@@ -806,7 +812,7 @@ export function installSessionViewHost(ctx: Context, options: { onReadCommit?: S
                     const ok = await prepareInitialViewport(options.target, options.reference, entry.navigation, alive, lifetime)
                     if (!live || disposed || lifetime.aborted) return
                     if (!ok) {
-                        const error = new Error('The source conversation could not position its first history viewport')
+                        const error = new Error(paneLanguage(ctx, options.target).startsWith('zh') ? '无法定位会话的初始阅读位置。' : 'The source conversation could not position its first history viewport.')
                         // Keep the original editor and reading owner. Only an
                         // explicit user retry starts another admission budget;
                         // source/renderer failures still use the terminal path.

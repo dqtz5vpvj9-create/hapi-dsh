@@ -136,11 +136,11 @@ test('source header uses current HHPI metadata and omits facts the source has no
     assert.equal(sourceHeaderFacts(source, { ...header, model: false, machine: false }, 'en').some(row => row.key === 'model' || row.key === 'machine'), false)
 })
 
-test('storage failure keeps the new page appearance and exposes that it did not persist', () => {
+test('restricted storage keeps the new appearance for the current page', () => {
     const preferences = createWorkspaceUiPreferences({ getItem: key => key === 'hapi-appearance' ? 'dark' : null,
         setItem() { throw new Error('Quota exceeded') }, removeItem() { throw new Error('Quota exceeded') } })
     const state = new AppearanceState(preferences)
     state.write('hapi-appearance', 'oled')
-    assert.equal(state.getSnapshot().mode, 'oled'); assert.match(state.getSnapshot().saveError ?? '', /Quota exceeded/)
+    assert.equal(state.getSnapshot().mode, 'oled'); assert.equal(preferences.getItem('hapi-appearance'), 'oled'); assert.ok(!state.getSnapshot().saveError)
     state.dispose(); preferences.dispose()
 })

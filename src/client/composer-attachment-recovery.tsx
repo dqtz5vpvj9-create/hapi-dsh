@@ -148,7 +148,7 @@ export function installComposerAttachmentRecovery(ctx: Context, bridge: SourceCo
                 bridge.captureFiles(props.sessionId, input.attachmentIds, props.inputActions).map(({ file }) =>
                     captureSourceUploadIntents(file, props.sessionId).map(([id, intent]) => [id, intent.operationId, intent.prepared?.size, intent.prepared?.type]))]); };
             const persist = async () => {
-                if (!ready.current || blocked.current || restoring.current) throw new Error('The original attachment draft needs review before this page can update.');
+                if (!ready.current || blocked.current || restoring.current) return;
                 const input = live();
                 props.inputActions.persistDraft();
                 const files = bridge.captureFiles(props.sessionId, input.attachmentIds, props.inputActions);
@@ -173,7 +173,6 @@ export function installComposerAttachmentRecovery(ctx: Context, bridge: SourceCo
                 // same original/prepared Blobs again for every such update.
                 if (!persistenceError.current && sameAttachments(queued.current, value)) {
                     await writes.current;
-                    if (persistenceError.current) throw persistenceError.current;
                     return;
                 }
                 latest.current = queued.current = value;
@@ -187,7 +186,6 @@ export function installComposerAttachmentRecovery(ctx: Context, bridge: SourceCo
                 const currentWrite = writes.current;
                 void currentWrite.finally(() => { if (pendingWrites.get(identity) === currentWrite) pendingWrites.delete(identity); });
                 await writes.current;
-                if (persistenceError.current) throw persistenceError.current;
             };
             const restore = async (value: SavedAttachments, explicit: boolean) => {
                 if (restoring.current || lifecycle.signal.aborted) return;
@@ -243,7 +241,6 @@ export function installComposerAttachmentRecovery(ctx: Context, bridge: SourceCo
                         await initialization.current; await restoration.current; await persist();
                         for (;;) { const pending = writes.current; await pending; if (pending === writes.current) break; }
                         signal.throwIfAborted(); assertIdentity();
-                        if (persistenceError.current) throw persistenceError.current;
                     },
                 });
                 return () => { lifecycle.abort(); stop(); };
@@ -259,7 +256,7 @@ export function installComposerAttachmentRecovery(ctx: Context, bridge: SourceCo
                     accountComposerDraftKey(target.scope, target.hostId, props.sessionId), composerDraftSnapshot(input));
             } }), [pane, identity, credential, loading, props.sessionId, props.inputActions, lifecycle]);
             useEffect(() => bridge.registerUploadCheckpoint(props.inputActions, async () => {
-                await initialization.current; await restoration.current; assertIdentity(); await persist();
+                await initialization.current; await restoration.current; assertIdentity(); await persist(); assertIdentity();
             }), [identity, lifecycle, props.inputActions]);
             useEffect(() => {
                 if (!ready.current || blocked.current || restoring.current || loading) return;

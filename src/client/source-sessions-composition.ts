@@ -14,6 +14,8 @@ export const SOURCE_SESSIONS_REALM = 'hapi-dsh:source-sessions'
 /** Official Client rows that resolve sessions and can see a source display. */
 export const SOURCE_SESSION_CONSUMERS = [
   'hapi-dsh',
+  '@deepseek-ai/dsh-api-workspace-files',
+  '@deepseek-ai/dsh-api-terminal-controller',
   '@deepseek-ai/dsh-client-ui-session',
   '@deepseek-ai/dsh-client-ui-conversation',
   '@deepseek-ai/dsh-client-ui-chat',
@@ -37,6 +39,7 @@ export const SOURCE_SESSION_CONSUMERS = [
 ] as const
 
 const consumers = new Set<string>(SOURCE_SESSION_CONSUMERS)
+const standaloneRealms = new WeakMap<Loader, symbol>()
 
 /** Compose public entry options before the official Loader starts a consumer.
  * ClientEntries keeps ownership of initial creation, later sync and HMR.
@@ -66,7 +69,14 @@ export async function sourceSessionsContext(ctx: Context): Promise<Context> {
   const entries = [...ctx.loader.entries()]
   const sample = entries.find(entry => entry.options.name === '@deepseek-ai/dsh-client-ui-session')
     ?? entries.find(entry => entry.options.name === '@deepseek-ai/dsh-client-ui-conversation')
-  if (!sample) throw new Error('No official Session consumer is loaded for the source facade')
+    ?? entries.find(entry => entry.options.isolate?.sessions === SOURCE_SESSIONS_REALM)
+  // A files/terminal-only graph needs the resource facade but has no Chat
+  // consumer realm. Keep its provider isolated from the native sessions.
+  if (!sample) {
+    const symbol = standaloneRealms.get(ctx.loader) ?? Symbol(SOURCE_SESSIONS_REALM)
+    standaloneRealms.set(ctx.loader, symbol)
+    return ctx.isolate('sessions', symbol)
+  }
   // Options are visible before an async import finishes. Refresh establishes
   // the consumer's realm without waiting for its sessions injection to resolve.
   await sample.refresh()

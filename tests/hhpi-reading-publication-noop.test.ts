@@ -150,3 +150,40 @@ test('identical resident upserts retain the accepted objects and only a genuine 
   assert.match(JSON.stringify(delta.snapshot), /Genuine revision/)
   abort.abort(); await changes.return?.()
 })
+
+test('a latest pane opened offline automatically resumes at the authoritative live tail', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const f = await historyFixture()
+  f.owner.dispose()
+  const next = Promise.withResolvers<void>()
+  let available = false, reads = 0
+  const owner = new RemoteSourceHistory(session.id, {
+    read: async request => {
+      ++reads
+      if (!available) throw Object.assign(new Error('source offline'), { code: 'TARGET_UNAVAILABLE' })
+      assert.equal(request.around, undefined)
+      return { session, epoch: 'epoch', version: 1, entries: [entry(30)], before: 30, after: 30, hasBefore: true, hasAfter: false, context: [] }
+    },
+    async *changes(_request, signal) {
+      await next.promise
+      if (signal?.aborted) return
+      yield { session, epoch: 'epoch', base: 1, version: 2, reset: false, upserts: [entry(31)], removed: [] }
+      await new Promise(resolve => signal?.addEventListener('abort', resolve, { once: true }))
+    },
+  }, undefined, f.cache)
+  t.after(() => { owner.dispose(); next.resolve(); f.cache.dispose() })
+  const feed = await owner.openView('offline-pane', budget)
+  feed.publication!.accept(feed.initial.version)
+  assert.equal(feed.initial.hasAfter, true)
+  const stream = feed.changes(feed.initial.version, new AbortController().signal)[Symbol.asyncIterator]()
+  const resumed = stream.next()
+  available = true; t.mock.timers.tick(1000)
+  const live = (await resumed).value!
+  assert.equal(live.snapshot!.hasAfter, false)
+  assert.equal(live.snapshot!.entries.at(-1)?.event.seq, 30)
+  feed.publication!.accept(live.version)
+  next.resolve()
+  assert.equal((await stream.next()).value!.snapshot!.entries.at(-1)?.event.seq, 31)
+  assert.equal(reads, 2)
+  await stream.return?.()
+})

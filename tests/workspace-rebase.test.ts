@@ -172,3 +172,13 @@ test('simultaneous independent additions retain both windows', () => {
     assert.deepEqual(ids(result), ['a', 'local-pane', 'remote-pane'])
     assert.equal(result.windows.length, 3)
 })
+
+test('federated display revisions reconcile inside their owning host', () => {
+    const display = 'hapi-codex-' + 'a'.repeat(32)
+    const from = (host: string, revision: number) => state(window('w', pane('a', 'hapi-remote:' + host + ':' + display + '-r' + revision)))
+    const base = from('paired', 1), local = from('paired', 2), remote = from('paired', 4)
+    assert.deepEqual(resource(rebaseWorkspace(base, local, remote), 'a'), resource(remote, 'a'))
+    assert.deepEqual(resource(rebaseWorkspace(base, remote, local), 'a'), resource(remote, 'a'))
+    const other = from('another', 1)
+    assert.deepEqual(resource(rebaseWorkspace(base, other, remote), 'a'), resource(other, 'a'))
+})

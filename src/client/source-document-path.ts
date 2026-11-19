@@ -10,8 +10,21 @@ export function sourceDocumentPath(destination: string, documentPath?: string): 
     if (!path || /[\u0000-\u001f\u007f]/u.test(path)) return undefined
     const windowsDrive = /^[a-z]:[/\\]/iu.test(path)
     if (!windowsDrive && /^[a-z][a-z\d+.-]*:/iu.test(path)) return undefined
-    if (isAbsoluteWorkspacePath(path)) return path
-    return documentPath && isAbsoluteWorkspacePath(documentPath) ? pathPartsOf(documentPath).directory + path : undefined
+    if (!isAbsoluteWorkspacePath(path)) {
+        if (!documentPath || !isAbsoluteWorkspacePath(documentPath)) return undefined
+        path = pathPartsOf(documentPath).directory + path
+    }
+    const unc = /^[/\\]{2}([^/\\]+)[/\\]([^/\\]+)(?:[/\\]|$)/u.exec(path)
+    const drive = /^[a-z]:[/\\]/iu.exec(path)
+    const separator = unc || drive ? '\\' : '/'
+    const root = unc ? `\\\\${unc[1]}\\${unc[2]}\\` : drive ? drive[0].slice(0, 2) + separator : '/'
+    const body = path.slice(unc?.[0].length ?? drive?.[0].length ?? 1)
+    const segments: string[] = []
+    for (const segment of body.split(separator === '/' ? '/' : /[/\\]/u)) {
+        if (segment === '..') segments.pop()
+        else if (segment !== '' && segment !== '.') segments.push(segment)
+    }
+    return root + segments.join(separator)
 }
 
 /** Same authenticated binary route as a source download, now with a real session and machine. */

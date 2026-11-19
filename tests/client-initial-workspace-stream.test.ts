@@ -39,12 +39,26 @@ test('cancel removes a pending Workspace open without sending an unknown cancell
     assert.deepEqual(f.sent, [unrelated])
 })
 
-test('graph abort and socket close prevent a delayed Workspace open from escaping after disposal', async () => {
-    for (const close of [(f: ReturnType<typeof fixture>) => f.abort.abort(), (f: ReturnType<typeof fixture>) => f.socket.close(),
+test('socket close prevents a delayed Workspace open from escaping after disposal', async () => {
+    for (const close of [(f: ReturnType<typeof fixture>) => f.socket.close(),
         (f: ReturnType<typeof fixture>) => f.events.dispatchEvent(new Event('close'))]) {
         const f = fixture()
         f.socket.send(workspace()); close(f)
         f.ready.resolve(); await f.ready.promise
         assert.deepEqual(f.sent, [])
+    }
+})
+
+test('failed startup or cancellation resumes Workspace follow on a still-open socket exactly once', async () => {
+    for (const abort of [false, true]) {
+        const f = fixture(), ready = Promise.withResolvers<void>(), signal = new AbortController()
+        const socket = deferInitialWorkspaceStream(f.socket, ready.promise, signal.signal)
+        f.ready.resolve(); await f.ready.promise
+        socket.send(workspace())
+        if (abort) signal.abort()
+        ready.reject(new Error('initial navigation failed'))
+        await ready.promise.catch(() => {})
+        socket.send(session)
+        assert.deepEqual(f.sent, [workspace(), session])
     }
 })

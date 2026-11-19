@@ -5,6 +5,7 @@
  * The drawer shows allowlisted operational fields only (no bodies/prompts/URLs).
  */
 import { useCallback, useRef, useState, useSyncExternalStore } from 'react'
+import type { Context } from '@deepseek-ai/cordis'
 import { createRoot } from 'react-dom/client'
 import { diagnosticsBuildContext, type DiagnosticEntry, type DiagnosticsCore, type DiagnosticsSnapshot } from './state.ts'
 
@@ -13,12 +14,15 @@ interface UiText {
   clear: string; cleared: string; close: string; empty: string
 }
 
-const zh = (): boolean => {
-  const language = typeof navigator === 'undefined' ? '' : navigator.language
-  return language.toLowerCase().startsWith('zh')
+// The page-level installer can run before a pane context exists. The DSH locale
+// service publishes its active language to <html lang> for those consumers.
+function subscribePageLanguage(listener: () => void): () => void {
+  const observer = new MutationObserver(listener)
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['lang'] })
+  return () => observer.disconnect()
 }
 
-const text = (): UiText => zh()
+const text = (language: string): UiText => language.toLowerCase().startsWith('zh')
   ? { chip: '诊断', title: '诊断', copy: '复制全部', copied: '已复制到剪贴板', copyFailed: '复制失败，请手动选择文本复制',
       clear: '清空', cleared: '已清空', close: '关闭', empty: '暂无诊断记录' }
   : { chip: 'Diagnostics', title: 'Diagnostics', copy: 'Copy all', copied: 'Copied to clipboard', copyFailed: 'Copy failed; select the text manually',
@@ -85,9 +89,12 @@ async function copyText(value: string): Promise<boolean> {
   } catch { return false }
 }
 
-export function DiagnosticsOverlay({ core }: { core: DiagnosticsCore }) {
+export function DiagnosticsOverlay({ core, ctx }: { core: DiagnosticsCore; ctx?: Pick<Context, 'locale'> | undefined }) {
   const snapshot: DiagnosticsSnapshot = useSyncExternalStore(core.subscribe, core.getSnapshot)
-  const labels = text()
+  const language = useSyncExternalStore(
+    useCallback(listener => ctx ? ctx.locale.subscribe(listener) : subscribePageLanguage(listener), [ctx]),
+    () => ctx?.locale.getSnapshot().active || document.documentElement.lang || 'en')
+  const labels = text(language)
   const [status, setStatus] = useState<string | null>(null)
   const statusTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const flash = useCallback((message: string) => {
@@ -116,7 +123,7 @@ export function DiagnosticsOverlay({ core }: { core: DiagnosticsCore }) {
       ? <p style={styles.meta}>{labels.empty}</p>
       : <ul style={styles.list}>{[...snapshot.entries].reverse().map(entry => <li key={entry.id} style={styles.entry} data-hapi-diagnostics-entry={entry.event}>
           <div style={styles.line}>
-            <span style={styles.time}>{new Date(entry.time).toLocaleTimeString()}</span>
+            <span style={styles.time}>{new Date(entry.time).toLocaleTimeString(language)}</span>
             <span style={styles.source}>[{entry.source} · {entry.event}]</span>
           </div>
           <p style={styles.facts}>{entryFacts(entry).join(' ') || '—'}</p>
@@ -127,7 +134,7 @@ export function DiagnosticsOverlay({ core }: { core: DiagnosticsCore }) {
 const OVERLAY_KEY = Symbol.for('hapi-dsh.diagnostics.overlay')
 
 /** Page-global overlay: only the first pane graph mounts it, others just feed the buffer. */
-export function mountDiagnosticsOverlay(core: DiagnosticsCore): () => void {
+export function mountDiagnosticsOverlay(core: DiagnosticsCore, ctx?: Pick<Context, 'locale'>): () => void {
   if (typeof document === 'undefined' || typeof window === 'undefined') return () => {}
   const target = window as unknown as Record<symbol, unknown>
   if (target[OVERLAY_KEY]) return () => {}
@@ -136,7 +143,7 @@ export function mountDiagnosticsOverlay(core: DiagnosticsCore): () => void {
   document.body.append(host)
   const root = createRoot(host)
   target[OVERLAY_KEY] = root
-  root.render(<DiagnosticsOverlay core={core} />)
+  root.render(<DiagnosticsOverlay core={core} ctx={ctx} />)
   return () => {
     // Diagnostics belongs to the page lifetime, not to one pane graph.
   }

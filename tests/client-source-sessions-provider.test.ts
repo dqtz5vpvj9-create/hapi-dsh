@@ -359,3 +359,24 @@ test('the real source Conversation installer activates under the shared Host pub
     for (const [key, descriptor] of previous) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key) }
   }
 })
+
+test('a resource-only profile provisions source files without a session or conversation UI row', { timeout: 2000 }, async t => {
+  const f = await fixture()
+  t.after(() => f.ctx.fiber.dispose())
+  const original = { list: { getSnapshot: () => ({ ids: [], byId: {}, projectionsBySession: {} }), subscribe: () => () => {} } }
+  f.ctx.reflect.provide('sessions', original as unknown as Context['sessions'])
+  await f.ctx.loader.create({ name: '@deepseek-ai/dsh-api-workspace-files' })
+  await f.ctx.plugin(provider)
+  assert.equal(typeof f.ctx.sourceFiles.resolve, 'function')
+  assert.equal(f.ctx.sessions, original)
+  assert.equal((await sourceSessionsContext(f.ctx)).sessions, f.ctx.hhpiSessions)
+})
+
+test('provider disposal settles during the initial wait for loader entries', { timeout: 2000 }, async t => {
+  const f = await fixture()
+  t.after(() => f.ctx.fiber.dispose())
+  const installed = f.ctx.plugin(provider)
+  await flush()
+  await installed.dispose()
+  assert.equal(f.ctx.get('hhpiSessions'), undefined)
+})

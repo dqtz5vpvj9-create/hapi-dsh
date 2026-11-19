@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { SourceFileMutation, sourceFileContains, validSourceFileName } from '../src/client/source-file-management.ts'
 import { createSourceFileMutations, sourceFileMutationKey, type SourceFileOwner } from '../src/client/source-file-mutation-journal.ts'
 import type { WorkspaceMutationResult, WorkspaceEntry, WorkspaceServices } from '../src/workspace/service-types.ts'
+import { childPath, parentPath } from '../src/client/workbench-model.ts'
 import type { WorkspaceFileManageRequest } from '../src/workbench-types.ts'
 import { SourceFileLocksFixture, SourceFileStorageFixture, deferred } from './source-file-mutation-fixture.ts'
 import { fileContext, fileOwner } from './source-file-context-fixture.ts'
@@ -161,20 +162,20 @@ test('a stale review action cannot bypass another window active lock', async () 
 })
 
 test('browser upload chunks remain binary and file bytes never enter the durable operation record', async () => {
-  const f = fixture(), bytes = new TextEncoder().encode('sensitive upload bytes'), chunks: Uint8Array[] = []
+  const f = fixture({ owner: { ...owner, binding: { ...owner.binding, root: 'C:\\source', pathStyle: 'win32' } } }), bytes = new TextEncoder().encode('sensitive upload bytes'), chunks: Uint8Array[] = []
   let transfer: Awaited<ReturnType<NonNullable<WorkspaceServices['uploads']>['begin']>>
   const services: WorkspaceServices = { ...f.context.services, uploads: {
     async begin(request) { transfer = { uploadId: crypto.randomUUID(), target: request.target, operationId: request.operationId, destination: request.destination,
       bytes: request.bytes, receivedBytes: 0, chunkBytes: 5, maxBytes: 1024 }; return transfer },
     async append(request) { chunks.push(request.data); return { receivedBytes: request.offset + request.data.length } },
-    async finish() { return { status: 'applied', operationId: transfer.operationId, value: { kind: 'file', resource: { target: owner.binding.target, document: { kind: 'file', path: '/source/upload' } },
-      file: { absolutePath: '/source/upload', version: 'opaque:uploaded', bytes: bytes.length } } } },
+    async finish() { return { status: 'applied', operationId: transfer.operationId, value: { kind: 'file', resource: { target: owner.binding.target, document: { kind: 'file', path: 'C:/source/upload' } },
+      file: { absolutePath: 'C:\\source\\upload', version: 'opaque:uploaded', bytes: bytes.length } } } },
     async status() { return { state: 'uploading', transfer } }, async cancel() { return { state: 'cancelled' } },
   } }
-  const model = new SourceFileMutation({ owner, services }, f.journal)
-  assert.equal(await model.upload('/source/upload', new Blob([bytes])), true)
+  const model = new SourceFileMutation({ owner: f.context.owner, services }, f.journal)
+  assert.equal(await model.upload('C:/source/upload', new Blob([bytes])), true)
   assert.deepEqual(Buffer.concat(chunks), Buffer.from(bytes)); assert.equal(JSON.stringify([...f.storage.rows.values()]).includes('sensitive upload bytes'), false)
-  assert.deepEqual(model.getSnapshot().request, { action: 'upload', path: '/source/upload', bytes: bytes.length, mimeType: 'application/octet-stream', uploadId: transfer!.uploadId })
+  assert.deepEqual(model.getSnapshot().request, { action: 'upload', path: 'C:/source/upload', bytes: bytes.length, mimeType: 'application/octet-stream', uploadId: transfer!.uploadId })
 })
 
 
@@ -209,7 +210,7 @@ function interruptedUpload() {
     async cancel() { return { state: 'cancelled' } },
   } }
   const create = () => new SourceFileMutation({ owner, services }, f.journal)
-  return { ...f, create, file: new Blob([data]), offsets, counts: () => ({ begins, finishes, statuses }),
+  return { ...f, services, create, file: new Blob([data]), offsets, counts: () => ({ begins, finishes, statuses }),
     loseBegin: () => { loseBegin = true }, loseFinish: () => { loseFinish = true }, noInterruption: () => { interrupted = false } }
 }
 
@@ -217,7 +218,7 @@ test('lost append acknowledgement resumes the original upload from authoritative
   const f = interruptedUpload(), model = f.create()
   assert.equal(await model.upload('/source/upload', f.file), false); const id = model.getSnapshot().operationId
   assert.equal(model.getSnapshot().hasUploadFile, true); await model.inspect()
-  assert.deepEqual(f.offsets, [0]); assert.equal(f.counts().finishes, 0); assert.equal(model.getSnapshot().canReview, false)
+  assert.deepEqual(f.offsets, [0]); assert.equal(f.counts().finishes, 0); assert.equal(model.getSnapshot().canReview, true)
   assert.equal(await model.resumeUpload(), true)
   assert.deepEqual(f.offsets, [0, 2, 4]); assert.equal(model.getSnapshot().operationId, id); assert.equal(f.counts().begins, 1)
 })
@@ -243,4 +244,33 @@ test('explicit recovery after a lost begin reply uses the original operation ID 
   assert.equal(await model.upload('/source/upload', f.file), false); const id = model.getSnapshot().operationId
   assert.deepEqual(f.offsets, []); assert.equal(await model.resumeUpload(), true)
   assert.equal(model.getSnapshot().operationId, id); assert.equal(f.counts().begins, 2); assert.equal(f.counts().finishes, 1)
+})
+
+test('file navigation keeps drive, share and POSIX roots', () => {
+  for (const root of ['C:\\', '/', '\\\\server\\share\\']) {
+    assert.equal(childPath(root, 'child'), root + 'child')
+    assert.equal(parentPath(root + 'child'), root)
+    assert.equal(parentPath(root), root)
+  }
+  assert.equal(childPath('C:\\tree', 'file'), 'C:\\tree\\file')
+  assert.equal(parentPath('C:\\tree\\file'), 'C:\\tree')
+})
+test('a lost begin or an expired transfer can be dismissed without claiming a source result', async () => {
+  for (const lostBegin of [true, false]) {
+    const f = interruptedUpload(), model = f.create()
+    if (lostBegin) f.loseBegin()
+    f.services.uploads!.cancel = async () => { throw new Error('The original upload is unavailable in this source account.') }
+    assert.equal(await model.upload('/source/upload', f.file), false)
+    await model.cancelUpload()
+    assert.equal(model.getSnapshot().phase, 'reviewed')
+    assert.equal(model.getSnapshot().result, null)
+    assert.equal(model.blocked, false)
+  }
+})
+test('inspecting a staged upload permits local review without committing it', async () => {
+  const f = interruptedUpload(), model = f.create()
+  await model.upload('/source/upload', f.file)
+  assert.equal(await model.review(), false)
+  await model.inspect(); assert.equal(await model.review(), true)
+  assert.equal(model.getSnapshot().phase, 'reviewed'); assert.equal(f.counts().finishes, 0)
 })

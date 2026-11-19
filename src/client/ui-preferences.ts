@@ -36,11 +36,11 @@ export function createWorkspaceUiPreferences(storage?: Pick<Storage, 'getItem' |
         getItem(key) { check(key); if (memory.has(key)) return memory.get(key) ?? null; try { return storage?.getItem(key) ?? null } catch { return null } },
         setItem(key, value) { check(key); if (typeof value !== 'string' || value.length > 65_536) throw new Error('Invalid workspace UI preference');
             memory.set(key, value)
-            try { if (!storage) throw new Error('Browser preference storage is unavailable'); storage.setItem(key, value); memory.delete(key) }
-            finally { publish() } },
+            try { if (storage) { storage.setItem(key, value); memory.delete(key) } } catch { /* Retain the in-memory preference. */ }
+            publish() },
         removeItem(key) { check(key); memory.set(key, null)
-            try { if (!storage) throw new Error('Browser preference storage is unavailable'); storage.removeItem(key); memory.delete(key) }
-            finally { publish() } },
+            try { if (storage) { storage.removeItem(key); memory.delete(key) } } catch { /* Retain the in-memory preference. */ }
+            publish() },
         subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
         dispose() { events?.removeEventListener('storage', changed); listeners.clear(); memory.clear() },
     }

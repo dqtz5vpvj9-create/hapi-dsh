@@ -1,3 +1,4 @@
+import { cleanPaneFailureError } from './error-policy.ts'
 /** Independent presentation lifetimes over one canonical HHPI Session and shared accepted history. */
 import type { Context } from '@deepseek-ai/cordis'
 import { createScope } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -38,6 +39,8 @@ export class RemotePaneSession implements SessionFace {
   private state: SessionSnapshot
   private disposed = false
   private cacheId: string
+  // Independent Panes can open the same source concurrently.
+  private openingRead: { error?: unknown } | undefined
   private openingIntent: RemoteReadingIntent = { kind: 'latest' }
   private savedReading: { epoch: string; seq: number } | undefined
   private navigationAbort: AbortController | undefined
@@ -56,8 +59,12 @@ export class RemotePaneSession implements SessionFace {
     this.cacheId = viewId
     this.sessionId = owner.sessionId
     this.projections = owner.projections
-    this.historyRead = { version: 1, openView: (id, budget, signal) => {
-      this.assertLive(); return owner.historyRead.openView(id, budget, signal, this.cacheId, this.openingIntent)
+    this.historyRead = { version: 1, openView: async (id, budget, signal) => {
+      const opening: { error?: unknown } = {}
+      this.openingRead = opening
+      this.assertLive()
+      try { return await owner.historyRead.openView(id, budget, signal, this.cacheId, this.openingIntent) }
+      catch (error) { opening.error = error; throw error }
     } }
     this.metadata = owner.metadata
     this.deliveries = owner.deliveries
@@ -94,7 +101,7 @@ export class RemotePaneSession implements SessionFace {
   sourceDirectory(): ReturnType<RemoteSourceSession['sourceDirectory']> { this.assertLive(); return this.owner.sourceDirectory() }
   get promptReferences(): RemoteSourceSession['promptReferences'] { return this.owner.promptReferences }
   retrySubmission(operationId: string): void { this.assertLive(); this.owner.retrySubmission(operationId) }
-  discardSubmission(operationId: string): void { this.owner.discardSubmission(operationId) }
+  discardSubmission(operationId: string): void | Promise<void> { return this.owner.discardSubmission(operationId) }
   readonly getSnapshot = (): SessionSnapshot => this.state
   readonly subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener)
@@ -112,7 +119,13 @@ export class RemotePaneSession implements SessionFace {
       this.owner.reconcilePublishedSubmissions()
       const state = view.snapshot.getSnapshot()
       if (state.phase === 'ready') this.opened.resolve()
-      if (state.phase === 'error') this.opened.reject(new Error(`Source reader failed: ${state.failure}`))
+      if (state.phase === 'error') {
+        const cause = this.openingRead ? this.openingRead.error : this.owner.history.openError
+        const message = cleanPaneFailureError(cause)
+        this.opened.reject(message
+          ? new Error(message === state.failure ? message : `${message} (${state.failure})`, { cause })
+          : new Error(`Source reader failed: ${state.failure}`))
+      }
       if (state.phase === 'closed') this.opened.reject(new Error('The source reader was released before opening.'))
     }
     this.stopWindow = view.snapshot.subscribe(update)
@@ -281,14 +294,20 @@ export interface RemotePaneReference extends SessionReference {
 export class RemotePaneViews {
   private readonly records = new Map<SessionBinding, PaneRecord>()
   private readonly keys = new Set<string>()
+  private occurrence = 0
 
   open(held: SessionReference, viewId: string): RemotePaneReference {
     const owner = held.binding.session as RemoteSourceSession
-    const key = JSON.stringify([held.sessionId, viewId])
-    if (this.keys.has(key)) { held.release(); throw new Error('This Pane reading occurrence is already retained.') }
+    // A closing occurrence can still be releasing its official reading window.
+    // Keep the persistent pane key but give the remount its own runtime window.
+    let runtimeId = viewId, key = JSON.stringify([held.sessionId, runtimeId])
+    while (this.keys.has(key)) {
+      runtimeId = JSON.stringify([viewId, ++this.occurrence])
+      key = JSON.stringify([held.sessionId, runtimeId])
+    }
     const scope = createScope(held.binding.ctx, held.sessionId), tag: PaneTag = {}
     const session = new RemotePaneSession(owner, held.ready, viewId)
-    const binding: SessionBinding = { sessionId: held.sessionId, viewId, session,
+    const binding: SessionBinding = { sessionId: held.sessionId, viewId: runtimeId, session,
       eventSource: held.binding.eventSource,
       ctx: scope.ctx.extend({ [paneScope]: tag }) as SessionBinding['ctx'] }
     tag.binding = binding
@@ -296,9 +315,9 @@ export class RemotePaneViews {
     const release = (): void => {
       if (released) return
       released = true
-      this.records.delete(binding); this.keys.delete(key)
+      this.records.delete(binding)
       session.dispose()
-      void Promise.resolve(scope.fiber.dispose()).finally(() => { held.release() }).catch(() => {})
+      void Promise.resolve(scope.fiber.dispose()).finally(() => { this.keys.delete(key); held.release() }).catch(() => {})
     }
     this.keys.add(key)
     this.records.set(binding, { binding, session, release })

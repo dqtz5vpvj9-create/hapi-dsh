@@ -12,7 +12,11 @@ export function migrateCutoverDraft(storage: StorageAccess, origin: DraftOrigin,
     const suffix = JSON.stringify([sessionId, paneId])
     const marker = `hhpi:draft-cutover:${suffix}`
     if (storage.getItem(marker)) return
-    const read = (key: string): unknown => { const raw = storage.getItem(key); return raw === null ? undefined : JSON.parse(raw) }
+    const read = (key: string): unknown => {
+        const raw = storage.getItem(key)
+        if (raw === null) return undefined
+        try { return JSON.parse(raw) } catch { return undefined }
+    }
     const oldSource = origin.sourceHubId && origin.sourceSessionId
         ? { hubId: origin.sourceHubId, hapiSessionId: origin.sourceSessionId } : undefined
     const backup = object(read(composerDraftKey(hostId, origin.sessionId, oldSource)))?.draft
@@ -23,7 +27,7 @@ export function migrateCutoverDraft(storage: StorageAccess, origin: DraftOrigin,
         const semantic = typeof draft === 'string' ? { text: draft, references: [] } : draft
         const officialKey = `dsh.conversation.${suffix}`
         const official = object(read(officialKey))
-        const key = composerDraftKey(hostId, suffix)
+        const key = composerDraftKey(hostId, sessionId)
         const saved = object(read(key))
         // A browser may already have edited the new source. Keep that draft and
         // expose the old one through the existing visible recovery control.

@@ -7,7 +7,7 @@ import { DSH_VERSION } from '../cli/config.ts';
 import { type RunnerConfig, runnerToken } from './config.ts';
 import { CHUNK_BYTES, MAX_CHANNELS, MAX_FRAME_BYTES, MAX_SOCKET_BYTES, RUNNER_PATH, filterHeaders, safeSocketClose, validateUpstreamPath, type FederationFrame, type WireHeaders } from './protocol.ts';
 import { identityMatches, runtimeIdentity, RUNTIME_PROTOCOL, type RuntimeIdentityV1 } from './identity.ts';
-import { bytes, Tunnel } from './tunnel.ts';
+import { bytes, deliverSocketData, Tunnel } from './tunnel.ts';
 
 interface HttpRequestState { opening: Promise<ClientRequest>; abort: AbortController; done: boolean }
 interface SocketState { socket?: WebSocket; cancelled: boolean; queue: Promise<void> }
@@ -162,8 +162,7 @@ export class RunnerClient {
                 void tunnel.send({ type: 'ws-close', id: frame.id, code: 1011, reason: 'DSH socket unavailable' }).catch(() => {});
             });
         } else if (frame.type === 'data' && frame.lane === 'socket') {
-            const socket = this.sockets.get(frame.id)?.socket;
-            if (socket?.readyState === WebSocket.OPEN) await new Promise<void>((resolve, reject) => socket.send(frame.data, { binary: frame.binary === true }, (error) => error ? reject(error) : resolve()));
+            await deliverSocketData(this.sockets.get(frame.id)?.socket, frame);
         } else if (frame.type === 'ws-close') {
             const state = this.sockets.get(frame.id);
             this.sockets.delete(frame.id);
@@ -230,7 +229,7 @@ export class RunnerClient {
         });
         socket.once('close', (code, reason) => {
             this.sockets.delete(frame.id);
-            void tunnel.send({ type: 'ws-close', id: frame.id, code: safeSocketClose(code), reason: reason.toString('utf8') }).catch(() => {});
+            void state.queue.then(() => tunnel.send({ type: 'ws-close', id: frame.id, code: safeSocketClose(code), reason: reason.toString('utf8') })).catch(() => {});
         });
     }
 

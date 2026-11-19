@@ -5,6 +5,10 @@
  */
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
+import { en, zh } from '../src/client/locales.ts'
+import { PaneOpenError } from '../src/client/pane-open-error.tsx'
 import type { SessionBinding, SessionListState, SessionReference, SessionSummary } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { WorkspaceState } from '../src/client/model.ts'
@@ -96,20 +100,54 @@ test('a calm catalog turns an absence into a specific cause and a next step', ()
     assert.match(unlisted.nextStep, /sidebar/i)
 })
 
-test('binding, permission and address failures keep raw transport text in detail only', () => {
+test('binding, permission and address failures retain their specific reason and diagnostics', () => {
     const denied = bindingFailureState({ ...context({ kind: 'source', sourceSessionId: 'orig' }), error: '403 Forbidden: unauthorized session' })
     assert.equal(denied.reason, 'binding-denied')
     assert.equal(denied.retryable, true)
-    assert.doesNotMatch(denied.message, /403|Forbidden/)
+    assert.match(denied.message, /403 Forbidden/)
     assert.match(denied.detail, /403 Forbidden/)
     const failed = bindingFailureState({ ...context({}), error: 'transport closed while attaching' })
     assert.equal(failed.reason, 'binding-failed')
-    assert.match(failed.message, /could not attach/i)
+    assert.equal(failed.message, 'transport closed while attaching')
     assert.match(failed.detail, /transport closed/)
     const invalid = invalidPaneAddressState('hapi-remote:bad%encoding:source', new Error('URI malformed'))
     assert.equal(invalid.reason, 'address-invalid')
     assert.equal(invalid.retryable, false)
     assert.match(invalid.nextStep, /Close the pane/)
+})
+
+test('the failed pane shows the specific backend explanation and keeps routing diagnostics inside the disclosure', () => {
+    const state = bindingFailureState(context({ error: 'transport closed while attaching' }))
+    const lease = { hostId: 'local', sessionId: 'display', status: 'failed' as const, reason: state.reason, causeMessage: state.causeMessage,
+        error: `${state.message} ${state.nextStep}`, detail: state.detail }
+    const render = (language: string) => renderToStaticMarkup(createElement(PaneOpenError, {
+        lease, language, t: key => (language.startsWith('zh') ? zh : en)[key], retry: () => {},
+    }))
+    for (const language of ['zh', 'zh-CN', 'zh-Hans']) {
+        const html = render(language)
+        assert.match(html, /<p>transport closed while attaching<\/p>/)
+        assert.match(html, /<button[^>]*>重试<\/button>/)
+        assert.equal(html.match(/<button\b/g)?.length, 1)
+        assert.match(html, /<details><summary>技术详情<\/summary><pre>[^<]*transport closed while attaching<\/pre><\/details>/)
+        assert.doesNotMatch(html, /The Host could not attach|导出已保存的引用/)
+    }
+    assert.ok(render('en').includes(state.message))
+})
+
+test('the Chinese error screen gives the action for the specific pane failure', () => {
+    for (const [state, action] of [
+        [invalidPaneAddressState('invalid', new Error('URI malformed')), '会话地址无效'],
+        [bindingFailureState(context({ error: '403 Forbidden' })), '403 Forbidden'],
+        [paneOpenState(context({ archived: true })), '请先取消归档'],
+    ] as const) {
+        const html = renderToStaticMarkup(createElement(PaneOpenError, {
+            lease: { hostId: 'local', sessionId: 'display', status: 'failed', ...state, error: state.message },
+            language: 'zh-CN', t: key => zh[key], retry: () => {},
+        }))
+        assert.ok(html.includes(action))
+        if (state.retryable === false) assert.doesNotMatch(html, /<button/)
+        if (!state.causeMessage) assert.ok(!html.includes(state.message))
+    }
 })
 
 test('an exhausted catalog wait names the retry path instead of exposing an internal id', async () => {
@@ -307,7 +345,7 @@ test('a saved document target on another Hub is never re-bound or rewritten', as
     await wait(40)
     const lease = controller.getSnapshot().leases.get(paneId)!
     assert.equal(lease.status, 'failed')
-    assert.equal(lease.reason, 'binding-failed')
+    assert.equal(lease.reason, 'resource-migration-required')
     assert.equal(source.refs.length, 0)
     assert.deepEqual(focusedResource(controller), saved, 'display id, Hub identity, document and target are untouched')
     controller.dispose()

@@ -1,3 +1,4 @@
+import { isSourceSessionId } from '../../remote/protocol.ts'
 import type { SourceWindowProgress } from '../source-session-types.ts'
 /**
  * Seamless earlier-history loading — strategy B (drive the official control).
@@ -977,6 +978,7 @@ class ConversationHistoryController {
         if (!className.includes('toBottom')) return
         if (!this.usable()) return
         this.ensureSession()
+        if (!isSourceSessionId(this.sessionId ?? '') && !this.options.sourceWindowProgress?.(this.sessionId, this.content)) return
         this.cancelPending('latest-navigation')
         this.cancelTouchPaging()
         this.lastUserIntent = 'none'
@@ -1066,7 +1068,7 @@ class ConversationHistoryController {
             this.notifySuspended('session-page-ceiling', now)
             return
         }
-        const decision = this.policy.evaluate(this.viewOf(measured), 'up', now, boundedSource === undefined)
+        const decision = this.policy.evaluate(this.viewOf(measured), 'up', now)
         if (!decision.request) {
             if (decision.reason === 'suspended') {
                 this.mark('suspended')
@@ -1079,14 +1081,14 @@ class ConversationHistoryController {
         // authorize a click while upstream still reports loading.
         const control = measured.control
         if (control === null || control.disabled) return
-        if (boundedSource === undefined && !this.gate.tryStart(now).allowed) {
+        if (!this.gate.tryStart(now).allowed) {
             if (now - this.lastDeferralAt >= DEFERRAL_EVENT_MS) {
                 this.lastDeferralAt = now
                 this.emit('deferred', 'aggregate-limit')
             }
             return
         }
-        if (boundedSource === undefined) this.policy.requested(now)
+        this.policy.requested(now)
         this.lastScrollTop = measured.scroller.scrollTop
         this.pending = { origin: 'automatic', identity, probe: this.probeOf(measured), startedAt: now }
         // Capture before asking Chat to load. At scrollTop=0 an upward wheel or
@@ -1228,7 +1230,7 @@ class ConversationHistoryController {
         else this.interruptedAnchor?.commit()
         this.pending = null
         this.clearPendingTimers()
-        if (pending.origin === 'automatic' && pending.probe.source === undefined) {
+        if (pending.origin === 'automatic') {
             this.policy.committed(now)
             this.gate.release()
         } else this.policy.resume()
@@ -1271,7 +1273,8 @@ class ConversationHistoryController {
             this.observe(this.awaitingRecovery ? this.measure()?.column ?? null : null)
             return
         }
-        if (pending.probe.source === undefined) { this.policy.failed(now); this.gate.release() }
+        this.policy.failed(now)
+        this.gate.release()
         const suspended = this.policy.snapshot(now).suspended
         this.awaitingRecovery = true
         const measured = this.measure()
@@ -1290,7 +1293,7 @@ class ConversationHistoryController {
         if (pending === null) return
         this.pending = null
         this.clearPendingTimers()
-        if (pending.origin === 'automatic' && pending.probe.source === undefined) this.gate.release()
+        if (pending.origin === 'automatic') this.gate.release()
         if (kind === 'reset') {
             this.policy.reset()
             this.mark(null)
@@ -1300,7 +1303,7 @@ class ConversationHistoryController {
             this.emit('reset', detail)
             return
         }
-        if (pending.origin === 'automatic' && pending.probe.source === undefined) this.policy.failed(now)
+        if (pending.origin === 'automatic') this.policy.failed(now)
         const measured = this.measure()
         this.awaitingRecovery = true
         this.recoveryProbe = measured === null ? null : this.probeOf(measured)
@@ -1330,7 +1333,7 @@ class ConversationHistoryController {
         if (pending === null) return
         this.pending = null
         this.clearPendingTimers()
-        if (pending.origin === 'automatic' && pending.probe.source === undefined) this.gate.release()
+        if (pending.origin === 'automatic') { this.policy.abandoned(this.now()); this.gate.release() }
         this.observe(null)
         this.emit('reset', detail)
     }

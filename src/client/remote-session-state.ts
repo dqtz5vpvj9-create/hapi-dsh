@@ -22,7 +22,8 @@ export class RemoteSessionState {
   observe(session: SourceSession): SourceSession {
     this.authoritative.add(session.id); this.sessions.set(session.id, session); return session
   }
-  hint(session: SourceSession): SourceSession {
+  hint(session: SourceSession, active = true): SourceSession {
+    if (!active) this.authoritative.delete(session.id)
     const previous = this.sessions.get(session.id)
     const connection = session.connection ?? (session.status !== 'offline' && previous?.connection?.state === 'offline' ? undefined : previous?.connection)
     const accepted = previous && this.authoritative.has(session.id) ? { ...session, ...previous, ...(connection ? { connection } : {}), updatedAt: Math.max(previous.updatedAt, session.updatedAt),

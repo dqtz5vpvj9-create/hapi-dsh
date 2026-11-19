@@ -43,7 +43,7 @@ export function hasTerminalControls(component: unknown): boolean {
 }
 function CopyText({ snapshot, t }: { snapshot: TerminalTextSnapshot; t: TerminalTranslate }) {
   const content = useRef<HTMLDivElement>(null), pre = useRef<HTMLPreElement>(null), previous = useRef<{ top: number; height: number } | null>(null)
-  const [status, setStatus] = useState(''), [shown, setShown] = useState(200)
+  const [status, setStatus] = useState<'terminal.copy.success' | 'terminal.copy.failed'>(), [shown, setShown] = useState(200)
   const remaining = Math.max(0, snapshot.lines.length - shown), text = snapshot.lines.slice(remaining).join('\n')
   useLayoutEffect(() => {
     const element = pre.current
@@ -58,10 +58,10 @@ function CopyText({ snapshot, t }: { snapshot: TerminalTextSnapshot; t: Terminal
       setShown(value => value + 200)
     }}>{t('terminal.copy.loadMore').replace('{count}', String(remaining))}</button>}
     <pre ref={pre} tabIndex={0} aria-label={t('terminal.copy.textLabel')}>{text}</pre>
-    <p className="hapi-terminal-copy-status" role="status">{status}</p><button type="button" disabled={!text} onClick={() => { void (async () => {
+    <p className="hapi-terminal-copy-status" role="status">{status && t(status)}</p><button type="button" disabled={!text} onClick={() => { void (async () => {
       const selection = window.getSelection(), selected = selection?.anchorNode && selection.focusNode && pre.current?.contains(selection.anchorNode) && pre.current.contains(selection.focusNode) ? selection.toString() : ''
       const copied = await copyTerminalText(selected || text, content.current!)
-      setStatus(t(copied ? 'terminal.copy.success' : 'terminal.copy.failed'))
+      setStatus(copied ? 'terminal.copy.success' : 'terminal.copy.failed')
     })() }}>{t('button.copy')}</button></div>
 }
 

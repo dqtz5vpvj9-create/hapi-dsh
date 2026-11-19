@@ -24,7 +24,8 @@ export function clearSourceStorage(storage: Storage): void {
       const separator = key.lastIndexOf(':')
       const prefix = key.startsWith('hhpi:outbox:v1:') ? 'hhpi:outbox:v1:' : key.startsWith('hhpi:creation:v1:') ? 'hhpi:creation:v1:' : 'hhpi:native-actions:v1:'
       const scope = key.slice(prefix.length, separator)
-      const id = decodeURIComponent(key.slice(separator + 1))
+      let id: string
+      try { id = decodeURIComponent(key.slice(separator + 1)) } catch { storage.removeItem(key); continue }
       retirements.push(new RemoteOperationLedger({ storage, scope }).transition(id, () => null, () => storage.removeItem(key)))
     }
     storage.removeItem(key)

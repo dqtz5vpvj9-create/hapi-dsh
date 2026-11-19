@@ -6,6 +6,16 @@ export function bytes(data: RawData): Buffer {
     return Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data instanceof ArrayBuffer ? new Uint8Array(data) : data);
 }
 
+/** A failed endpoint write belongs to its socket channel. The multiplexer still
+ * acknowledges the frame so sibling channels can keep using the connection. */
+export async function deliverSocketData(socket: WebSocket | undefined, frame: Extract<FederationFrame, { type: 'data' }>): Promise<void> {
+    if (socket?.readyState !== WebSocket.OPEN) return;
+    try {
+        await new Promise<void>((resolve, reject) => socket.send(frame.data, { binary: frame.binary === true },
+            error => error ? reject(error) : resolve()));
+    } catch { socket.terminate(); } // The channel's close handler drains its queue and sends ws-close.
+}
+
 /** Per-chunk acknowledgments bound buffering independently for every live HTTP/WS channel. */
 export class Tunnel {
     private readonly pending = new Map<string, { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();

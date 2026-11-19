@@ -17,7 +17,7 @@ export function installNativeIntegration(ctx: Context, composer: SourceComposerB
     try {
         disposers.push(installSourceAppearance(ctx), installSourceTerminalActions(ctx))
         disposers.push(installSourceConversation(ctx, composer, navigation))
-        disposers.push(installSourceVoice(ctx, ctx.locale.getSnapshot().active))
+        disposers.push(installSourceVoice(ctx))
         disposers.push(installNativeComposerAdmission(ctx.sessions, ctx.conversation.blocks, {
             t: ctx.locale.bind('hapiWorkspace'), subscribe: listener => ctx.locale.subscribe(listener),
         }))

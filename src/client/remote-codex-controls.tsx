@@ -184,9 +184,10 @@ function CodexControls({ ctx, api, props, session, metadata, codex }: EntryProps
   const state = useSyncExternalStore(settings.subscribe, settings.getSnapshot)
   useEffect(() => () => settings.dispose(), [settings])
   useEffect(() => settings.observe(metadata), [settings, metadata])
+  const zh = useSyncExternalStore(listener => ctx.locale.subscribe?.(listener) ?? (() => {}), () => ctx.locale.getSnapshot().active).startsWith('zh')
   const locked = props.useInput(value => value.phase === 'adjudicating' || value.phase === 'submitting')
   return <SourceControls ctx={ctx} props={props} initial={{ model: codex.model, effort: codex.reasoningEffort, permission: null, serviceTier: null, collaboration: record(codex.settings?.collaborationMode) && typeof codex.settings.collaborationMode.mode === 'string' ? codex.settings.collaborationMode.mode : null }}
-    actionsContent={(onSubpageChange, actionsOpen) => <CodexActions key={metadata.id} ctx={ctx} session={session} metadata={metadata} zh={ctx.locale.getSnapshot().active.startsWith('zh')} onSubpageChange={onSubpageChange} actionsOpen={actionsOpen}/>}
+    actionsContent={(onSubpageChange, actionsOpen) => <CodexActions key={metadata.id} ctx={ctx} session={session} metadata={metadata} zh={zh} onSubpageChange={onSubpageChange} actionsOpen={actionsOpen}/>}
     permissionCapable {...state} sourceLocked={locked || sourceIsOffline(metadata)} refresh={settings.refresh} apply={settings.apply}
     {...(session.nativeActions?.get(metadata.id, 'settings')?.phase === 'prepared' ? { resume: settings.continuePending } : {})}/>
 }

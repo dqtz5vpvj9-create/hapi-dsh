@@ -7,6 +7,8 @@
  * always associated with exactly one Pane element; the page-global seamless
  * controller resolves the control from the element it is acting on.
  */
+import { isSourceSessionId } from '../remote/protocol.ts';
+import { remoteReadingOwner } from './remote-reading-owner.ts';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ChatConversationViewNode } from '@deepseek-ai/dsh-client-ui-chat/client';
 
@@ -192,9 +194,10 @@ export function installPaneMountedChatConsumer(ctx: Context, pane: MountedChatPa
  * @returns disposer clearing only the occurrences installed by this consumer.
  */
 export function installSharedMountedChatConsumer(
-    ctx: Context, owner: (element: HTMLElement) => MountedChatPane | undefined, readLatest: ReadLatestV1,
+    ctx: Context, owner: (element: HTMLElement) => HTMLElement | undefined, readLatest: ReadLatestV1,
 ): () => void {
-    const occurrences = new Map<HTMLElement, { pane: MountedChatPane; control: MountedChatControlV1 }>();
+    const latestPanes = new WeakMap<AbortSignal, HTMLElement>();
+    const occurrences = new Map<HTMLElement, { pane: HTMLElement; control: MountedChatControlV1 }>();
     const release = (element: HTMLElement): void => {
         const previous = occurrences.get(element);
         if (!previous) return;
@@ -203,15 +206,39 @@ export function installSharedMountedChatConsumer(
         occurrences.delete(element);
     };
     const consumer: MountedChatConsumerV1 = {
-        readLatest,
+        async readLatest(sessionId, signal) {
+            if (!isSourceSessionId(sessionId)) return;
+            const pane = latestPanes.get(signal);
+            const reader = pane ? remoteReadingOwner(pane) : undefined;
+            if (!reader) return readLatest(sessionId, signal);
+            if (reader.sessionId !== sessionId || !await reader.returnToLive(signal)) throw new Error('The source reading window is unavailable.');
+        },
         onMountedChat(control, element) {
             if (!element) return;
             release(element);
             if (!control) return;
             const pane = owner(element);
             if (!pane) return;
-            occurrences.set(element, { pane, control });
-            publishPaneMountedChat(pane, control, true);
+            const sessionId = element.closest<HTMLElement>('[data-conversation-session]')?.dataset.conversationSession
+                ?? element.closest<HTMLElement>('[data-hapi-session-view]')?.dataset.hapiSessionView;
+            const source = isSourceSessionId(sessionId ?? '');
+            // The official shared service receives only (sessionId, signal).
+            // Carry the calling occurrence through that callback, including when
+            // two panes navigate the same session concurrently.
+            const mounted = source ? {
+                version: control.version, read: control.read.bind(control), subscribe: control.subscribe.bind(control),
+                loadOlder: control.loadOlder.bind(control), reveal: control.reveal.bind(control),
+                ...(control.renderedNode && { renderedNode: control.renderedNode.bind(control) }),
+                ...(control.checkpointReading && { checkpointReading: control.checkpointReading.bind(control) }),
+                ...(control.preparePageCommit && { preparePageCommit: control.preparePageCommit.bind(control) }),
+                async toLatest(signal?: AbortSignal) {
+                    const navigation = AbortSignal.any(signal ? [signal] : []);
+                    latestPanes.set(navigation, pane);
+                    try { await control.toLatest(navigation) } finally { latestPanes.delete(navigation) }
+                },
+            } : control;
+            occurrences.set(element, { pane, control: mounted });
+            publishPaneMountedChat(pane, mounted, source);
         },
     };
     const unprovide = ctx.reflect.provide('mountedChatConsumer', consumer);

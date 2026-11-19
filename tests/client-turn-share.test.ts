@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
 import { test } from 'node:test';
 import type { ChatSnapshot, ChatConversationViewNode } from '@deepseek-ai/dsh-client-ui-chat/client';
 import type { ConversationBinding, TurnLocation } from '@deepseek-ai/dsh-client-ui-conversation/client';
@@ -54,4 +55,29 @@ test('image dimensions stay readable within the 24 MP memory and browser canvas 
     assert.equal(shareImageScale(1200, 20000), 1);
     assert.throws(() => shareImageScale(960, 40000), /too large/);
     assert.throws(() => shareImageScale(0, 400), /no visible content/);
+});
+
+test('capturing a federated image uses the source fetcher and inlines the returned bytes', async () => {
+    const { JSDOM } = createRequire(import.meta.url)('jsdom') as { JSDOM: new (html: string, options: { url: string }) => { window: Window & typeof globalThis } };
+    const { captureShareTurn } = await import('../src/client/turn-share-dom.ts');
+    const dom = new JSDOM('<main><section data-chat-turn="1" data-chat-node-key="reply"><img src="/files/image.png"></section></main>', { url: 'https://display.invalid' });
+    const substitutions = { document: dom.window.document, location: dom.window.location, FileReader: dom.window.FileReader,
+        getComputedStyle: () => Object.assign([], { getPropertyValue: () => '' }) };
+    const previous: PropertyDescriptorMap = Object.getOwnPropertyDescriptors(globalThis);
+    Object.assign(globalThis, substitutions);
+    dom.window.HTMLImageElement.prototype.decode = async () => {};
+    try {
+        const urls: string[] = [];
+        const result = await captureShareTurn(dom.window.document.querySelector('main')!,
+            { turn: 1, startSeq: 1, endSeq: 2, time: 1, keys: ['reply'] }, new AbortController().signal,
+            async input => { urls.push(String(input)); return { ok: true, blob: async () => new dom.window.Blob(['image'], { type: 'image/png' }) } as Response; });
+        assert.deepEqual(urls, ['https://display.invalid/files/image.png']);
+        assert.match(result.html, /src="data:image\/png;base64,aW1hZ2U="/u);
+    } finally {
+        for (const key of Object.keys(substitutions)) {
+            const descriptor = previous[key];
+            if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key);
+        }
+        dom.window.close();
+    }
 });

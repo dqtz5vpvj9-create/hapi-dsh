@@ -49,14 +49,14 @@ export function sourceReadingPosition(binding: SessionBinding, node: ChatConvers
     const seq = bodySequence(node, index.callSeqByCallId)
     if (seq === undefined || !Number.isSafeInteger(seq) || seq < 0) return undefined
     const entry = index.bySeq.get(seq)
-    if (!entry || !Number.isSafeInteger(entry.event.time) || entry.event.time < 0) return undefined
-    if (!isSourceSessionId(binding.sessionId)) return { position: { kind: 'dsh', seq }, at: entry.event.time }
+    if (!entry || !Number.isFinite(entry.event.time)) return undefined
+    if (!isSourceSessionId(binding.sessionId)) return { position: { kind: 'dsh', seq }, at: Math.max(0, Math.floor(entry.event.time)) }
     const source = binding.session as typeof binding.session & {
         readingWindowPosition?(version: string, seq: number): { epoch: string; seq: number; at: number } | undefined
     }
     if (!version) return undefined
     const accepted = source.readingWindowPosition?.(version, seq)
-    return accepted ? { position: { kind: 'hhpi', epoch: accepted.epoch, seq: accepted.seq }, at: accepted.at } : undefined
+    return accepted && Number.isFinite(accepted.at) ? { position: { kind: 'hhpi', epoch: accepted.epoch, seq: accepted.seq }, at: Math.max(0, Math.floor(accepted.at)) } : undefined
 }
 
 /** Subscribe only after the real occurrence is ready; never retain or navigate another view. */

@@ -65,3 +65,15 @@ test('a saved local canonical prioritizes its paired online original before the 
     assert.equal(preferredSourceBootHost({ hostId: 'explicit', sessionId: address.sessionId }, paired), 'explicit');
     assert.equal(preferredSourceBootHost({ hostId: 'local', sessionId: 'hhpi:malformed' }, paired), 'local');
 });
+
+test('a continuously busy foreground releases pending host boot at its deadline', async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 100 })
+    const order: string[] = [], queue = new HostBootQueue(() => 'elsewhere', () => true)
+    t.after(() => queue.dispose())
+    queue.add('background', async () => { order.push('background') })
+    t.mock.timers.tick(5900)
+    assert.deepEqual(order, [])
+    queue.prioritize()
+    t.mock.timers.tick(101)
+    assert.deepEqual(order, ['background'])
+})

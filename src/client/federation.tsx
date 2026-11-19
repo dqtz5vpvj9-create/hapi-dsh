@@ -2,7 +2,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from './source-workspace-client.ts'
 import { taggedRemote } from '../client-api.ts'
 import { CatalogRefresh } from './catalog-refresh.ts'
-import { catalogFailureText } from './error-policy.ts'
+import { catalogFailureText, noticeText } from './error-policy.ts'
 import { sameSourceGeneration, canReuseGenerationSurface, replacementReady, stageGenerationSurface, revealGenerationSurface } from './surface/generation-handoff.ts'
 import { RecentViews } from './surface/recent-views.ts'
 /** Official DSH Client graphs, isolated by Host and editable pane. */
@@ -19,7 +19,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { z } from 'zod'
 import { remoteValue, type FederationHost } from '../client-api.ts'
-import { errorMessage, parseSessionResourceId, sessionResourceId, type WorkspaceController, type WorkspaceRenderOptions } from './controller.ts'
+import { parseSessionResourceId, sessionResourceId, type WorkspaceController, type WorkspaceRenderOptions } from './controller.ts'
 import { panes, type PaneResource } from './model.ts'
 import { mountPaneNative } from './pane-native.ts'
 import { installPaneMountedChatConsumer } from './mounted-chat-control.ts'
@@ -39,6 +39,7 @@ import { installSourceConversation, SOURCE_CONVERSATION_SERVICES } from './sourc
 import { createAppTargetNavigation } from './app-target-navigation.ts'
 import { createSourceReadHead } from './source-reading-head.ts'
 import { createSessionSourceExporter } from './source-export-state.ts'
+import { installNativeComposerAdmission } from './native-composer.ts'
 import { en, zh } from './locales.ts'
 import { installSourceAppearance } from './appearance/index.tsx'
 import { installSourceTerminalActions } from './source-terminal-actions.tsx'
@@ -430,6 +431,8 @@ function diagnosticMark(name: string): void {
 
 /** One catalog graph per Host and one independently owned UI graph per editable pane. */
 async function bootHost(root: Context, workspace: WorkspaceController, host: FederationHost, signal: AbortSignal, sharedUi: ReturnType<typeof createWorkspaceUiBridge>, shared = false): Promise<HostRuntime> {
+    const language = () => root.locale.getSnapshot().active
+    const retryLabel = () => language().startsWith('zh') ? '重试打开' : 'Retry opening'
     const navigateSourceTarget = createAppTargetNavigation(workspace)
     const sourceNavigation = { hostId: host.id, workspace, navigate: (target: Parameters<typeof navigateSourceTarget>[0], signal: AbortSignal,
         destination?: Parameters<typeof navigateSourceTarget>[3]) => navigateSourceTarget(target, undefined, signal, destination) }
@@ -465,16 +468,17 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
         const focused = workspace.store.focusedPane(), resource = focused.resource
         if (resource.kind !== 'empty' && resource.kind !== 'chat') {
             const surface = document.querySelector<HTMLElement>(`[data-hapi-pane-instance="${CSS.escape(focused.id)}"]`)
-            if (surface?.dataset.hapiPaneBooted !== 'true') return true
+            if (surface?.dataset.hapiPaneBootFailed !== 'true' && surface?.dataset.hapiPaneBooted !== 'true') return true
         } else if (foregroundDemand() === 'pending') return true
         return resourceActivity.busy()
     })
     const unresourceBoots = workspace.subscribe(resourceBoots.prioritize)
     const foregroundSource = (): SessionId | undefined => {
         const resource = workspace.store.focusedPane().resource
-        const raw = workspace.pendingStartupSourceId ?? (resource.kind === 'chat' ? parseSessionResourceId(resource.sessionId).sessionId : undefined)
-        if (!raw || !isSourceSessionId(raw)) return
-        try { if (parseSourceSessionId(raw).machineId === host.id) return raw as SessionId } catch { /* Invalid links retain their existing error. */ }
+        try {
+            const raw = workspace.pendingStartupSourceId ?? (resource.kind === 'chat' ? parseSessionResourceId(resource.sessionId).sessionId : undefined)
+            if (raw && isSourceSessionId(raw) && parseSourceSessionId(raw).machineId === host.id) return raw as SessionId
+        } catch { /* Invalid links retain their existing error. */ }
     }
     // Pane roots outlive their position in the workspace React tree. Moving a
     // pane, hiding a window, or visiting a primary Host plugin page must preserve
@@ -633,27 +637,44 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
         surface.addEventListener('pointerdown', focus, true); surface.addEventListener('focusin', focus, true)
         const activate = (): void => {
             if (disposed || retired || starting || view) return
-            starting = true; delete surface.dataset.hapiPaneDeferred; surface.dataset.hapiPaneBooting = 'true'
+            starting = true; delete surface.dataset.hapiPaneBootFailed; delete surface.dataset.hapiPaneDeferred; surface.dataset.hapiPaneBooting = 'true'
             opening = observePaneOpening(surface, { hostId: host.id, sessionId: sourceId },
                 context.sessions.binding(sourceId as SessionId)?.session.getSnapshot().openState === 'open')
             void (async () => {
                 try {
-                    await waitForCatalogSession(context.sessions, sourceId as SessionId, activeSignal)
+                    const hhpi = context.get('hhpiSessions')
+                    await waitForCatalogSession(context.sessions, sourceId as SessionId, activeSignal,
+                        hhpi ? { resolveSession: (id, signal) => hhpi.resolveSession(id, signal) } : {})
                     if (disposed || retired || activeSignal.aborted) return
                     diagnosticMark('hapi-dsh:target:catalog-ready')
                     diagnosticMark('hapi-dsh:target:retain-start')
                     reference = context.sessions.retain(sourceId as SessionId, { source: 'hapiWorkspace' })
                     catalog?.releasePreparation?.(sourceId as SessionId)
                     historySubscriptions.push(reference.binding.eventSource.subscribe(scheduleHistoryRelease), reference.binding.session.subscribe(scheduleHistoryRelease))
-                    void reference.ready.then(binding => {
+                    const retained = reference
+                    void retained.ready.then(binding => {
+                        if (reference !== retained || disposed) return
                         referenceReady = true
                         diagnosticMark('hapi-dsh:target:ready')
                         opening?.referenceReady(binding.session.getSnapshot().blank)
-                    }, () => opening?.stop('error'))
+                    }, () => { if (reference === retained) opening?.stop('error') })
                     renderHostRoot?.()
                     view = sessionViews!.mount({ paneId, instanceId: `${paneId}:${++sharedViewSequence}`, reference, target: surface, navigation,
+                        retryOpen: () => {
+                            if (!view || starting || disposed || retired) return
+                            const failed = view
+                            starting = true
+                            void failed.dispose().then(() => {
+                                if (disposed || retired) return
+                                view = undefined
+                                for (const stop of historySubscriptions.splice(0)) stop()
+                                reference?.release(); reference = undefined; referenceReady = false
+                                starting = false
+                                activate()
+                            }).catch(error => { starting = false; workspace.report(error) })
+                        },
                         onReady: () => {
-                            delete surface.dataset.hapiPaneBooting; surface.dataset.hapiPaneBooted = 'true'
+                            delete surface.dataset.hapiPaneBootFailed; delete surface.dataset.hapiPaneBooting; surface.dataset.hapiPaneBooted = 'true'
                             const id = sourceId as SessionId, previous = recentlyViewed.indexOf(id)
                             if (previous !== -1) recentlyViewed.splice(previous, 1)
                             recentlyViewed.unshift(id); recentlyViewed.length = Math.min(recentlyViewed.length, 5)
@@ -662,11 +683,22 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                             warmup?.update(recentlyViewed)
                             scheduleWarmStart()
                         },
-                        onError: error => { opening?.stop('error'); if (!disposed && !activeSignal.aborted) workspace.report(error) },
+                        onError: () => { opening?.stop('error'); delete surface.dataset.hapiPaneBooting; surface.dataset.hapiPaneBootFailed = 'true' },
                     })
                 } catch (error) {
                     opening?.stop('error')
-                    if (!disposed && !activeSignal.aborted) { surface.textContent = errorMessage(error); surface.setAttribute('role', 'alert'); workspace.report(error) }
+                    if (!disposed && !activeSignal.aborted) {
+                        for (const stop of historySubscriptions.splice(0)) stop()
+                        reference?.release(); reference = undefined; referenceReady = false
+                        delete surface.dataset.hapiPaneBooting
+                        surface.dataset.hapiPaneBootFailed = 'true'
+                        const alert = document.createElement('div'), message = document.createElement('p'), retry = document.createElement('button')
+                        alert.className = 'hapi-empty'; alert.setAttribute('role', 'alert')
+                        message.textContent = noticeText(error, language())
+                        retry.type = 'button'; retry.textContent = retryLabel()
+                        retry.onclick = () => { alert.remove(); activate() }
+                        alert.append(message, retry); surface.replaceChildren(alert)
+                    }
                 } finally { starting = false }
             })()
         }
@@ -680,7 +712,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                 presentation = next; for (const listener of listeners) listener()
             }
             surface.hidden = !next.visible
-            if (next.visible) activate()
+            if (next.visible && surface.dataset.hapiPaneBootFailed !== 'true') activate()
             else if (!view) surface.dataset.hapiPaneDeferred = 'true'
             if (!next.visible) scheduleHistoryRelease()
         }
@@ -820,7 +852,12 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                         ...(currentResource.document.kind === 'file' && currentResource.document.machineId ? { machineId: currentResource.document.machineId } : {}),
                     } : undefined)
                 renderer.render(pane.renderView(reference, { target, ...presentation }))
-            } catch (error) { renderer.render(<div className="hapi-empty" role="alert"><p>{errorMessage(error)}</p></div>) }
+                delete surface.dataset.hapiPaneBootFailed
+            } catch (error) {
+                surface.dataset.hapiPaneBootFailed = 'true'
+                renderer.render(<div className="hapi-empty" role="alert"><p>{noticeText(error, language())}</p>
+                    <button type="button" onClick={draw}>{retryLabel()}</button></div>)
+            }
         }
         const capture = (event: KeyboardEvent): void => { runtime?.dispatch(event, true) }
         const bubble = (event: KeyboardEvent): void => { runtime?.dispatch(event, false) }
@@ -846,16 +883,19 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
         }
         const start = async (): Promise<void> => {
             const currentGeneration = ++generation
-            renderer.render(<div className="hapi-loading" role="status">{host.label} · Connecting…</div>)
-            await release()
-            if (disposed || currentGeneration !== generation) return
-            lifetime = new AbortController()
-            const activeSignal = AbortSignal.any([signal, lifetime.signal])
+            delete surface.dataset.hapiPaneBootFailed
+            renderer.render(<div className="hapi-loading" role="status">{host.label} · {language().startsWith('zh') ? '正在连接…' : 'Connecting…'}</div>)
+            const attempt = new AbortController()
+            const activeSignal = AbortSignal.any([signal, attempt.signal])
             const fail = (reason: unknown): void => {
                 if (disposed || currentGeneration !== generation || activeSignal.aborted) return
-                renderer.render(<div className="hapi-empty" role="alert"><p>{errorMessage(reason)}</p><button type="button" onClick={() => { if (boot.begin()) { surface.dataset.hapiPaneBooting = 'true'; void start() } }}>Retry</button></div>)
+                surface.dataset.hapiPaneBootFailed = 'true'
+                renderer.render(<div className="hapi-empty" role="alert"><p>{noticeText(reason, language())}</p><button type="button" onClick={() => { if (boot.begin()) { surface.dataset.hapiPaneBooting = 'true'; void start() } }}>{retryLabel()}</button></div>)
             }
             try {
+                await release()
+                if (disposed || currentGeneration !== generation) return
+                lifetime = attempt
                 const resources = await resourcesForHost()
                 // Refresh the cached Host snapshot first: the rows a pane boots come
                 // from it, so a pane opened after a Host graph revision must not boot
@@ -891,7 +931,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                 // installer is generation-checked: a pane closed during the awaited
                 // install disposes it immediately instead of leaking it.
                 try { performance.mark(`hapi-dsh:pane:native-check:${host.id}:${graph.ctx.get('hapiPaneNative') ? 'has' : 'none'}`) } catch { /* diagnostics are optional */ }
-                if ((host.id === 'local' || graph.ctx.get('hhpiSessions') && graph.ctx.get('sourceFiles')) && !graph.ctx.get('hapiPaneNative')) {
+                if (Boolean(graph.ctx.get('hhpiSessions') && graph.ctx.get('sourceFiles')) && !graph.ctx.get('hapiPaneNative')) {
                     try { performance.mark('hapi-dsh:pane:native-install') } catch { /* diagnostics are optional */ }
                     const disposeNative = await mountPaneNative(graph.ctx, sourceNavigation, surface)
                     if (disposed || currentGeneration !== generation || activeSignal.aborted) { await disposeNative(); return }
@@ -908,13 +948,15 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                 // Activation only starts the catalog poll. Its first response
                 // can still be in flight even when the Host's separate catalog
                 // graph already lists this session.
-                await waitForCatalogSession(graph.ctx.sessions, sourceId as SessionId, activeSignal)
+                const hhpi = graph.ctx.get('hhpiSessions')
+                await waitForCatalogSession(graph.ctx.sessions, sourceId as SessionId, activeSignal,
+                    hhpi ? { resolveSession: (id, signal) => hhpi.resolveSession(id, signal) } : {})
                 if (disposed || currentGeneration !== generation || activeSignal.aborted) return
                 reference = graph.ctx.sessions.retain(sourceId as SessionId, { source: 'hapiWorkspace' })
                 if (resource.kind === 'chat' || resource.kind === 'view' && resource.target.type === 'conversation') {
                     uninitialHistory = bindInitialHistory(surface, reference, navigation)
                 }
-                void reference.ready.catch(fail)
+                void reference.ready.catch(() => {})
                 const shortcuts = graph.ctx.get('shortcuts')
                 if (shortcuts) unshortcut = installNewSessionShortcut(shortcuts, workspace.requestNewSession)
                 const integration = graph.ctx.get('hapiPaneNative')
@@ -945,6 +987,8 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                     workspace.openSession(sessionResourceId(host.id, next))
                 })
                 draw()
+                await reference.ready
+                if (disposed || currentGeneration !== generation || activeSignal.aborted) return
                 boot.succeed()
                 delete surface.dataset.hapiPaneBooting
                 surface.dataset.hapiPaneBooted = 'true'
@@ -966,7 +1010,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
          * retryable; later visibility flips never unload a booted graph.
          */
         const activate = (): void => {
-            if (disposed || retired || boot.phase() !== 'deferred') return
+            if (disposed || retired || surface.dataset.hapiPaneBootFailed === 'true' || boot.phase() !== 'deferred') return
             resourceBoots.add(paneId, async () => {
                 if (disposed || retired || !presentation.visible || !boot.begin()) return
                 delete surface.dataset.hapiPaneDeferred
@@ -1008,7 +1052,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
             // never unloaded, so this is a one-way transition.
             if (shouldBootPane(options, boot.phase() === 'booted')) activate()
             else resourceBoots.remove(paneId)
-            draw()
+            if (boot.phase() === 'booted' && surface.dataset.hapiPaneBootFailed !== 'true') draw()
         }, stop: retention.stop }
         allPanes.add(result)
         if (shouldBootPane(initial, false)) activate()
@@ -1088,12 +1132,14 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                 unhostChrome = () => { unmain(); unchrome() }
                 const sourceConversation = Boolean(context.get('hhpiSessions') && context.get('sourceFiles'))
                 hostUiScope = context.inject(['slots', 'locale', 'sessions', 'uiSession', 'uiConversation', 'conversation', 'sidebarRight', 'hapiWorkspaceUi',
-                    ...(sourceConversation ? SOURCE_CONVERSATION_SERVICES : [])], owner => {
-                    const disposers: Array<() => void> = []
+                    ...(sourceConversation ? SOURCE_CONVERSATION_SERVICES : ['shortcuts'] as const)], owner => {
+                    const disposers = [owner.locale.register('hapiWorkspace', { en, zh }), installNewSessionShortcut(owner.shortcuts, workspace.requestNewSession)]
                     if (sourceConversation) {
                         const composer = installSourceComposerBridge(owner)
                         disposers.push(() => composer.dispose())
-                        disposers.push(owner.locale.register('hapiWorkspace', { en, zh }))
+                        disposers.push(installNativeComposerAdmission(owner.sessions, owner.conversation.blocks, {
+                            t: owner.locale.bind('hapiWorkspace'), subscribe: listener => owner.locale.subscribe(listener),
+                        }))
                         disposers.push(installSourceConversation(owner, composer, sourceNavigation))
                     } else {
                         disposers.push(installTurnSharing(owner), installShareReceiver(owner))
@@ -1165,7 +1211,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
             readHead: createSourceReadHead(host.id, catalog!.ctx.remote.session, catalog!.ctx.get('hhpiSessions')?.api),
             id: host.id, label: host.label, sessions: catalog!.ctx.sessions, navigation: catalog!.ctx.uiWorkspace, workspaces: catalog!.ctx.workspaces, workspaceState: catalog!.ctx.workspaces.list,
             directoryBrowsing: [...catalog!.ctx.loader.entries()].some(entry => entry.options.name === '@deepseek-ai/dsh-client-ui-directory-picker-browse'),
-            ...(catalog!.ctx.get('hhpiSessions') ? { sourceCreation: catalog!.ctx.hhpiSessions, sourceActions: catalog!.ctx.hhpiSessions.sourceActions } : {}),
+            ...(catalog!.ctx.get('hhpiSessions') ? { sourceWorkspaceAuthority: catalog!.ctx.hhpiSessions, sourceCreation: catalog!.ctx.hhpiSessions, sourceActions: catalog!.ctx.hhpiSessions.sourceActions } : {}),
             locateSourcePosition: (request, signal) => catalog!.ctx.remote.sourceNavigation.locatePosition(request, signal),
             resumeContext: (request, signal) => catalog!.ctx.remote.sourceNavigation.resumeContext(request, signal),
             sourceDirectories: (request, signal) => catalog!.ctx.remote.sourceWorkspace.directories(request, signal),
@@ -1219,7 +1265,8 @@ export function installFederation(ctx: Context, workspace: WorkspaceController, 
         if (workspace.pendingDirectoryMachineId && pairedHosts.some(host => host.id === workspace.pendingDirectoryMachineId && host.online)) return workspace.pendingDirectoryMachineId
         if (workspace.pendingStartupSourceId) return preferredSourceBootHost({ hostId: 'local', sessionId: workspace.pendingStartupSourceId }, pairedHosts)
         const resource = workspace.store.focusedPane().resource
-        return resource.kind === 'empty' ? undefined : preferredSourceBootHost(parseSessionResourceId(resource.sessionId), pairedHosts)
+        try { return resource.kind === 'empty' ? undefined : preferredSourceBootHost(parseSessionResourceId(resource.sessionId), pairedHosts) }
+        catch { return undefined }
     }, () => {
         const pane = workspace.store.focusedPane()
         if (pane.resource.kind === 'empty') return activity.busy()
@@ -1230,8 +1277,7 @@ export function installFederation(ctx: Context, workspace: WorkspaceController, 
         const surface = document.querySelector(`[data-hapi-pane-instance="${CSS.escape(pane.id)}"]`)
         const opening = surface?.getAttribute('data-hapi-pane-opening')
         const pending = opening ? opening === 'loading' || opening === 'painting' : !surface?.hasAttribute('data-hapi-pane-booted')
-        if (pending) activity.defer()
-        return pending || activity.busy()
+        return (surface?.getAttribute('data-hapi-pane-boot-failed') !== 'true' && pending) || activity.busy()
     })
     const unprioritize = workspace.subscribe(boots.prioritize)
     const hosts = new FederationHosts({

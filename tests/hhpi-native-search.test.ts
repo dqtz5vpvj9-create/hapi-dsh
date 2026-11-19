@@ -188,3 +188,38 @@ test('a foreign conversation or unsupported occurrence capability never falls ba
     assert.deepEqual(f.calls.map(x => x.method), ['thread/read'])
   } finally { controller.dispose() }
 })
+
+test('common matches stop at fifty rows and resume from the exact continuation', async () => {
+  const f = fixture(({ params }) => {
+    const start = Number(params?.cursor ?? 0)
+    const count = Math.min(17, Number(params?.limit), 112 - start)
+    return { data: Array.from({ length: count }, (_, i) => ({ thread: thread(String(start + i)), snippet: 'match' })),
+      nextCursor: start + count === 112 ? null : String(start + count) }
+  })
+  const search = new NativeSourceSearch(route, f.api, f.current)
+  try {
+    await search.search('match')
+    assert.equal(search.getSnapshot().rows.length, 50)
+    assert.equal(search.getSnapshot().nextCursor, '50')
+    await Promise.all([search.next(), search.next()])
+    assert.equal(search.getSnapshot().nextCursor, '100')
+    await search.next()
+    assert.deepEqual(search.getSnapshot().rows.map(row => row.nativeId), Array.from({ length: 112 }, (_, i) => String(i)))
+    assert.equal(search.getSnapshot().complete, true)
+  } finally { search.dispose() }
+})
+
+test('a sparse scan yields a continuation even before the first match', async () => {
+  const f = fixture(({ params }) => {
+    const cursor = Number(params?.cursor ?? 0)
+    return cursor < 8 ? { data: [], nextCursor: String(cursor + 1) } : { data: [{ thread: thread('found'), snippet: 'match' }], nextCursor: null }
+  })
+  const search = new NativeSourceSearch(route, f.api, f.current)
+  try {
+    await search.search('match')
+    assert.equal(search.getSnapshot().nextCursor, '8')
+    assert.equal(search.getSnapshot().complete, false)
+    await search.next()
+    assert.equal(search.getSnapshot().rows[0]?.nativeId, 'found')
+  } finally { search.dispose() }
+})

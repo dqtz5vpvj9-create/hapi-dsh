@@ -9,16 +9,16 @@ import { panes } from './model.ts'
 /** An existing conversation occurrence captured by its originating action. */
 export interface AppTargetPane { readonly hostId: string; readonly paneId: string; readonly sessionId: string }
 
-export function createAppTargetNavigation(controller: Pick<WorkspaceController, 'host' | 'openSession'> & { store: Pick<WorkspaceController['store'], 'focusedPane' | 'getSnapshot' | 'focus'> }) {
+export function createAppTargetNavigation(controller: Pick<WorkspaceController, 'host' | 'openSession'> & { readonly currentNavigationRevision?: number; store: Pick<WorkspaceController['store'], 'focusedPane' | 'getSnapshot' | 'focus'> }) {
     let revision = 0
     return async (raw: AppTarget, requestState: 'pending' | 'settled' | undefined, signal: AbortSignal, destination?: AppTargetPane): Promise<void> => {
-        const mine = ++revision, target = appTargetSchema.parse(raw), layout = controller.store.getSnapshot()
+        const mine = ++revision, target = appTargetSchema.parse(raw), navigation = controller.currentNavigationRevision
         const paneAt = () => destination && controller.store.getSnapshot().windows.flatMap(window => panes(window.root)).find(pane => pane.id === destination.paneId)
         const original = paneAt()
         const originalResource = original && JSON.stringify(original.resource)
         const current = (): void => {
             signal.throwIfAborted()
-            if (mine !== revision || !destination && controller.store.getSnapshot() !== layout) throw new Error('A newer navigation replaced this target.')
+            if (mine !== revision || !destination && navigation !== controller.currentNavigationRevision) throw new Error('A newer navigation replaced this target.')
             if (destination && (destination.hostId !== target.source.hostId || !original
                 || original.resource.kind !== 'chat' && !(original.resource.kind === 'view' && original.resource.target.type === 'conversation')
                 || original.resource.sessionId !== sessionResourceId(destination.hostId, destination.sessionId)

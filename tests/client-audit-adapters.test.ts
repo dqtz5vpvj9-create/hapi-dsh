@@ -13,6 +13,7 @@ test('reading bookmarks preserve stable source identity and remain compatible wi
 })
 
 test('document selection retains exact selected lines, path and supplied revision without claiming a missing revision', () => {
-    assert.equal(selectionQuote('/source/a.ts', 'a\n\nb', 'rev-1'), '[选区引用 / Document selection]\nSource: /source/a.ts\nRevision: rev-1\n> a\n> \n> b\n')
+    assert.equal(selectionQuote('/source/a.ts', 'a\n\nb', 'rev-1'), '[Document selection]\nSource: /source/a.ts\nRevision: rev-1\n> a\n> \n> b\n')
+    assert.equal(selectionQuote('/source/b', '选中文字', undefined, true), '[选区引用]\n来源：/source/b\n版本：未提供\n> 选中文字\n')
     assert.match(selectionQuote('/source/b', 'selected'), /Revision: not reported/)
 })

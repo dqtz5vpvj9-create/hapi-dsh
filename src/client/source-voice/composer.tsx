@@ -8,7 +8,7 @@ import type { SessionInput, TokenSpan } from '@deepseek-ai/dsh-client-ui-convers
 import type { WorkspaceUiScope } from '../workspace-ui.ts'
 import { useWorkspacePane } from '../surface/pane-context.tsx'
 import { assertVoiceBinding } from './context.ts'
-import { supportsDictation, useSourceDictation } from './dictation.ts'
+import { dictationErrorText, supportsDictation, useSourceDictation } from './dictation.ts'
 import { VoicePreferencesPanel, useVoicePreferences, words } from './settings.tsx'
 import { useComposerIdentity, type ComposerIdentity } from '../composer-identity.ts'
 import { accountComposerDraftKey, readComposerRecoveries, writeComposerRecoveries, subscribeComposerRecoveries, notifyComposerRecoveries, type RecoveredComposerDraft } from '../composer-autosave.ts'
@@ -126,9 +126,9 @@ export function VoiceComposer({ ctx, ui, language, binding, composer, initialOpe
             const actions = latest.current.inputActions
             insertion.current = { span: actions.captureInsertion(), binding, actions, identity, key, id: randomId(), input: ctx.conversation.input.for(binding.ctx) }
             await dictation.start(preferences)
-        } catch {
+        } catch (cause) {
             ui.voice.release(ownerId)
-            setNotice(tr('Local dictation could not start. Check microphone permission and the browser’s language pack.', '无法启动本机听写，请检查麦克风权限和浏览器语言包。'))
+            setNotice(dictationErrorText(cause, tr))
         }
     }
     const insertPending = () => {
@@ -147,7 +147,7 @@ export function VoiceComposer({ ctx, ui, language, binding, composer, initialOpe
     }
     const status = ({ idle: tr('Ready to dictate', '准备听写'), connecting: tr('Checking local speech recognition…', '正在检查本机语音识别…'),
         listening: tr('Listening', '正在听写'), processing: tr('Finishing dictation…', '正在完成听写…'),
-        error: tr('Local dictation stopped. Check microphone permission and the installed language pack.', '本机听写已停止，请检查麦克风权限和已安装的语言包。') })[dictation.status]
+        error: dictationErrorText(dictation.error, tr) })[dictation.status]
     return <div className="hapi-voice-seat"><button type="button" className={active ? 'hapi-voice-trigger hapi-voice-live' : 'hapi-voice-trigger'}
         aria-haspopup="dialog" aria-label={tr('Local dictation', '本机听写')} title={tr('Local dictation', '本机听写')}
         onMouseDown={event => event.preventDefault()} onClick={() => setOpen(true)}>

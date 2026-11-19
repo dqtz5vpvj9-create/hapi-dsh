@@ -1,4 +1,4 @@
-import { createElement, useEffect, useLayoutEffect, useRef, type ComponentType } from 'react';
+import { createElement, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type ComponentType } from 'react';
 import { isSourceSessionId } from '../remote/protocol.ts';
 import type { Context } from '@deepseek-ai/cordis';
 import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots';
@@ -69,7 +69,7 @@ export function installSourceComposerBridge(ctx: Context): SourceComposerBridge 
                 const forwarded = { ...props, onAddFiles: addFiles };
                 return <><CompactAttachmentButton ctx={ctx} props={forwarded}/>
                     <div className="hapi-composer-files" hidden={props.attachments.length === 0}>
-                    <ComposerUploadStatus props={props} zh={ctx.locale.getSnapshot().active.startsWith('zh')}/>
+                    <SourceUploadStatus ctx={ctx} props={props}/>
                     <div className="hapi-composer-file-list">{createElement(Official, { ...props,
                         onAddFiles: addFiles,
                         onRemoveAttachment: removeFile,
@@ -167,12 +167,20 @@ export function installSourceComposerBridge(ctx: Context): SourceComposerBridge 
 
 declare module '@deepseek-ai/cordis' { interface Context { sourceComposer: SourceComposerBridge } }
 
+function useChinese(ctx: Context): boolean {
+    return useSyncExternalStore(listener => ctx.locale.subscribe?.(listener) ?? (() => {}), () => ctx.locale.getSnapshot().active).startsWith('zh');
+}
+
+function SourceUploadStatus({ ctx, props }: { ctx: Context; props: ComposerAttachmentsProps }) {
+    return <ComposerUploadStatus props={props} zh={useChinese(ctx)}/>;
+}
+
 /** The file chooser belongs to this mounted attachment owner, including independent Panes. */
 export function CompactAttachmentButton({ ctx, props }: { ctx: Context; props: ComposerAttachmentsProps }) {
     const picker = useRef<HTMLInputElement>(null);
     const current = useRef(props); current.current = props;
     const pickedOwner = useRef(props.inputActions);
-    const zh = ctx.locale.getSnapshot().active.startsWith('zh');
+    const zh = useChinese(ctx);
     return <>
         <button type="button" className="hapi-compact-attach" aria-label={zh ? '添加附件' : 'Attach files'} disabled={!props.canAcceptDrop}
             onMouseDown={event => event.preventDefault()} onClick={() => { pickedOwner.current = props.inputActions; picker.current?.click(); }}>

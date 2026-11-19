@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { createScope, scopeOf, MutableSessionEventSource } from '@deepseek-ai/dsh-api-session-controller/client'
 import { confirmedNativeArchive } from './remote-operation-contracts.ts'
 import type { AgentScopeHandle, BeginSubmissionInput, Budget, HistoryFeedV1, ISessions, PendingSubmissionRetirement, ProjectionsFace, SessionBinding, SessionFace, SessionListState, SessionReference, SessionRetainInfo, SessionRetainOptions, SessionSnapshot, SessionTarget, SubmissionHandle } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { SessionId } from '@deepseek-ai/dsh-session/types'
+import { SessionSeq, type SessionId } from '@deepseek-ai/dsh-session/types'
 import type { SubagentCatalogEntry } from '@deepseek-ai/dsh-subagent/client'
 import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/types'
 import type { FileAttachmentRef, ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -141,9 +141,9 @@ export class RemoteSourceSession implements SessionFace {
   private disposed = false
   readonly ready: Promise<void>
 
-  constructor(readonly sessionId: SessionId, metadata: SourceSession, readonly history: RemoteSourceHistory, private readonly api: HhpiRemoteApi, private readonly outbox?: RemoteOutbox, private readonly directories?: SourceDirectories, readonly nativeActions?: NativeActionOwner, private readonly sourceUploads?: Pick<SourceWorkspaceApi, 'uploadInputs'>) {
+  constructor(readonly sessionId: SessionId, metadata: SourceSession, readonly history: RemoteSourceHistory, private readonly api: HhpiRemoteApi, private readonly outbox?: RemoteOutbox, private readonly directories?: SourceDirectories, readonly nativeActions?: NativeActionOwner, private readonly sourceUploads?: Pick<SourceWorkspaceApi, 'uploadInputs'>, private readonly sourceActions?: Pick<RemoteSessions['sourceActions'], 'rename'>) {
     this.metadata = new Value(metadata)
-    this.state = new Value<SessionSnapshot>({ sessionId, pendingSubmissions: [], running: metadata.status === 'running' || metadata.status === 'waiting', subagent: null,
+    this.state = new Value<SessionSnapshot>({ sessionId, pendingSubmissions: [], running: !sourceIsOffline(metadata) && (metadata.status === 'running' || metadata.status === 'waiting'), subagent: null,
       removed: false, openState: 'loading', openError: null, hasMore: false, loadingOlder: false, promptError: null, blank: false,
       lastAgentError: null, promptAttempted: false, awaitingFirstTurn: false })
     this.projectionValues.set('hhpiPreparingImages', new Value(false))
@@ -159,10 +159,10 @@ export class RemoteSourceSession implements SessionFace {
     this.stopMetadata = history.subscribeSession(session => { if (!history.metadataFromCache && this.metadata.getSnapshot() !== session) this.update(session) })
     this.deliveries = outbox?.view(sessionId) ?? new Value([])
     this.stopDeliveries = this.deliveries.subscribe(() => { this.syncDeliveries() })
-    this.stopRetirements = outbox?.onRetire((id, observed) => {
+    this.stopRetirements = outbox?.onRetire((id, observed, anonymous) => {
       // Admission and arriving history do not replace the submitting reader's
       // committed body. Its existing exact-message observer owns that handoff.
-      if (observed && this.durableSubmissions.has(id) && this.submissions.has(id)) return
+      if (observed && !anonymous && this.durableSubmissions.has(id) && this.submissions.has(id)) return
       this.retire(id, observed ? { reason: 'observed', attachments: [] } : { reason: 'failed' })
     }) ?? (() => {})
     this.syncDeliveries()
@@ -290,7 +290,11 @@ export class RemoteSourceSession implements SessionFace {
       this.outbox?.retry(operationId)
     } catch (cause) { this.controlStatus.set(cause instanceof Error ? cause.message : 'The original request cannot be resumed.') }
   }
-  discardSubmission(operationId: string): void {
+  discardSubmission(operationId: string): void | Promise<void> {
+    const composer = this.nativeActions?.composer(this.sessionId, operationId)
+    if (composer) {
+      return this.nativeActions!.abandon(this.sessionId, composer.intent).then(() => this.retire(operationId, { reason: 'failed' }))
+    }
     const saved = this.outbox?.get(operationId)
     if (saved?.state === 'queued' && saved.attempts === 0) this.outbox?.abandon(operationId)
     else this.outbox?.discard(operationId)
@@ -311,7 +315,7 @@ export class RemoteSourceSession implements SessionFace {
     if (previous.status !== session.status || previous.updatedAt !== session.updatedAt || JSON.stringify(previous.connection) !== JSON.stringify(session.connection))
       void this.nativeQueue?.refresh()
     const state = this.state.getSnapshot()
-    const running = session.status === 'offline' ? state.running : session.status === 'running' || session.status === 'waiting'
+    const running = !sourceIsOffline(session) && (session.status === 'running' || session.status === 'waiting')
     if (running !== state.running) this.state.set({ ...state, running })
     for (const [key, value] of [['title', session.title], ['hhpiSource', session],
       ['imageLimits', session.capabilities.images ? SOURCE_INPUT_IMAGE_LIMITS : undefined]] as const) {
@@ -452,7 +456,7 @@ export class RemoteSourceSession implements SessionFace {
     const requestId = suppliedId ?? crypto.randomUUID() as SessionRequestId
     // A saved outbox ID never switches to another write carrier after reconnect.
     const saved = this.outbox?.get(requestId)
-    const native = this.nativeSubmissions.has(requestId) || this.nativeSubmissionIds.has(requestId) || this.nativeActions?.get(this.sessionId, 'composer')?.request.operationId === requestId
+    const native = this.nativeSubmissions.has(requestId) || this.nativeSubmissionIds.has(requestId) || !!this.nativeActions?.composer(this.sessionId, requestId)
     if (!saved && (native || this.nativeComposerAvailable() || content.some(part => part.type === 'reference'))) {
       try {
         if (this.disposed) throw sourceError('The source view was released.')
@@ -545,6 +549,7 @@ export class RemoteSourceSession implements SessionFace {
         ...(kind === 'steer' && metadata.activeTurnId ? { turnId: metadata.activeTurnId } : {}) })
       if (receipt.status !== 'accepted') throw sourceError(receipt.message, receipt.status === 'indeterminate')
       this.acceptSubmission(requestId)
+      if (!metadata.codex && !receipt.observed && (kind === 'send' || metadata.agent)) this.retire(requestId, { reason: 'observed', attachments: [] })
       return { ok: true, value: { accepted: true } }
     } catch (cause) {
       const error = cause instanceof RemoteError ? cause as RemoteError<'hhpi/source'> : sourceError(cause instanceof Error ? cause.message : 'The source did not acknowledge this operation.', true)
@@ -646,7 +651,15 @@ export class RemoteSourceSession implements SessionFace {
     try { await this.nativeQueue.update(itemId, action); return { ok: true, value: { accepted: true } } }
     catch (cause) { return { ok: false, error: sourceError(cause instanceof Error ? cause.message : 'The source queue action could not be confirmed.') } }
   }
-  async rename(): ReturnType<SessionFace['rename']> { return { ok: false, error: sourceError('Use the original source name action; this engine does not allocate DSH rename events.') } }
+  async rename(title: string): ReturnType<SessionFace['rename']> {
+    if (!this.sourceActions) return { ok: false, error: sourceError('Renaming is unavailable for this source.') }
+    try {
+      await this.sourceActions.rename(this.sessionId, title)
+      // Native title changes carry no DSH event. Return the current reading frontier.
+      const seq = this.history.entriesAfter(-1).at(-1)?.event.seq ?? SessionSeq(0)
+      return { ok: true, value: { title: title.trim(), seq } }
+    } catch (error) { return { ok: false, error: sourceError(error instanceof Error ? error.message : 'The source could not rename the conversation.') } }
+  }
   async command(): ReturnType<SessionFace['command']> { return { ok: false, error: sourceError('Send source commands as text through its native input.') } }
   async loadOlder(): Promise<void> { throw sourceError('History navigation requires the current Pane reader.') }
   async loadThrough(): Promise<void> { throw sourceError('History navigation requires the current Pane reader.') }
@@ -729,12 +742,12 @@ export class RemoteSessions implements ISessions {
         // An open official reader publishes accepted entries normally. Exact
         // receipt coordinates still reconcile messages outside its viewport;
         // with no Pane, a bounded tail read also works without a rendering graph.
-        if (this.records.has(operation.sessionId as SessionId) && !receipt.observed) return []
+        if (this.metadata.get(operation.sessionId)?.codex && this.records.has(operation.sessionId as SessionId) && !receipt.observed) return []
         const page = result(await this.api.read({ sessionId: operation.sessionId, limit: 160,
           ...(receipt.observed ? { epoch: receipt.observed.epoch, around: receipt.observed.seq } : {}) }, this.lifetime.signal))
         if (page.session.id !== operation.sessionId) throw sourceError('The source returned another session while confirming delivery.', true)
         if (receipt.observed && page.epoch !== receipt.observed.epoch) return []
-        return page.entries
+        return page
       }, createOperations)
     if (original.historySource) this.historySource = original.historySource
     if (original.windowCommit) this.windowCommit = original.windowCommit
@@ -755,27 +768,32 @@ export class RemoteSessions implements ISessions {
   setReadingStorage(access: SourceReadingStorage | undefined, refresh = true): void {
     if (this.storageRevoked && access) return
     if (!this.storageRevoked && access?.scope === this.readingStorage?.scope && access?.storage === this.readingStorage?.storage) return
-    this.storageLifetime.abort(); this.storageLifetime = new AbortController()
-    for (const lifetime of this.workspaceLifetimes.values()) lifetime.abort()
-    this.workspaceLifetimes.clear()
-    ++this.storageGeneration; this.refreshAbort?.abort(); this.refreshAbort = undefined; this.refreshRead = undefined
-    this.catalogReceived = false; this.catalogSnapshot = null
-    for (const creation of this.creations.values()) creation.dispose()
-    this.creations.clear()
-    this.directories.reset(access?.scope ?? 'revoked', this.storageGeneration)
-    this.sourceConnections.clear()
-    for (const id of [...this.metadata.keys()]) this.removeReadingSource(id)
-    this.revokedReadingSources.clear()
-    if (this.readingCache) {
-      this.readingCache.clear(); this.readingCache.dispose(); this.readingCache = undefined
-    }
+    const adopting = !this.readingStorage && !this.storageRevoked && !!access
+    if (!adopting) {
+      this.storageLifetime.abort(); this.storageLifetime = new AbortController()
+      for (const lifetime of this.workspaceLifetimes.values()) lifetime.abort()
+      this.workspaceLifetimes.clear()
+      ++this.storageGeneration; this.refreshAbort?.abort(); this.refreshAbort = undefined; this.refreshRead = undefined
+      this.catalogReceived = false; this.catalogSnapshot = null
+      for (const creation of this.creations.values()) creation.dispose()
+      this.creations.clear()
+      this.directories.reset(access?.scope ?? 'revoked', this.storageGeneration)
+      this.sourceConnections.clear()
+      for (const id of [...this.metadata.keys()]) this.removeReadingSource(id)
+      this.revokedReadingSources.clear()
+      if (this.readingCache) {
+        this.readingCache.clear(); this.readingCache.dispose(); this.readingCache = undefined
+      }
+      this.questionPresentation.clear()
+      this.outbox.clear()
+    } else this.directories.reset(access.scope, this.storageGeneration)
     this.readingStorage = access
-    this.questionPresentation.clear()
-    this.outbox.clear(); this.outbox.setStorage(access)
+    this.outbox.setStorage(access)
     this.nativeActions.setStorage(access)
     if (access) {
       this.readingCache = new SourceReadingCache(access)
-      for (const session of this.readingCache.sessions()) this.metadata.set(session.id, sourceOffline(session))
+      for (const session of this.readingCache.sessions()) if (!this.metadata.has(session.id)) this.metadata.set(session.id, sourceOffline(session))
+      if (adopting) for (const history of this.histories.values()) history.attachCache(this.readingCache)
       if (!this.stopReadingMemory) this.stopReadingMemory = installRemoteReadingMemory(this.ctx, () => this.readingCache, binding => this.ownsBinding(binding), undefined,
         binding => { this.readingSamples.set(binding, (this.readingSamples.get(binding) ?? 0) + 1) })
       if (this.metadata.size) this.catalogChecked = true
@@ -796,8 +814,9 @@ export class RemoteSessions implements ISessions {
   installReadingCheckpoint(updates: WorkspaceUpdatePreparations, binding: SessionBinding,
     reader: () => MountedChatControlV1 | undefined): () => void {
     if (!isSourceSessionId(binding.sessionId)) return () => {}
-    const cache = this.readingCache, access = this.captureWorkspaceAccess(binding.sessionId)
-    if (!cache) throw sourceError('The authenticated reading cache is unavailable. The page remains open.')
+    const cache = this.readingCache
+    if (!cache || !this.readingStorage?.scope) return () => {}
+    const access = this.captureWorkspaceAccess(binding.sessionId)
     return registerSourceReadingCheckpoint(updates, binding, reader, { cache,
       current: () => {
         if (this.readingCache !== cache || access.signal.aborted || !this.ownsBinding(binding)) return false
@@ -915,7 +934,7 @@ export class RemoteSessions implements ISessions {
         this.metadata.set(id, offline); this.records.get(id as SessionId)?.session.update(offline)
       }
       for (const advertised of catalog.sessions) if (!this.revokedReadingSources.has(advertised.id) && unchanged(advertised.id)) {
-        const session = this.acceptedState.hint(advertised)
+        const session = this.acceptedState.hint(advertised, this.histories.get(advertised.id as SessionId)?.hasOpenWindows === true)
         this.metadata.set(session.id, session); this.records.get(session.id as SessionId)?.session.update(session)
       }
       if (catalog.storageScope && catalog.storageScope === this.readingStorage?.scope) {
@@ -951,6 +970,7 @@ export class RemoteSessions implements ISessions {
   private retainWarmHistory(id: SessionId): void {
     const history = this.histories.get(id)
     if (!history) return
+    this.acceptedState.forget(id)
     history.suspend()
     if (!this.readingCache) {
       const timer = setTimeout(() => {
@@ -1002,7 +1022,7 @@ export class RemoteSessions implements ISessions {
       }
       const title = sourceEffectiveTitle(session), parentNativeId = sourceParentNativeId(session)
       byId[id] = { id, title, displayTitle: title, cwd: session.cwd,
-        ...(parentNativeId ? { parentId: sourceSessionId({ ...session, nativeId: parentNativeId }) as SessionId, origin: 'subagent' as const } : {}), running: session.status === 'running' || session.status === 'waiting',
+        ...(parentNativeId ? { parentId: sourceSessionId({ ...session, nativeId: parentNativeId }) as SessionId, origin: 'subagent' as const } : {}), running: !sourceIsOffline(session) && (session.status === 'running' || session.status === 'waiting'),
         retainedBy, blank: false, updatedAt: session.updatedAt, projectionValues: { ...(archive ? { hhpiArchived: archive.archived } : {}), hhpiSource: session, subagentCatalog: children, hhpiDiscovery: discovery } }
       projectionsBySession[id] = { values: byId[id]!.projectionValues!, state: 'ready', error: null }
     }
@@ -1044,14 +1064,16 @@ export class RemoteSessions implements ISessions {
           changes: (request, signal) => followSourceChanges(this.ctx.remote, (cursor, generation) => this.api.changes(cursor, generation), request, signal),
         }, undefined, this.readingCache)
         this.histories.set(target, history)
-        history.subscribeEntries(entries => { this.outbox.observe(target, entries) })
+        const observedHistory = history
+        history.subscribeEntries(entries => { if (entries.length) this.outbox.observe(this.metadata.get(target) ?? target, entries, observedHistory.sourceEpoch) })
+        history.subscribeHead(page => this.outbox.observe(page.session, [], page.epoch, page.after))
         // Subscribe once per shared history, not per Pane/Session face. Cached
         // metadata replay on a later retain is not a new native observation.
         // History disposal clears this subscription with its accepted cache.
-        const observedHistory = history
         history.subscribeSession(session => {
           if (this.lifetime.signal.aborted || observedHistory.metadataFromCache || this.revokedReadingSources.has(session.id)) return
           const changed = JSON.stringify(this.metadata.get(target)) !== JSON.stringify(session)
+          if (this.inactiveHistories.has(target) || this.releaseTimers.has(target)) return
           this.acceptedState.observe(session)
           this.metadata.set(target, session)
           this.historyMetadataRevisions.set(target, ++this.historyMetadataRevision)
@@ -1063,7 +1085,7 @@ export class RemoteSessions implements ISessions {
         })
       }
       const scope = createScope(this.ctx, target)
-      const session = new RemoteSourceSession(target, metadata, history, this.api, this.outbox, this.directories, this.nativeActions, this.sourceUploads)
+      const session = new RemoteSourceSession(target, metadata, history, this.api, this.outbox, this.directories, this.nativeActions, this.sourceUploads, this.sourceActions)
       const binding: SessionBinding = { sessionId: target, session, eventSource: session.eventSource, ctx: scope.ctx }
       record = { scope, session, binding, counts: new Map() }
       this.records.set(target, record)

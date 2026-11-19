@@ -68,12 +68,12 @@ test('a cold editor restores durable bytes and an uncertain source baseline with
   cold.acceptCurrent(true); await cold.checkpoint()
 })
 
-test('browser storage failure prevents dispatch while retaining the editable draft', async () => {
+test('browser quota failure still sends the versioned source save and reports the failed local checkpoint', async () => {
   const f = fixture(); let attempts = 0
   const denied: NativeDocumentJournal = { async read() { return null }, async write() { attempts++; throw new Error('Storage quota exceeded') } }
   const editor = new SourceFileEdit({ ...f.context, owner: fileOwner() }, '/source/file.txt', denied)
   await editor.load(); editor.edit('never lose this edit'); await editor.save()
-  assert.equal(f.saves.length, 0); assert.equal(editor.getSnapshot().text, 'never lose this edit'); assert.equal(editor.dirty, true)
+  assert.equal(f.saves.length, 1); assert.equal(editor.getSnapshot().text, 'never lose this edit'); assert.equal(editor.getSnapshot().saved, true)
   assert.match(editor.getSnapshot().error!, /quota/u); await assert.rejects(editor.checkpoint(), /quota/u); assert.ok(attempts > 0)
 })
 
@@ -110,10 +110,40 @@ test('a cold editor restores the durable cursor with its exact account and pendi
   await other.load(); assert.equal(other.getSnapshot().text, 'original'); assert.equal(other.getSnapshot().pending, null)
 })
 
-test('browser storage absence never uses an in-memory success and prevents source dispatch', async () => {
+test('browser storage absence allows reading and saving with the source version', async () => {
   const { BrowserNativeDocumentJournal } = await import('../src/client/native-document-journal.ts')
   const context = fileContext(), editor = new SourceFileEdit(context, '/source/file.txt', new BrowserNativeDocumentJournal()); let sent = 0
   context.services.mutations!.save = async request => { sent++; return { status: 'applied', operationId: request.operationId, value: { absolutePath: request.path, version: 'bad' } } }
   await editor.load(); assert.match(editor.getSnapshot().error ?? '', /Durable browser storage is unavailable/)
-  assert.equal(editor.retained, false); await editor.save(); assert.equal(sent, 0)
+  assert.equal(editor.getSnapshot().text, 'original'); assert.equal(editor.retained, false)
+  editor.edit('changed'); await editor.save(); assert.equal(sent, 1); assert.equal(editor.getSnapshot().base?.text, 'changed')
+})
+
+test('an incompatible browser row stays untouched while the editor opens and saves the source', async () => {
+  const { BrowserNativeDocumentJournal } = await import('../src/client/native-document-journal.ts')
+  const previous = Object.getOwnPropertyDescriptor(globalThis, 'indexedDB')
+  const legacy = { version: 1, text: 'older recovery copy' }
+  let puts = 0
+  const database = { transaction() {
+    const transaction = { onabort: () => {}, abort() { queueMicrotask(() => transaction.onabort()) },
+      objectStore: () => ({ get() {
+        const request = { result: legacy, onsuccess: () => {} }
+        queueMicrotask(() => request.onsuccess()); return request
+      }, put() { puts++ } }) }
+    return transaction
+  } }
+  Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: { open() {
+    const request = { result: database, onsuccess: () => {} }
+    queueMicrotask(() => request.onsuccess()); return request
+  } } })
+  try {
+    const f = fixture(), editor = new SourceFileEdit(f.context, '/source/file.txt', new BrowserNativeDocumentJournal())
+    await editor.load(); assert.equal(editor.getSnapshot().text, 'original')
+    editor.edit('new source text'); await editor.save()
+    assert.equal(f.saves.length, 1); assert.equal(editor.getSnapshot().saved, true)
+    assert.equal(puts, 0); await assert.rejects(editor.checkpoint(), /incompatible/)
+  } finally {
+    if (previous) Object.defineProperty(globalThis, 'indexedDB', previous)
+    else Reflect.deleteProperty(globalThis, 'indexedDB')
+  }
 })
