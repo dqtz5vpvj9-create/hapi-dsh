@@ -398,14 +398,19 @@ export class FederationHub {
                 warmOne('/open-in-app/apps', false, 180_000).catch(() => undefined),
             ]);
             if (!bootBytes || this.runners.get(machineId)?.tunnel !== owner) return;
-            const parsed = JSON.parse(bootBytes.toString('utf8')) as { graph?: { batches?: Array<{ url?: string }>; entries?: Array<{ url?: string }> } };
-            const urls = [...(parsed.graph?.batches ?? []), ...(parsed.graph?.entries ?? [])]
+            const parsed = JSON.parse(bootBytes.toString('utf8')) as { graph?: { batches?: Array<{ url?: string }> } };
+            const urls = (parsed.graph?.batches ?? [])
                 .map(row => typeof row?.url === 'string' ? (row.url.startsWith('/') ? row.url : `/${row.url}`) : '')
                 .filter(u => u.startsWith('/plugins/') && !u.startsWith('/plugins/events') && /[?&]rev=[0-9a-f]{8,}\b/i.test(u));
             const unique = [...new Set(urls)];
+            const concurrency = this.runners.get(machineId)?.remote === true ? 1 : 2;
             let idx = 0;
-            await Promise.all(Array.from({ length: Math.min(4, unique.length) }, async () => {
+            await Promise.all(Array.from({ length: Math.min(concurrency, unique.length) }, async () => {
                 while (idx < unique.length && this.runners.get(machineId)?.tunnel === owner && !this.closed) {
+                    if ([...this.http.values()].some(channel => channel.owner === owner)) {
+                        await delay(150);
+                        continue;
+                    }
                     const target = unique[idx++]!;
                     await warmOne(target, true).catch(() => {});
                 }
