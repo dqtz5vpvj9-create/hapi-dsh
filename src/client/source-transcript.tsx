@@ -6,6 +6,7 @@ import type { TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 import type {} from '@deepseek-ai/dsh-client-ui-attachment/client'
 import { isSourceSessionId } from '../remote/protocol.ts'
 import { ANTIGRAVITY_CARDS_DATA, AntigravityStepCards, antigravityTurnCardsDefinition } from './antigravity-cards.tsx'
+import { normalizeMarkdownFileLinks } from './source-document-path.ts'
 import { sourceToolBlocks } from './source-command-model.ts'
 import { useLiveDisclosure } from './live-disclosure.ts'
 import { SourcePlanActions, proposedPlanText } from './source-plan.tsx'
@@ -76,9 +77,21 @@ export function installSourceTranscript(ctx: Context, client?: SourceFileClient)
                     return useLiveDisclosure(props.useDisclosure, running)
                 }, [props.useDisclosure, running])
                 const body = source && props.groupPart !== 'reasoning', blocks = props.node.data.blocks
+                const normalizedNode = useMemo(() => {
+                    if (!source || !blocks.some(block => block.kind === 'text' && (block.text.includes('file://') || block.text.includes('FILE://')))) return props.node
+                    return {
+                        ...props.node,
+                        data: {
+                            ...props.node.data,
+                            blocks: blocks.map(block => block.kind === 'text' && (block.text.includes('file://') || block.text.includes('FILE://'))
+                                ? { ...block, text: normalizeMarkdownFileLinks(block.text) }
+                                : block),
+                        },
+                    }
+                }, [props.node, blocks, source])
                 const plan = body ? proposedPlanText(blocks) : null
                 const session = props.sessionBinding?.session as RemoteSourceSession | undefined
-                return <>{createElement(Official, { ...props as OfficialProps, useDisclosure: source ? useDisclosure : props.useDisclosure })}
+                return <>{createElement(Official, { ...props as OfficialProps, node: normalizedNode, useDisclosure: source ? useDisclosure : props.useDisclosure })}
                     {plan && !running && <SourcePlanActions key={`${props.sessionId}:${props.node.key}`} ctx={ctx} sessionId={props.sessionId} planId={props.node.key} text={plan} session={session}/>}
                     {body && <NativeQuestionHistoryActions ctx={ctx} sessionId={props.sessionId} session={session} messageId={props.node.data.finalNode?.messageId}/>}
                 </>

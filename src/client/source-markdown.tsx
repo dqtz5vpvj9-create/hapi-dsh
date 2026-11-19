@@ -11,7 +11,7 @@ import type { DocumentPreviewProps } from '@deepseek-ai/dsh-client-ui-sidebar-do
 import type { LocaleNamespaceMap, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { isSourceSessionId } from '../remote/protocol.ts'
-import { sourceDocumentPath } from './source-document-path.ts'
+import { normalizeMarkdownFileLinks, sourceDocumentPath } from './source-document-path.ts'
 import { sourceFileAccess, type SourceFileClient, type SourceFileContext } from './source-workspace-provider.ts'
 import { readWorkspaceArtifactBytes } from './artifact-content.ts'
 
@@ -54,10 +54,11 @@ export function SourceMarkdown({ text, complete, context, documentPath, language
         const path = sourceDocumentPath(value, documentPath)
         if (path !== undefined) openFile(path, options?.line)
     }
+    const normalizedText = useMemo(() => normalizeMarkdownFileLinks(text), [text])
     return <><MarkdownDelegateProvider openFile={navigate} fileImages={{ fileDrag, resolve: pathImages.resolve,
         resourceAddress: path => fileAddressFor(context.owner.binding.target.sessionId, context.owner.binding.root, sourceDocumentPath(path, documentPath) ?? path),
         labels: { dialog: zh ? '源图片' : 'Source image', close: zh ? '关闭' : 'Close', open: zh ? '打开源图片' : 'Open source image', loading: zh ? '正在读取源图片…' : 'Loading source image…', failed: zh ? '源图片读取失败' : 'Source image could not be loaded' },
-    }}><MarkdownText text={text} streaming={!complete} labels={labels} pathImages={pathImages}/></MarkdownDelegateProvider>
+    }}><MarkdownText text={normalizedText} streaming={!complete} labels={labels} pathImages={pathImages}/></MarkdownDelegateProvider>
         {!!images.failures.size && <p role="alert">{[...images.failures].map(([path, error]) => `${path}: ${error}`).join('\n')} <Button size="sm" variant="ghost" type="button" onClick={() => { images.failures.clear(); changed(value => value + 1) }}>{zh ? '重试源图片' : 'Retry source images'}</Button></p>}</>
 }
 

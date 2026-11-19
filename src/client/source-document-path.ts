@@ -2,11 +2,27 @@
 import { isAbsoluteWorkspacePath, pathPartsOf } from '@deepseek-ai/dsh-util-workspace-path'
 import { WORKBENCH_DOCUMENT_PATH, type WorkbenchSource } from '../workbench-types.ts'
 
+function stripFileUrlPrefix(raw: string): string {
+    if (!/^file:\/\//iu.test(raw)) return raw
+    const stripped = raw.replace(/^file:\/\/(?:localhost)?(?=\/)/iu, '')
+    return /^\/[a-z]:[/\\]/iu.test(stripped) ? stripped.slice(1) : stripped
+}
+
+/** Rewrite markdown `file://` link/image targets into local paths so DSH's MarkdownText renders clickable file chips instead of inert `file:` anchors. */
+export function normalizeMarkdownFileLinks(text: string): string {
+    if (!text.includes('file://') && !text.includes('FILE://')) return text
+    return text
+        .replace(/(\]\(\s*<?)(file:\/\/(?:localhost)?\/[^\s)>]+)(>?)/giu, (_all, prefix: string, url: string, suffix: string) => `${prefix}${stripFileUrlPrefix(url)}${suffix}`)
+        .replace(/^(\s*\[[^\]]+\]:\s*<?)(file:\/\/(?:localhost)?\/\S+?)(>?(?:\s|$))/gimu, (_all, prefix: string, url: string, suffix: string) => `${prefix}${stripFileUrlPrefix(url)}${suffix}`)
+}
+
 export function sourceDocumentPath(destination: string, documentPath?: string): string | undefined {
-    const suffix = destination.search(/[?#]/u)
+    const normalizedDestination = stripFileUrlPrefix(destination)
+    const suffix = normalizedDestination.search(/[?#]/u)
     let path: string
-    try { path = decodeURIComponent(suffix < 0 ? destination : destination.slice(0, suffix)) }
+    try { path = decodeURIComponent(suffix < 0 ? normalizedDestination : normalizedDestination.slice(0, suffix)) }
     catch { return undefined }
+    path = stripFileUrlPrefix(path)
     if (!path || /[\u0000-\u001f\u007f]/u.test(path)) return undefined
     const windowsDrive = /^[a-z]:[/\\]/iu.test(path)
     if (!windowsDrive && /^[a-z][a-z\d+.-]*:/iu.test(path)) return undefined
