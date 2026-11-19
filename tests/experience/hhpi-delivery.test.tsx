@@ -56,7 +56,7 @@ test('a refused saved message explains its outcome and can be explicitly dismiss
     render(<SourceDeliveryStatus session={{ deliveries: outbox.view(metadata.id), discardSubmission: id => outbox.discard(id) }} zh/>)
     outbox.enqueue(operation); outbox.start(operation.operationId); outbox.acceptCatalog([metadata])
     expect(await screen.findByRole('alert')).toHaveTextContent('Synthetic permission refused')
-    expect(screen.queryByText(operation.text)).not.toBeInTheDocument()
+    expect(screen.getByRole('alert')).toHaveTextContent(`「${operation.text}」`)
     await userEvent.click(screen.getByRole('button', { name: '移除' }))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument(); expect(calls).toBe(1)
   } finally { outbox.dispose() }
@@ -96,13 +96,15 @@ test('an uncertain send can be dismissed while an observed receipt needs no acti
 })
 
 test('an indeterminate message shows the Chinese delivery explanation and independent resend and remove actions', async () => {
-  const operation = { sessionId: metadata.id, operationId: 'interrupted', kind: 'send' as const, text: '原始内容' }
+  const operation = { sessionId: metadata.id, operationId: 'interrupted', kind: 'send' as const, text: '甲'.repeat(39) + '🙂截断内容' }
   const rows = [{ operation, state: 'confirming' as const, message: 'The source operation may have been dispatched. It will not be retried automatically.',
     createdAt: 1, retryAt: Infinity, attempts: 4 }]
   const resendSubmission = vi.fn(async () => {}), discardSubmission = vi.fn()
   const session = { deliveries: { getSnapshot: () => rows, subscribe: () => () => {} }, resendSubmission, discardSubmission }
   const ui = render(<SourceDeliveryStatus session={session} zh/>)
   expect(screen.getByRole('status')).toHaveTextContent('上一条消息发送中断，未确认是否已送达（不会阻塞新消息发送）。')
+  expect(screen.getByRole('status')).toHaveTextContent('「' + '甲'.repeat(39) + '🙂…」')
+  expect(screen.getByRole('status')).not.toHaveTextContent('截断内容')
   expect(screen.queryByText(rows[0]!.message)).not.toBeInTheDocument()
   await userEvent.click(screen.getByRole('button', { name: '重新发送' }))
   expect(resendSubmission).toHaveBeenCalledExactlyOnceWith(operation.operationId)
@@ -140,4 +142,33 @@ test.each(['send', 'steer'] as const)('resending %s through a pane preserves con
     expect(fresh).toEqual({ ...saved, operationId: fresh.operationId })
     expect(outbox.get(saved.operationId)).toBeUndefined()
   } finally { pane.dispose(); owner.dispose(); history.dispose(); outbox.dispose() }
+})
+
+test('rejected and parked deliveries remain actionable in the dock without a transcript bubble', async () => {
+  const respond = async (op: SourceOperation): Promise<SourceReceipt> => ({ sessionId: metadata.id, operationId: op.operationId,
+    status: op.operationId === 'denied' ? 'rejected' : 'indeterminate', message: 'Synthetic result' })
+  const outbox = new RemoteOutbox(respond, respond, undefined, memoryOperations)
+  outbox.setStorage({ storage: localStorage, scope: 'dock-only' })
+  const history = new RemoteSourceHistory(metadata.id, { read: async () => ({ session: metadata, epoch: 'epoch', version: 1,
+    entries: [], before: null, after: null, hasBefore: false, hasAfter: false, context: [] }), async *changes() {} })
+  const owner = new RemoteSourceSession(metadata.id as SessionId, metadata, history, {} as HhpiRemoteApi, outbox)
+  try {
+    await owner.ready
+    outbox.acceptCatalog([metadata])
+    for (const id of ['denied', 'parked']) {
+      outbox.enqueue({ operationId: id, sessionId: metadata.id, kind: 'send', text: id })
+      outbox.start(id)
+      await waitFor(() => expect(outbox.get(id)?.receipt).toBeDefined())
+    }
+    expect(owner.getSnapshot().pendingSubmissions.map(entry => entry.requestId)).toEqual(['parked'])
+    for (let attempts = 2; attempts <= 4; attempts++) {
+      outbox.retry('parked')
+      await waitFor(() => expect(outbox.get('parked')?.attempts).toBe(attempts))
+    }
+    expect(outbox.get('parked')?.retryAt).toBe(Infinity)
+    expect(owner.getSnapshot().pendingSubmissions).toEqual([])
+    render(<SourceDeliveryStatus session={owner} zh/>)
+    expect(screen.getAllByRole('button', { name: '重新发送' })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: '移除' })).toHaveLength(2)
+  } finally { owner.dispose(); history.dispose(); outbox.dispose() }
 })

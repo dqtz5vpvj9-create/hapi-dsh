@@ -607,3 +607,71 @@ test('the fourth indeterminate attempt parks polling across reload until an expl
   await when(restored.view(metadata.id), () => restored.get('parked')?.attempts === 5 && restored.get('parked')?.retryAt === Infinity && lookups.length === 4)
   assert.deepEqual(writes, ['parked'])
 })
+
+for (const scenario of ['same epoch', 'changed epoch', 'legacy without baseline', 'Codex'] as const) {
+  test(`stale indeterminate retirement respects transcript evidence: ${scenario}`, { timeout: 3000 }, async t => {
+    const session = scenario === 'Codex' ? metadata : { ...metadata, engine: 'claude', id: 'hhpi:machine:source:claude:thread' }
+    const access = { storage: new BrowserStorage(), scope: 'old-confirmation' }
+    const outbox = new RemoteOutbox(async request => indeterminate(request))
+    t.after(() => outbox.dispose())
+    outbox.setStorage(access); outbox.acceptCatalog([session])
+    if (scenario !== 'legacy without baseline') outbox.observe(session, [], 'original', 4)
+    const request = { ...operation('old'), sessionId: session.id }
+    const { createdAt } = outbox.enqueue(request)
+    outbox.start('old')
+    await when(outbox.view(session.id), () => outbox.get('old')?.receipt?.status === 'indeterminate')
+    const retired: boolean[] = []
+    outbox.onRetire((_id, observed) => retired.push(observed))
+    let now = createdAt + 15 * 60_000
+    t.mock.method(Date, 'now', () => now)
+    outbox.observe(session, [], 'original', 5)
+    assert.ok(outbox.get('old'), 'exactly fifteen minutes is still retained')
+    now++
+    const event = history('another-message')[0]!
+    const later = (ms: number): SourceEntry => ({ ...event, event: { ...event.event, time: createdAt + ms } })
+    outbox.observe('another-session', [later(60_001)], 'original', 99)
+    outbox.observe(session, [later(60_001)], 'original', 4)
+    if (scenario === 'legacy without baseline') {
+      // A legacy row can use a newer timestamp even without a saved sequence.
+      assert.equal(outbox.get('old'), undefined)
+    } else {
+      assert.ok(outbox.get('old'), 'the matching epoch uses sequence progress, regardless of timestamps')
+      if (scenario === 'changed epoch') {
+        outbox.observe(session, [], 'replacement', 99)
+        outbox.observe(session, [later(60_000)], 'replacement', 99)
+        assert.ok(outbox.get('old'), 'a new epoch requires a timestamp more than a minute newer')
+        outbox.observe(session, [later(60_001)], 'replacement', 99)
+      } else outbox.observe(session, [later(60_001)], 'original', 5)
+    }
+    assert.deepEqual(retired, scenario === 'Codex' ? [] : [false])
+    assert.equal(access.storage.length, scenario === 'Codex' ? 1 : 0)
+  })
+}
+
+test('reopening a session clears a thirteen-hour-old parked message from storage on its first live tail', async t => {
+  const session = { ...metadata, id: 'hhpi:machine:source:claude:thread', engine: 'claude' }
+  const storage = new BrowserStorage(), scope = 'restored-ghost', ctx = new Context()
+  const saved = { ...operation('parked-from-morning'), sessionId: session.id }
+  const key = `hhpi:outbox:v1:${scope}:${saved.operationId}`
+  storage.setItem(key, JSON.stringify({ version: 1, operation: saved, createdAt: Date.now() - 13 * 3600_000,
+    state: 'confirming', receipt: indeterminate(saved), message: indeterminate(saved).message, attempts: 4, retryAt: null }))
+  const source = history('unrelated')[0]!.event
+  if (source.type !== 'user/message') throw new Error('Expected a user message')
+  const entries: SourceEntry[] = [{ type: 'event', event: { ...source, time: Date.now(), data: { ...source.data, source: { kind: 'user' } } } }]
+  const api = { catalog: async () => ({ ok: true, value: { protocol: 1, storageScope: scope, legacyHapi: false, sources: [], sessions: [session] } }),
+    read: async () => ({ ok: true, value: { session, epoch: 'new-epoch', version: 1, entries, before: 1, after: 1, hasBefore: false, hasAfter: false, context: [] } }) } as unknown as HhpiRemoteApi
+  const original = { list: { getSnapshot: () => ({ ids: [], byId: {}, projectionsBySession: {}, phase: 'ready' }), subscribe: () => () => {} },
+    refresh: async () => {}, windowCommit: {}, retainInfo: () => ({ getSnapshot: () => ({ referenceCount: 0, retainedBy: {} }), subscribe: () => () => {} }) } as unknown as ISessions
+  const sessions = new Sessions(ctx, original, api, { storage, scope })
+  t.after(async () => { sessions.dispose(); await ctx.fiber.dispose() })
+  await sessions.refresh()
+  assert.notEqual(storage.getItem(key), null)
+  const ref = sessions.retain(session.id as SessionId, { source: 'hapiWorkspace' })
+  try {
+    await ref.ready
+    const face = ref.binding.session as RemoteSourceSession
+    assert.deepEqual(face.getSnapshot().pendingSubmissions, [])
+    assert.deepEqual(face.deliveries.getSnapshot(), [])
+    assert.equal(storage.getItem(key), null)
+  } finally { ref.release() }
+})

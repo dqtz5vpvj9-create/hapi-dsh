@@ -259,9 +259,10 @@ export class RemoteSourceSession implements SessionFace {
       if (this.restoredDeliveries.has(id) && entry.receipt?.status === 'accepted' && entry.receipt.observed)
         this.observedSubmissions.set(id, { nativeId: id, attachments: this.observedSubmissions.get(id)?.attachments ?? [], position: entry.receipt.observed })
     }
+    const visible = deliveries.filter(entry => entry.state !== 'rejected' && !(entry.state === 'confirming' && entry.retryAt === Infinity))
     this.state.set({ ...state, pendingSubmissions: [...state.pendingSubmissions.filter(entry => !this.durableIds.has(entry.requestId)
       && (!prior.has(entry.requestId) || this.submissions.has(entry.requestId))),
-      ...deliveries.map(entry => ({ requestId: entry.operation.operationId as SessionRequestId,
+      ...visible.map(entry => ({ requestId: entry.operation.operationId as SessionRequestId,
         placement: entry.operation.kind === 'steer' ? 'steering' as const : nativeQueue ? 'queued' as const : 'transcript' as const,
         time: entry.createdAt, text: entry.operation.text ?? '', attachments: this.submissions.get(entry.operation.operationId)!.attachments }))] })
     for (const entry of deliveries) this.watchStructuredSubmission(entry.operation.operationId, entry.operation.operationId)
@@ -1083,7 +1084,7 @@ export class RemoteSessions implements ISessions {
         this.histories.set(target, history)
         const observedHistory = history
         history.subscribeEntries(entries => { if (entries.length) this.outbox.observe(this.metadata.get(target) ?? target, entries, observedHistory.sourceEpoch) })
-        history.subscribeHead(page => this.outbox.observe(page.session, [], page.epoch, page.after))
+        history.subscribeHead(page => this.outbox.observe(page.session, page.entries, page.epoch, page.after))
         // Subscribe once per shared history, not per Pane/Session face. Cached
         // metadata replay on a later retain is not a new native observation.
         // History disposal clears this subscription with its accepted cache.

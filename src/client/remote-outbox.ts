@@ -366,7 +366,10 @@ export class RemoteOutbox {
     const session = typeof owner === 'string' ? this.sessions.get(owner) : owner
     const baseline = this.heads.get(sessionId)
     let highest = head === null ? -1 : head ?? (baseline?.epoch === epoch ? baseline?.seq : undefined)
+    const anonymousTranscript = session && !session.codex && session.engine !== 'codex'
+    let newestEventTime = -Infinity
     for (const { event } of entries) {
+      if (event.time > newestEventTime) newestEventTime = event.time
       if (highest !== undefined) highest = Math.max(highest, event.seq)
       if (event.type !== 'user/message') continue
       const source = event.data.source as { rpcId?: string }
@@ -375,7 +378,7 @@ export class RemoteOutbox {
         if (entry?.operation.sessionId === sessionId) this.remove(source.rpcId, true)
         continue
       }
-      if (!session || session.codex || session.engine === 'codex') continue
+      if (!anonymousTranscript) continue
       const prior = this.anonymousUser.get(sessionId)
       if (prior && prior.epoch === (epoch ?? '') && prior.seq >= event.seq) continue
       const candidates = [...this.entries.values()].filter(entry => entry.operation.sessionId === sessionId
@@ -390,6 +393,17 @@ export class RemoteOutbox {
       this.retireAnonymous(matching.operation.operationId)
     }
     if (epoch && highest !== undefined) this.heads.set(sessionId, { epoch, seq: highest })
+    if (anonymousTranscript && highest !== undefined && highest >= 0) {
+      const cutoff = Date.now() - 15 * 60_000
+      for (const entry of this.entries.values()) {
+        const { sessionId: target, operationId } = entry.operation
+        if (target !== sessionId || entry.state !== 'confirming' || entry.receipt?.status !== 'indeterminate'
+          || entry.createdAt >= cutoff || this.matched.has(operationId)) continue
+        const superseded = entry.baseline && entry.baseline.epoch === epoch
+          ? highest > entry.baseline.seq : newestEventTime > entry.createdAt + 60_000
+        if (superseded) this.remove(operationId, false)
+      }
+    }
     this.kick()
   }
   private retireAnonymous(operationId: string): void {

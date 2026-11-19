@@ -49,14 +49,19 @@ export function SourceDeliveryStatus({ session, zh }: { session: Pick<RemoteSour
   const deliveries = all.filter(delivery => canRemoveDelivery(delivery)
     || delivery.operation.kind !== 'send' && delivery.operation.kind !== 'steer' && delivery.state === 'queued')
   if (!deliveries.length) return null
-  return <div className="hhpi-source-deliveries">{deliveries.map(delivery => <p key={delivery.operation.operationId} role={delivery.state === 'rejected' ? 'alert' : 'status'} data-hhpi-delivery={delivery.state} data-hhpi-delivery-id={delivery.operation.operationId} tabIndex={-1}>
-    {formatDeliveryMessage(delivery, zh)}
-    {delivery.operation.kind !== 'send' && delivery.state === 'queued' && session.retrySubmission && <Button size="sm" variant="ghost" onClick={() => { session.retrySubmission?.(delivery.operation.operationId) }}>{zh ? '继续原请求' : 'Resume original request'}</Button>}
-    {delivery.operation.kind !== 'send' && delivery.state === 'queued' && <Button size="sm" variant="ghost" onClick={() => { session.discardSubmission(delivery.operation.operationId) }}>{zh ? '放弃未发送请求' : 'Abandon unsent request'}</Button>}
-    {['send', 'steer'].includes(delivery.operation.kind) && (delivery.state === 'confirming' || delivery.state === 'rejected') && session.resendSubmission
-      && <Button size="sm" variant="outline" onClick={() => { void session.resendSubmission?.(delivery.operation.operationId) }}>{zh ? '重新发送' : 'Resend'}</Button>}
-    {canRemoveDelivery(delivery) && <Button size="sm" variant="ghost" onClick={() => { session.discardSubmission(delivery.operation.operationId) }}>{zh ? '移除' : 'Remove'}</Button>}
-  </p>)}</div>
+  return <div className="hhpi-source-deliveries">{deliveries.map(delivery => {
+    const recoverableMessage = ['send', 'steer'].includes(delivery.operation.kind) && (delivery.state === 'confirming' || delivery.state === 'rejected')
+    const text = delivery.operation.text ?? ''
+    const preview = recoverableMessage && text.match(/^.{1,40}/su)?.[0]
+    return <p key={delivery.operation.operationId} role={delivery.state === 'rejected' ? 'alert' : 'status'} data-hhpi-delivery={delivery.state} data-hhpi-delivery-id={delivery.operation.operationId} tabIndex={-1}>
+      {formatDeliveryMessage(delivery, zh)}{preview && ` 「${preview}${preview.length < text.length ? '…' : ''}」`}
+      {delivery.operation.kind !== 'send' && delivery.state === 'queued' && session.retrySubmission && <Button size="sm" variant="ghost" onClick={() => { session.retrySubmission?.(delivery.operation.operationId) }}>{zh ? '继续原请求' : 'Resume original request'}</Button>}
+      {delivery.operation.kind !== 'send' && delivery.state === 'queued' && <Button size="sm" variant="ghost" onClick={() => { session.discardSubmission(delivery.operation.operationId) }}>{zh ? '放弃未发送请求' : 'Abandon unsent request'}</Button>}
+      {recoverableMessage && session.resendSubmission
+        && <Button size="sm" variant="outline" onClick={() => { void session.resendSubmission?.(delivery.operation.operationId) }}>{zh ? '重新发送' : 'Resend'}</Button>}
+      {canRemoveDelivery(delivery) && <Button size="sm" variant="ghost" onClick={() => { session.discardSubmission(delivery.operation.operationId) }}>{zh ? '移除' : 'Remove'}</Button>}
+    </p>
+  })}</div>
 }
 
 interface ApprovalProps {
