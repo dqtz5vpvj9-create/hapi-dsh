@@ -18,6 +18,10 @@ export interface RemoteHistoryTransport {
 export class RemoteHistoryError extends Error {
   constructor(readonly code: 'STALE_VERSION' | 'CAPACITY_EXCEEDED' | 'TARGET_UNAVAILABLE' | 'INVALID_REQUEST' | 'DISPOSED', message: string) { super(message); this.name = 'RemoteHistoryError' }
 }
+function retryableRecovery(error: unknown): boolean {
+  return sourceReadFailureCode(error) === 'STALE_VERSION' || recoverableSourceRead(error)
+}
+const MAX_TAIL_RECOVERY_PAGES = 16
 const PAGE_EVENTS = 160
 const CACHE_BYTES = 32 * 1024 * 1024
 const CACHE_EVENTS = 20_000
@@ -241,10 +245,10 @@ export class RemoteSourceHistory {
       return { ...saved, hasAfter: true }
     }
   }
-  async page(request: Omit<SourceReadRequest, 'sessionId'>, signal: AbortSignal): Promise<SourcePage> {
+  async page(request: Omit<SourceReadRequest, 'sessionId'>, signal: AbortSignal, fresh = false): Promise<SourcePage> {
     this.lifetime.signal.throwIfAborted(); signal.throwIfAborted()
     if (this.connectionError) { this.connectionError = undefined; this.startFollow() }
-    const result = await this.fetchPage({ ...request, sessionId: this.sessionId, epoch: this.sourceEpoch, limit: request.limit ?? PAGE_EVENTS }, false, false, signal)
+    const result = await this.fetchPage({ ...request, sessionId: this.sessionId, epoch: this.sourceEpoch, limit: request.limit ?? PAGE_EVENTS }, false, fresh, signal)
     if (result.epoch !== this.epoch) throw new RemoteHistoryError('STALE_VERSION', 'The history changed while this page was loading.')
     if (request.before !== undefined || request.after !== undefined) await this.waitVersion(result.version, signal)
     return this.materializePage(result)
@@ -388,7 +392,7 @@ export class RemoteSourceHistory {
                 this.acceptSession(change.session, change.version)
                 this.turnDirectory.invalidate()
                 this.notifyEntries(change.upserts)
-                for (const window of this.windows.values()) void window.recover().catch(error => { window.fail(error) })
+                for (const window of this.windows.values()) window.recoverInBackground()
                 this.notifyVersion(); continue
               }
               if (change.version <= this.version) continue
@@ -432,15 +436,20 @@ export class RemoteSourceHistory {
             if (sourceReadFailureCode(error) === 'STALE_VERSION') {
               // A missing journal segment requires a new authoritative baseline.
               // Existing Pane snapshots stay mounted until their replacements commit.
-              await this.fetchPage({ sessionId: this.sessionId, limit: PAGE_EVENTS }, true, true, signal)
+              for (;;) {
+                try {
+                  await this.fetchPage({ sessionId: this.sessionId, limit: PAGE_EVENTS }, true, true, signal)
+                  break
+                } catch (cause) {
+                  if (!retryableRecovery(cause)) throw cause
+                  await waitForSourceReadRecovery(attempt++, signal)
+                }
+              }
               signal.throwIfAborted()
-              for (const window of this.windows.values()) void window.recover().catch(cause => { window.fail(cause) })
+              for (const window of this.windows.values()) window.recoverInBackground()
               this.notifyVersion()
-              await waitForSourceReadRecovery(attempt++, signal)
-            } else {
-              if (!recoverableSourceRead(error)) throw error
-              await waitForSourceReadRecovery(attempt++, signal)
-            }
+            } else if (!recoverableSourceRead(error)) throw error
+            await waitForSourceReadRecovery(attempt++, signal)
           }
         }
       } catch (error) {
@@ -645,7 +654,7 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
     this.sourceVersion = this.coveredVersions.get(accepted.snapshot) ?? this.owner.sourceVersion
     this.context = new Set(accepted.metadata.context); this.seqs = accepted.snapshot.entries.map(entry => entry.event.seq)
     this.journal.length = 0; this.journalBytes = 0
-    if (this.stateEpoch !== this.owner.sourceEpoch) { void this.recover().catch(error => { this.fail(error) }); return }
+    if (this.stateEpoch !== this.owner.sourceEpoch) { this.recoverInBackground(); return }
     const entries = this.owner.currentEntries(this.seqs) as SourceEntry[], present = new Set<number>(entries.map(entry => entry.event.seq))
     const tail = this.state.after ? parseCursor(this.state.after, this.stateEpoch) : -1
     const appended = this.state.hasAfter ? [] : this.owner.entriesAfter(tail), removed = this.seqs.filter(seq => !present.has(seq))
@@ -657,14 +666,23 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
     }
     this.owner.trimCache()
   }
-  read(request: HistoryReadV1, budget: Budget, signal: AbortSignal): Promise<HistorySnapshotV1> {
+  read(request: HistoryReadV1, budget: Budget, signal: AbortSignal, fresh = false): Promise<HistorySnapshotV1> {
     this.abort.signal.throwIfAborted(); signal.throwIfAborted()
-    if (this.recovery) return waitFor(this.recovery, signal).then(() => this.read(request, budget, signal))
-    const key = JSON.stringify(request)
+    if (this.recovery) return waitFor(this.recovery, signal).then(() => this.read(request, budget, signal, fresh))
+    const key = JSON.stringify([request, fresh])
     let pending = this.pending.get(key)
     if (!pending) {
       const navigation = request.kind === 'latest' || request.kind === 'around' ? ++this.navigation : this.navigation
-      const abort = new AbortController(), work = this.performRead(request, budget, AbortSignal.any([abort.signal, this.abort.signal]), navigation)
+      const target = this.owner.recoveryTarget
+      const abort = new AbortController(), lifetime = AbortSignal.any([abort.signal, this.abort.signal])
+      const work = this.performRead(request, budget, lifetime, navigation, fresh).catch(async error => {
+        if ((request.kind !== 'before' && request.kind !== 'after') || sourceReadFailureCode(error) !== 'STALE_VERSION') throw error
+        lifetime.throwIfAborted()
+        if (this.recovery) await this.recovery
+        else if (navigation === this.navigation) await this.recover()
+        else if (target === this.owner.recoveryTarget) throw error
+        return this.state
+      })
       pending = { promise: work, abort, users: 0, settled: false }; this.pending.set(key, pending)
       const current = pending
       void work.finally(() => { current.settled = true; if (this.pending.get(key) === current) this.pending.delete(key) }).catch(() => {})
@@ -672,7 +690,7 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
     const current = pending; ++current.users
     return waitFor(current.promise, signal).finally(() => { if (--current.users === 0 && !current.settled) current.abort.abort() })
   }
-  private async performRead(request: HistoryReadV1, budget: Budget, signal: AbortSignal, navigation: number): Promise<HistorySnapshotV1> {
+  private async performRead(request: HistoryReadV1, budget: Budget, signal: AbortSignal, navigation: number, fresh: boolean): Promise<HistorySnapshotV1> {
     const epoch = this.owner.sourceEpoch
     let input: Omit<SourceReadRequest, 'sessionId'>
     switch (request.kind) {
@@ -680,7 +698,7 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
       case 'after': input = { after: parseCursor(request.cursor, epoch) }; break
       case 'around': input = { around: Number(request.target.seq) }; break
       case 'latest': {
-        if (!this.state.hasAfter && !this.error && this.seqs.length > 0 && this.stateEpoch === epoch) {
+        if (!fresh && !this.state.hasAfter && !this.error && this.seqs.length > 0 && this.stateEpoch === epoch && this.sourceVersion === this.owner.sourceVersion) {
           // Navigation changed even when all requested content is resident.
           this.state = this.snapshot(this.state.entries, this.state.before ? parseCursor(this.state.before, epoch) : null,
             this.state.after ? parseCursor(this.state.after, epoch) : null, this.state.hasBefore, false)
@@ -689,7 +707,7 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
         input = {}; break
       }
     }
-    const page = await this.owner.page(input, signal)
+    const page = await this.owner.page(input, signal, fresh)
     signal.throwIfAborted()
     if (navigation !== this.navigation || epoch !== this.owner.sourceEpoch) throw new RemoteHistoryError('STALE_VERSION', 'A newer navigation superseded this page.')
     const extending = request.kind === 'before' || request.kind === 'after'
@@ -767,45 +785,91 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
   }
   async refresh(budget: Budget = this.budget, signal: AbortSignal = this.abort.signal): Promise<HistorySnapshotV1> {
     this.abort.signal.throwIfAborted(); signal.throwIfAborted()
-    if (!this.error && this.stateEpoch === this.owner.sourceEpoch) { this.stage(); return this.state }
+    if (!this.error && !this.state.hasAfter && this.stateEpoch === this.owner.sourceEpoch && this.sourceVersion === this.owner.sourceVersion) {
+      this.stage(); return this.state
+    }
     const committed = this.publication.published, snapshot = committed?.snapshot ?? this.state, context = new Set(committed?.metadata.context ?? this.context)
-    const body = snapshot.entries.filter(entry => !context.has(entry.event.seq)), target = body[Math.floor(body.length / 2)]
-    return this.read(target ? { kind: 'around', target: { key: String(target.event.seq), seq: target.event.seq as never } } : { kind: 'latest' }, budget, signal)
+    const previousError = this.error, previousState = this.state
+    this.error = undefined
+    let request: HistoryReadV1 = { kind: 'latest' }
+    if (snapshot.hasAfter) {
+      const body = snapshot.entries.filter(entry => !context.has(entry.event.seq)), target = body[Math.floor(body.length / 2)]
+      if (target) request = { kind: 'around', target: { key: String(target.event.seq), seq: target.event.seq as never } }
+    }
+    try { return await this.read(request, budget, signal, true) }
+    catch (error) {
+      if (this.state === previousState && !this.error) this.error = previousError
+      throw error
+    }
   }
-  recover(): Promise<void> {
+  recoverInBackground(): void {
+    void this.recover().catch(error => {
+      if (!this.abort.signal.aborted && !retryableRecovery(error)) this.fail(error)
+    })
+  }
+  private recover(): Promise<void> {
     return this.recoveryTask.request(this.owner.recoveryTarget, async current => {
-      const release = this.owner.beginSnapshot()
-      try {
-        try { await this.performRecovery(current) }
+      for (let attempt = 0; current(); ++attempt) {
+        this.abort.signal.throwIfAborted()
+        const release = this.owner.beginSnapshot()
+        try { await this.performRecovery(current); return }
         catch (error) {
-          if (!current() || sourceReadFailureCode(error) !== 'STALE_VERSION') throw error
-          await this.performRecovery(current)
-        }
-      } finally { release() }
+          if (!current()) return
+          if (!retryableRecovery(error)) throw error
+        } finally { release() }
+        await waitForSourceReadRecovery(attempt, this.abort.signal)
+      }
     })
   }
 
   private async performRecovery(current: () => boolean): Promise<void> {
-    const prior = this.state, navigation = ++this.navigation, epoch = this.owner.sourceEpoch
-    const body = (this.publication.published?.snapshot ?? prior).entries.filter(entry => !this.context.has(entry.event.seq))
+    const navigation = ++this.navigation, epoch = this.owner.sourceEpoch, signal = this.abort.signal
+    const published = this.publication.published, snapshot = published?.snapshot ?? this.state
+    const context = new Set(published?.metadata.context ?? this.context)
+    const body = snapshot.entries.filter(entry => !context.has(entry.event.seq))
     const first = body[0]?.event.seq, last = body.at(-1)?.event.seq
-    let page: SourcePage
+    const live = !snapshot.hasAfter, sameEpoch = (published?.metadata.epoch ?? this.stateEpoch) === epoch
     const pages: SourcePage[] = []
-    if (this.stateEpoch === epoch && first !== undefined && last !== undefined) {
-      // A journal gap invalidates cached revisions, not the reader's range.
-      // Revalidate the complete retained interval before its atomic replacement.
-      page = await this.owner.reconcilePage(first > 0 ? { after: first - 1, limit: 500 } : { around: first, limit: 500 }, this.abort.signal)
+    if (sameEpoch && first !== undefined && last !== undefined) {
+      // Preserve a detached reader's interval. A live reader also needs
+      // everything appended during the gap, or a fresh bounded tail.
+      let page = await this.owner.reconcilePage(first > 0 ? { after: first - 1, limit: 500 } : { around: first, limit: 500 }, signal)
       pages.push(page)
-      while (page.hasAfter && page.after !== null && page.after < last) {
-        const next = await this.owner.reconcilePage({ after: page.after, limit: 500 }, this.abort.signal)
+      let count = page.entries.length, bytes = windowBytes(page.entries)
+      while (page.hasAfter && page.after !== null && (live || page.after < last)) {
+        if (!current()) return
+        if (live && (pages.length >= MAX_TAIL_RECOVERY_PAGES || count >= this.budget.events || bytes >= this.budget.bytes)) break
+        const next = await this.owner.reconcilePage({ after: page.after, limit: 500 }, signal)
         if (next.after === null || next.after <= page.after) throw new RemoteHistoryError('INVALID_REQUEST', 'The source recovery cursor did not advance.')
         pages.push(next); page = next
+        count += next.entries.length; bytes += windowBytes(next.entries)
       }
-    } else { page = await this.owner.reconcilePage(first === undefined ? {} : { around: first }, this.abort.signal); pages.push(page) }
-    this.abort.signal.throwIfAborted()
+    }
+    const admit = (pages: SourcePage[]): SourcePage => {
+      const page = this.owner.reconcilePages(pages)
+      if (live && (page.entries.length > this.budget.events || windowBytes(page.entries) > this.budget.bytes)) {
+        throw new RemoteHistoryError('CAPACITY_EXCEEDED', 'The recovered live tail exceeds the reading admission budget.')
+      }
+      this.owner.admitWindow(this, page.entries, new Set(page.context), page.entries, 'newer')
+      return page
+    }
+    let page: SourcePage | undefined
+    if (pages.length && !(live && pages.at(-1)!.hasAfter)) {
+      try { page = admit(pages) }
+      catch (error) {
+        if (!live || sourceReadFailureCode(error) !== 'CAPACITY_EXCEEDED') throw error
+      }
+    }
+    if (!page) {
+      const fallback = await this.owner.reconcilePage(live || first === undefined ? {} : { around: first }, signal)
+      page = admit([fallback])
+    }
+    signal.throwIfAborted()
     if (!current() || navigation !== this.navigation || epoch !== this.owner.sourceEpoch) return
-    page = this.owner.reconcilePages(pages)
-    this.owner.discardReconciledEntries(this.seqs, page)
+    // A bounded tail cannot establish deletion of entries preceding that page.
+    const { before, after, hasBefore, hasAfter } = page
+    if (sameEpoch) this.owner.discardReconciledEntries(this.seqs.filter(seq =>
+      (!hasBefore || before !== null && seq >= before) && (!hasAfter || after !== null && seq <= after)), page)
     // Live revisions may have published while the retained range was loading.
     // Its replacement must extend that current chain, not fork the old cursor.
     const base = this.state.version

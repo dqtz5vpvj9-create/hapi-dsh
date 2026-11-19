@@ -61,13 +61,13 @@ class Wire implements RemoteHistoryTransport {
       })
     }
   }
-  emit(upserts: SourceEntry[], removed: number[] = [], metadata = this.metadata): void {
+  emit(upserts: SourceEntry[], removed: number[] = [], metadata = this.metadata, reset = false): void {
     this.metadata = metadata
     const entries = new Map(this.entries.map(value => [value.event.seq, value]))
     for (const seq of removed) entries.delete(seq)
     for (const value of upserts) entries.set(value.event.seq, value)
     this.entries = [...entries.values()].sort((a, b) => a.event.seq - b.event.seq)
-    this.journal.push({ session: metadata, epoch: this.epoch, base: this.version, version: ++this.version, reset: false, upserts, removed })
+    this.journal.push({ session: metadata, epoch: this.epoch, base: this.version, version: ++this.version, reset, upserts, removed })
     for (const listener of [...this.listeners]) listener()
   }
 }
@@ -130,6 +130,106 @@ test('page admission does not charge retained history again or stop live revisio
   const latest = await feed.read({ kind: 'latest' }, admission, new AbortController().signal)
   assert.equal(latest.entries.length, 1441)
   assert.equal(wire.calls.length, reads)
+})
+
+for (const scenario of ['epoch replacement', 'same-epoch gap', 'over-budget gap'] as const) {
+  test(`a live reader reaches the newest event after ${scenario} and follows the next append`, { timeout: 3000 }, async t => {
+    const wire = new Wire(), owner = new RemoteSourceHistory(session.id, wire)
+    t.after(() => owner.dispose())
+    const admission = scenario === 'over-budget gap' ? { ...budget, events: 200 } : budget
+    const feed = await owner.openView('live-pane', admission)
+    feed.publication!.accept(feed.initial.version)
+    assert.equal(feed.initial.hasAfter, false)
+
+    const stream = feed.changes(feed.initial.version, new AbortController().signal)[Symbol.asyncIterator]()
+    const replacement = stream.next()
+    if (scenario === 'epoch replacement') wire.epoch = 'new-epoch'
+    wire.emit(Array.from({ length: 600 }, (_, index) => entry(1441 + index)), [], session, true)
+    const recovered = (await replacement).value?.snapshot as HistorySnapshotV1
+    assert.ok(recovered)
+    assert.equal(recovered.hasAfter, false)
+    assert.equal(body(recovered, 2040), 'body-2040')
+    if (scenario === 'same-epoch gap') assert.equal(body(recovered, 1281), 'body-1281')
+    assert.ok(recovered.entries.length <= admission.events)
+    feed.publication!.accept(recovered.version)
+
+    wire.emit([entry(2041)])
+    const appended = (await stream.next()).value?.snapshot as HistorySnapshotV1
+    assert.equal(body(appended, 2041), 'body-2041')
+    await stream.return?.()
+    if (scenario === 'epoch replacement') {
+      const retried = await older(feed, feed.initial)
+      assert.equal(body(retried, 2041), 'body-2041', 'a cursor from the old epoch recovers the current tail')
+      assert.equal(retried.hasAfter, false)
+    }
+  })
+}
+
+test('one reader subscription survives transient failures in the gap baseline and window recovery', { timeout: 3000 }, async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const wire = new Wire(), gap = Promise.withResolvers<void>()
+  let baselineFailures = 1, recoveryFailures = 1
+  const owner = new RemoteSourceHistory(session.id, {
+    async read(request, signal) {
+      const page = await wire.read(request, signal)
+      if (wire.version > 1 && !request.epoch && baselineFailures > 0) {
+        --baselineFailures
+        throw Object.assign(new Error('baseline superseded'), { code: 'STALE_VERSION' })
+      }
+      if (request.after !== undefined && recoveryFailures > 0) {
+        --recoveryFailures
+        // The authenticated transport temporarily routed this read to a
+        // different session. The history owner rejects it as TARGET_UNAVAILABLE.
+        return { ...page, session: { ...session, id: 'other-session' } }
+      }
+      return page
+    },
+    async *changes(request, signal) {
+      if (request.version === 1) {
+        await gap.promise
+        throw Object.assign(new Error('expired source journal'), { code: 'STALE_VERSION' })
+      }
+      yield* wire.changes(request, signal)
+    },
+  })
+  t.after(() => owner.dispose())
+  const feed = await owner.openView('live-pane', budget)
+  const stream = feed.changes(feed.initial.version, new AbortController().signal)[Symbol.asyncIterator]()
+  const replacement = stream.next()
+  wire.emit([entry(1441)])
+  gap.resolve()
+  const advanceBackoff = async (): Promise<void> => {
+    await new Promise<void>(resolve => setImmediate(resolve))
+    t.mock.timers.tick(2000)
+  }
+  await advanceBackoff()
+  await advanceBackoff()
+  const recovered = (await replacement).value?.snapshot as HistorySnapshotV1
+  assert.equal(baselineFailures, 0)
+  assert.equal(recoveryFailures, 0)
+  assert.equal(recovered.hasAfter, false)
+  assert.equal(body(recovered, 1441), 'body-1441')
+  wire.emit([entry(1442)])
+  const appended = (await stream.next()).value?.snapshot as HistorySnapshotV1
+  assert.equal(body(appended, 1442), 'body-1442')
+  await stream.return?.()
+})
+
+test('retrying a failed live window fetches the tail and resumes following it', { timeout: 3000 }, async t => {
+  const wire = new Wire(), owner = new RemoteSourceHistory(session.id, wire)
+  t.after(() => owner.dispose())
+  const admission = { ...budget, bytes: 128 * 1024 }, signal = new AbortController().signal
+  const feed = await owner.openView('live-pane', admission)
+  feed.publication!.accept(feed.initial.version)
+  const failed = feed.changes(feed.initial.version, signal)[Symbol.asyncIterator]().next()
+  wire.emit([entry(1440, 'x'.repeat(admission.bytes)), entry(1441)])
+  await assert.rejects(failed, { code: 'CAPACITY_EXCEEDED' })
+
+  const recovered = await feed.refresh!(budget, signal)
+  assert.equal(recovered.hasAfter, false)
+  assert.equal(body(recovered, 1441), 'body-1441')
+  await observe(feed, recovered.version, () => wire.emit([entry(1442)]))
+  assert.equal(body(await feed.refresh!(budget, signal), 1442), 'body-1442')
 })
 
 test('a genuinely oversized page still fails admission without altering accepted history', async t => {
