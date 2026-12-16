@@ -1,128 +1,115 @@
-# 当前 HHPI 架构与扩展边界
+# HHPI 架构说明
 
-> **权威完整规范**：全链路 10 个环节的产品与工程详尽规范已统一整理于 **[HHPI 产品与工程规范总纲 (`docs/specs/README.md`)](specs/README.md)**（涵盖跨机拓扑、双模引擎适配与 CLI 共生、侧栏目录、历史虚拟化与阅读水位、幂等发件箱与队列、工具与文档产物卡片、远端文件/Diff/终端/CLI 续接、通知/分享/人话错误恢复、安全与 Linux/Windows 运维、分层门禁与 AI 力工防投毒治理）。本文保留架构高层概览。
+本文说明 HHPI 的进程边界、协议分层、两类引擎的共存方式以及状态一致性机制。线协议的精确 TypeScript 类型定义见 [`ds-harness-remote/docs/HHPI-PROTOCOL-V1.md`](https://github.com/dqtz5vpvj9-create/ds-harness-remote/blob/hhpi-runtime/docs/HHPI-PROTOCOL-V1.md)；更细的模块规范目录在 [docs/specs/README.md](specs/README.md)。
 
-HHPI 是 DSH Web 的跨机器 Agent 接入与工作区插件。当前实现包含本机普通 DSH、配对远端 DSH、HHPI Codex 与 HHPI Antigravity (`agy`) 四条生产路径。旧 HAPI Hub 运行时、观察代理和 display 执行已退休；HAPI 来源声明及离线迁移材料保留。其他引擎接入须遵循 [Spec 02 双模引擎适配规范](specs/02-engine-adapters-and-cli-coexistence.md)。
+## 1. 分层与进程边界
 
 ```mermaid
-flowchart TD
-    Workspace["一个 DSH Web 工作区与统一侧栏"]
-    Local["本机官方 DSH Session / provider"]
-    Remote["配对远端 DSH Host / Runner"]
-    Native["HHPI Codex 源 adapter"]
-    Codex["原 app-server 与 native thread"]
-    Resources["真实源 OS 的 Files / Upload / PTY owner"]
-    Workspace --> Local
-    Workspace -->|"认证的原 DSH API 与事件"| Remote
-    Workspace -->|"HHPI 目录、读取与原生操作"| Native
-    Native --> Codex
-    Native -->|"显式注册、逐次授权"| Resources
+flowchart TB
+    subgraph Clients["客户端（无执行权，只持视图租约）"]
+        Web["DSH Web + hapi-dsh-client\n多窗格工作台"]
+        Android["dsh-Go (Flutter)\nAndroid 原生客户端"]
+    end
+
+    subgraph ControlPlane["Display Host (hapi-dsh)"]
+        Auth["鉴权与账号边界"]
+        Router["联邦路由与 WS 复用"]
+        AccountSvc["账号服务\n已读水位 · 通知 · 布局 · 分享"]
+    end
+
+    subgraph SourceNode["源节点（本机或远端 Linux / Windows）"]
+        Runtime["@dsh-remote/native-runtime\n事件索引 · 幂等账本 · 源工作区"]
+        ClassA["Class A 守护进程引擎\nDSH · Codex app-server"]
+        ClassB["Class B 文件型 CLI 引擎\nAntigravity (agy) · Claude Code"]
+        OS["源 OS 资源\n原子文件读写 · 分块上传 · 持久化 PTY"]
+    end
+
+    Web <-->|"HTTPS + /api/remote.mux"| Auth
+    Android <-->|"HTTPS + /api/remote.mux"| Auth
+    Auth --> Router
+    Auth --> AccountSvc
+    Router <-->|"本机直调 / E2EE 多主机通道"| Runtime
+    Runtime --> ClassA
+    Runtime --> ClassB
+    Runtime --> OS
 ```
 
-## 身份、权限与执行归属
+三个关键边界：
 
-资源首先定位所属 Host，再定位原会话。HHPI ID 编码 machine/source/engine/nativeId；联邦外层 Host 路由与内部原生身份分别保存。修改 Host 路由不重编原生身份，子 thread 也不继承父 thread 的 ID。未知或旧 display ID 明确拒绝，不回落到本机 Session、文件或 PTY。
+1. **客户端不持有执行权**。浏览器和手机只维护视图租约（Reading Occurrence）和本地草稿。页面崩溃、切后台、关窗格都不影响源机上的 Agent 回合或 PTY 进程。
+2. **Display Host 不解释远端路径**。中心节点只做账号鉴权、主机路由、以及跨设备的已读水位与通知汇总。文件路径、符号链接校验和子进程创建全部留在目标机器的 `Source Runner` 内完成。
+3. **共享核心下沉到 `ds-harness-remote`**。所有引擎适配器、SQLite 事件索引、操作回执账本、源工作区接口和端到端加密 (E2EE) 传输都写在 `ds-harness-remote` (`@dsh-remote/native-runtime`)，Web 与 Android 共用同一套契约，避免两端各自翻译引擎协议。
 
-普通 DSH 沿用原 Host 的官方 API、Invocation、权限和取消信号。公开组合 provider 通过隔离服务委托原实现；HHPI 路径不构造假 `Agent.ctx` 或借一个本地执行 Agent。服务器在每次操作和资源访问时复核授权，客户端可用性检查不替代最终裁决。
+## 2. 身份寻址与联邦路由
 
-Codex 异步问答沿原生 `agentMessage.questions/delivery` 和逐问题显式 reply 重建，界面复用官方问答组件；活动回合答复走 steering，空闲时入原生队列，回合结束不清除未答项。阻塞 RPC 与异步用户消息的契约分别处理，见[原生异步问答](adr/hhpi-native-async-questions.md)。
+所有原生会话统一使用四元组身份编码：
 
-Codex 的 app-server 继续拥有 turn、工具、审批、队列与设置。读取历史不 resume，关闭 Pane 只释放视图。显式操作保留 operation ID、原生目标与不确定结果；断线、刷新和恢复不自动重发可能已经执行的写请求。
+```text
+hhpi:<machineId>:<sourceId>:<engine>:<nativeId>
+```
 
-源 workspace owner 以稳定 lifetime、真实 cwd、该 OS 用户的 FileSystem/subprocess 组合 Files、上传和 Terminal。请求取消不等于 owner 生命周期结束；Pane 关闭不终止 PTY。只有明确的终端关闭动作才调用实际 owner 的关闭契约。中央 RPC bridge 不能获得另一台 OS 的资源所有权。
+外层主机路由（如 `local` 或配对机器的 `hostId`）与内部原生身份分开存储。修改机器路由配置不会改写已有会话 ID，子会话（如 Codex subagent）也拥有自己的 `nativeId`，通过 `parentThreadId` / `parentNativeId` 关联父节点。
 
-## 官方 DSH 读者与插件图
+联邦网关收到未知、过期或对应主机离线的 `hhpi:` ID 时直接返回显式错误，绝不回落到中心机本地的 DSH 会话、文件或终端。
 
-聊天使用官方 Conversation、Chat、编辑器、SlotRenderer 和公开 SessionBinding。工作区管理窗口、焦点、几何与视图租约，不实现第二套通用聊天渲染器。当前共享路径按 Host 复用官方 Client graph，每个 Pane 是显式 reading occurrence；仍需独立上下文的资源/插件视图保留正确的所属 Host 边界，不把整台机器作为 iframe。
+## 3. 两类引擎的双模共存
 
-源端一次分配稳定 Session 事件与 seq。浏览器共享已接受的条目，各 Pane 维护自己的有界阅读窗口、导航及取消。历史和实时在同一版本上合并；源修订撤销旧响应，普通补页不制造重连或新的执行。发布窗口通过官方 window commit 和 mounted reader 完成；逐节点 render proof 用于判定真实正文提交。
+不同 AI CLI 的底层进程模型差别很大。强行把文件型 CLI 当守护进程管，很容易出现双进程覆写历史或争抢 OAuth 凭据。HHPI 把源引擎分成两类分别处理：
 
-阅读水位只在实际官方读者提交后推进，不根据焦点、数据取回或目录更新时间推断已读。受控更新先调用官方 `checkpointReading` 保存实际位置，再 flush 检查点；普通重开仍默认最近窗口，恢复 ticket 只用于那次受控更新。像素偏移恢复不属于当前承诺。
+| 维度 | Class A：共享守护进程 | Class B：单实例文件型 CLI |
+| --- | --- | --- |
+| 代表引擎 | Codex (`app-server`)、官方 DSH | Antigravity (`agy`)、Claude Code |
+| 实时执行方式 | 复用原生守护进程 JSON-RPC，与本机 CLI 共享同一后端 | 复用用户已有的 `tmux` (Linux) 或 `psmux` (Windows) 会话与独立 Engine Broker |
+| 历史读取路径 | Codex 直读 `thread_history_1.sqlite` 内联 `item_json`，绕开慢速 JSONL rollout 重放 | 只读打开 SQLite / JSONL，通过字节游标做增量 `readDelta` + `fs.watch` |
+| 终端共生保护 | 遵循守护进程原生锁与回合状态 | 写入前校验本地记录与终端面板归属，不吞用户已有窗口；重启 HHPI 只 detach 观察者 |
+| 队列归属 | 原生后端队列（支持 `steer` 插话与排空） | 按能力声明由源端 Broker 或客户端前写队列托管，不确定提交暂停等待确认 |
 
-公共扩展以源码补丁和官方编译交付，包含阅读 occurrence、结构化输入、文件上传 owner、通用终端 owner 与原子文件提交能力；默认普通 DSH 路径保留。版本、ADR、契约、补丁和上游 PR 草稿见[扩展安装](hhpi-extension-install.md)。不在运行时改写上游类、bundle 或原型。
+## 4. 五个协议平面
 
-## 文件、附件与终端
+HHPI v1 把接口拆成 5 个互不干扰的平面，避免大载荷或单引擎特性拖累通用路径：
 
-Workspace route 携带源与资源作用域。源注册明确提供 Files、uploads、PTY 能力；缺少某项能力就保持不可用。文件路径只由真实源 OS 解释，不尝试中央同名路径。普通 DSH 和配对 DSH 继续委托各自公开 provider。
+| 平面 | 主要接口 | 作用 |
+| --- | --- | --- |
+| 寻址与发现 | `hhpi/catalog`, `hhpi/resolve`, `hhpi/create` | 目录汇总与单会话直连解析；`resolve` 绕过全量目录扫描 |
+| 历史与增量流 | `hhpi/read`, `hhpi/changes` | 按 1.2 MiB 展示字节预算随机分页（`before` / `after` / `around`），附带结构依赖 `context: seq[]` 与回合索引 `turns`；增量流使用单调 `(epoch, version)` |
+| 幂等操作账本 | `hhpi/operate`, `hhpi/receipt` | 以 `operationId` 为主键持久化三态回执（`accepted` / `rejected` / `indeterminate`），只在确认未派发时标记 `retryable: true`，并在回执中给出落盘后的 `observed: { epoch, seq }` |
+| 引擎原生直通 | `hhpi/nativeCapabilities`, `hhpi/nativeCall`, `hhpi/nativeReply`, `hhpi/nativeEvents` | 零翻译调用原生能力（`thread/fork`, `thread/rollback`, `thread/goal/*`, `thread/queue/*`, `permissionProfile/*`, `session/selectModel`） |
+| 带外资源与终端 | `hhpi/upload`, `hhpi/resource`, `sourceWorkspace/*`, `sourceTerminal/*` | 字节区间文件读取、最大 4 MiB 超长工具详情按需切片（`readDetail`）、二进制上传和持久化 PTY 流 |
 
-源保存和二进制上传复用正式 FileSystem 原子写入，发布前复核权限与版本；Windows 路径保留官方 DACL/ReplaceFile 行为。上传准备完成并持久保存原始 File/Blob 后才传输。取消、迟到结果、换账号或换 binding 不得清空另一份草稿或把附件送给另一会话。
+## 5. 阅读窗口、幂等发送与终端归属
 
-Codex 超长图仅在实际 source owner 内为新发送建立有界图页，保留原宽度与原件；队列与历史显示原附件，旧操作不改写或重发。原生输入与模型请求的两层缩图边界见[源端输入页](adr/hhpi-native-image-pages.md)。
+### 5.1 历史分页与阅读水位
 
-官方 TerminalController 的公开 owner 工厂组合真实 subprocess，客户端继续使用官方 ClientTerminals/body。输出保留独立于 Pane，释放 stream retain 不退出进程。旧 HAPI SessionTerminal 不再提供 attach-or-create 兼容运行时；迁移只对本安装实际引用的旧 owner 核对退出或明确无对象，不能强停无关终端。
+源端事件索引 (`SourceEventIndex`) 为每条事件分配单调 `seq`。正常追加只递增 `version`；只有在源端历史前缀被改写（如回滚）时才切换 `epoch` 并下发 `reset: true`。
 
-## 账号级服务与本地状态
+前端每个窗格维护独立的有界阅读窗口。为了避免把一条工具结果切在分页边界外，分页响应会把必需的前置结构事件放进 `context: seq[]`，它们参与渲染但不移动分页游标。阅读水位只在官方对话组件实际完成渲染提交（Render Proof）后才写入账号级 `read-state.sqlite`，单纯拉目录或后台预取不会把未读标成已读。
 
-通知、阅读水位、分享和导出属于独立应用服务，账号 scope 包含固定 Host account、public origin 与 authenticated principal。原生源级 attention feed 不依赖打开 Pane 或逐页读正文；每个通知目标仍复核源权限。Push 能力和前台通知分别处理，缺少浏览器/设备支持时保持明确状态。
+### 5.2 弱网发送与重连对账
 
-JSON 导出保留源事件，Markdown 使用可读用户/助手正文、工具摘要和源引用，图片字节留在外部资源。分享定位原来源，不自动发送、不复制执行 owner，也不额外授予权限。
+所有写操作（发送、插话、取消、审批）都携带客户端生成的 `operationId`：
 
-草稿、附件、文档脏稿、阅读位置和布局各有实际 owner。更新准备依次 capture、冻结 revision、保存、验证，全部成功且 worker 激活完成后才 arm/reload；存储失败或期间变化保留当前页面。旧无账号数据仅提供明确的本机恢复/离线导出，不能按新登录身份自动呈现。
+- 后端写入 SQLite 回执账本后再向引擎派发。
+- 网络断开或页面刷新后，客户端按 `operationId` 查询 `hhpi/receipt` 并比对 `observed.seq`。
+- 只要回执是 `indeterminate`，系统不会偷偷自动重发可能已执行的写操作，而是保留原 `operationId` 交由用户决定重试或放弃；编辑过内容则生成新 `operationId`。
 
-本机语音复用同一官方输入 owner 与排他 claim，只插入草稿，不自动发送。安全能力探测限制在明确支持本地 SpeechRecognition 的桌面浏览器；没有云端回退，Android 实验路径不启用。
+### 5.3 文件、上传与持久化 PTY
 
-## 维护边界与证据
+源工作区通过对应 OS 用户的真实文件系统与子进程服务暴露读写、Git Diff、分块上传和 PTY：
 
-Host、Client、Runner 入口分别是 `src/index.ts`、`src/client/index.ts`、`src/runner/index.ts`。官方 plugin/profile 管理仍负责依赖与注册；技术包名、数据目录和公开技术标识暂不改名。[安装](install.md)、[分发](distribution.md)和[测试](testing.md)说明对应流程。
+- 文件保存走原子写入（Windows 保留 `ReplaceFile` 与 DACL 语义），发布前复核版本与权限。
+- 上传先在本地持久化原始 File/Blob 再分块传输，切换会话或账号不会把附件串发到别的会话。
+- PTY 生命周期与浏览器窗格解耦：关闭窗格只释放流订阅，进程继续在源机存活，只有显式执行关闭终端动作才终止该 PTY。
 
-源码和契约完成不等于整项交付。Windows 原源 Runner/真实 FS与PTY、真机输入/通知、最终 bundle 的全量检查和同版发布仍需各自证据。旧测量、旧 rc 安装与历史站点记录保留于[旧架构记录](archive/architecture-before-hhpi-retirement-20261107.md)，不能用于证明当前产物已通过。
+## 6. 复用官方 DSH 组件与扩展方式
 
-## Shared native implementation (Remote migration)
+Web 端没有重写第二套聊天渲染器，而是继续挂载官方 `@deepseek-ai/dsh` 的 Conversation、Chat、编辑器、文件预览和终端组件。
 
-Native Codex execution, source workspaces, file operations, durable uploads,
-navigation and terminal ownership now resolve to the exact
-`@dsh-remote/native-runtime@0.1.0-hhpi.5` release in the owned Remote fork.
-Compatibility exports preserve the existing import graph, persisted
-source IDs, private native endpoints and receipt stores. HHPI no longer contains
-a second implementation of these modules. Their source behavior contracts live
-with the Remote implementation; client composition and interface contracts stay
-here. Provenance is in `UPSTREAMS.json`. Source terminals use the pinned DSH
-extension SDK from the same runtime closure; a plain SDK without resource-owned
-terminals is rejected before registering a local source workspace.
+需要上游补充的少量底层能力（独立阅读 occurrence、结构化输入、通用文件上传 owner、通用终端 owner、原子文件提交）以固定版本的源码补丁打包在 `source-snapshots/dsh-ext/` 中，随构建脚本编译安装，不在运行时 monkey-patch 上游 bundle 或原型链。具体版本与补丁说明见 [docs/hhpi-extension-install.md](hhpi-extension-install.md)。
 
-This extraction does not change the live network carrier or start a second
-Codex executor. The new Remote multi-host transport is a separate acceptance
-step. Native package tests, HHPI checks and clean-package installation validate
-the shared dependency; they do not establish Web/Android or Windows cutover.
+## 7. 运维与可观测性
 
-### Remote carrier admission and staged Host cutover
+全链路请求透传 W3C `traceparent` 与 `Server-Timing`，后端和客户端同步记录轻量宽事件，用来直接判断长尾延迟落在网络、SQLite、引擎适配还是前端主线程。
 
-The optional `remote` runtime configuration binds existing HHPI Host IDs to Remote
-Host device IDs and pinned public keys. `local` names this display Host; every
-other ID remains the existing federation identity, so old session links retain
-their meaning. An absent binding keeps the existing carrier. A selected binding
-has one Remote carrier and never falls back to an HTTP writer after an error.
+Linux 节点由 systemd 用户服务托管 Display Host 和独立 Engine Broker；Windows 节点通过计划任务托管 Source Runner 和命名管道 Broker，部署前先做脚本语法预检，重启时等旧任务锁完全释放再核对新代次。
 
-The authenticated owner HTTP endpoints `/hapi-dsh/remote/describe` and
-`/hapi-dsh/remote/enroll` preserve the existing HHPI login. Enrollment calls the
-installed Remote Host plugin's `registerOwnedClient` method with the Client's
-public descriptor and returns independent Client credentials bound to that
-identity. Host credentials and Client private keys never cross this boundary.
-Only a self-hosted account-owned Host can enroll; paired inbound-only Hosts
-cannot. Configuration does not enable a binding until that Host passes cutover
-acceptance. Default configuration exposes an empty binding list.
-
-A system service must launch HHPI through its stable profile path
-`DSH_HOME/profiles/PROFILE/node_modules/hapi-dsh/dist/cli.js`, not a historical
-release directory. The profile link follows an installed upgrade or rollback;
-retaining two rollback releases must not leave the service pointing into a third
-release that can be pruned.
-
-Once a source has passed Remote cutover, set its Runner configuration's
-`carrier` to `remote`. This retains its original profile, native source owner,
-bootstrap and attention routes, but does not start the legacy reverse connector
-or require its pairing token. Remote outages cannot reactivate that connector.
-The optional field is omitted for sources not yet migrated; their transport is
-unchanged. Rollback restores the prior matching release and private configuration,
-without replaying native operations.
-
-### Antigravity source ownership
-
-`engine: "antigravity"` is composed in Remote's shared native runtime. The
-source adapter owns identity, persistent operation receipts and the versioned
-history index; it consumes the Remote Host's independent local ACP source port.
-The existing ACP gateway and virtual Harness own execution and DSH event
-projection. No second AGY process adapter or Web/Go event mapper is introduced.
-Model reads and changes require the exact native session identity. Unsupported
-approval, Fast and queue controls are not advertised for this backend. Failed
-history reads preserve the previously accepted index and return an error.
+Web 端提供确定性的 `[data-agent-id="dsh.web.*"]` 选择器和 `window.dshAgentFunctions`，Android 端提供 `dsh.go.*` 无障碍标识和 `AgentFunctions` ContentProvider，回归验证直接操作真实界面控件，不依赖脆弱的坐标或纯文本匹配。

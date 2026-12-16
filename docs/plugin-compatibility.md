@@ -25,3 +25,10 @@
 中央 Codex 来源使用中央的 Client graph、controller、翻译偏好和来源 gateway。配对 Host 的普通 DSH Pane 使用该 Host 自己的插件图与偏好；中央启用插件不会向其他 Host 传播开关或配置。Runner 的同版发行身份检查仍须通过。四包扩展的必要性、默认行为与测试边界见[插件委托 ADR](adr/hhpi-plugin-session-delegation.md)；源码、安装、浏览器和真实服务的验证各自记录。
 
 维护约束：优先使用官方插件与公开契约；必要的 DSH 扩展按[当前源码扩展流程](hhpi-extension-install.md)保留默认路径、源码归档与验证，不改编译产物。不覆盖专有工具的图片、问题或审批视图，不复制原生执行、不导入历史伪装成新对话，不自动重放未知结果的操作。
+
+### RC2 的 Git 工作树和 Windows 电脑操作
+
+- 每个 Host 在官方插件页单独启用 Forge。普通 DSH 会话使用 Forge 面板。原生 Codex、AGY 的会话 ID 无法直接充当 Forge 的 DSH Session。原生已有会话继续使用文件工具里的 Git 改动，支持状态、统计和差异。GitHub 和 GitLab 的账号权限由对应主机管理。
+- 原生会话在「新建聊天」中选择源机、Agent 和 Git 仓库根目录后，可勾选「从当前提交新建 Git 工作树」。默认关闭，换目录清除。源机使用 Git 从 HEAD 建立同级目录和分支，分支名为 hhpi- 加 12 位标识。原目录中未提交的内容保留在原处。创建请求和工作树共用一条持久回执，重复查询不会重建。中断后用 git worktree list 核对，已创建的工作树可直接选为工作目录。原生会话归档不自动清理工作树。
+- Windows 上先用 PowerShell 7 对同一登录用户运行 scripts/install-cua-desktop.ps1（旁边放 scripts/cua-desktop.ps1），随后运行 scripts/connect-cua-clients.ps1。用 node scripts/verify-cua-desktop.mjs 验证三项 MCP 工具和桌面应用计数。桌面任务 HHPI-CUA-Desktop 按需运行固定的 DSH cua-mcp，审批模式为 elicit，客户端通过当前用户的本机命名管道连接。升级 DSH 时应同时核对脚本引用的运行时目录。AGY 的配置列表仅代表已登记，已经运行的进程可能需要新会话才加载。
+- HHPI-AGY-Desktop 独立管理交互桌面上的 hhpi-agy 终端。用 scripts/install-agy-desktop.ps1 更新启动动作，仅对该动作设置 PSMUX_NO_WARM=1。诊断时核对 list-sessions 的服务 PID、窗格子进程和登录会话。Runner 在 Session 0 启动的短时命令行客户端可同时存在。

@@ -1,114 +1,103 @@
-# HHPI · 把各台机器上的 Agent，放进一个 DSH 工作区
+# HHPI
 
-**Your agents, across machines. One DSH workspace.**
+用一台浏览器和一个 Android 客户端，同时接管多台 Linux / Windows 开发机上的 DeepSeek Harness (DSH)、Codex、Antigravity (`agy`) 和 Claude Code 会话。
 
-工作站上的 Codex 还在跑，另一台机器的 DSH 已经有了结果，本机还有一份没写完的草稿。打开 HHPI，在同一个侧栏找到它们，分屏查看、继续对话，直接回到对应机器处理文件和终端。
+HHPI 是 Harness-Host Proxy Interface 的缩写（技术包名沿用早期 `hapi-dsh`）。它不另写一套聊天壳，也不把任务迁到云端或手机上跑：前端复用官方 DSH Web 的对话、编辑器和终端组件，后端只做路由、事件索引与幂等回执，所有进程、文件系统、Git 仓库和 Pseudo-Terminal (PTY) 始终留在原开发机。
 
-HHPI 是 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) 的 Web 工作区插件，接入**本机 DSH、配对远端 DSH 与原生 Codex**。界面沿用官方 DSH Conversation、编辑器和插件扩展点；任务、工具、队列与审批继续由原来源管理。
+[架构设计](docs/architecture.md) · [协议规范 (`HHPI-PROTOCOL-V1`)](https://github.com/dqtz5vpvj9-create/ds-harness-remote/blob/hhpi-runtime/docs/HHPI-PROTOCOL-V1.md) · [共享运行时 (`ds-harness-remote`)](https://github.com/dqtz5vpvj9-create/ds-harness-remote/tree/hhpi-runtime) · [Android 客户端 (`dsh-Go`)](https://github.com/dqtz5vpvj9-create/dsh-Go) · [安装与部署](docs/install.md)
 
-[项目网站与界面演示](https://dqtz5vpvj9-create.github.io/hapi-dsh/) · [下载预览版](https://github.com/dqtz5vpvj9-create/hapi-dsh/releases/tag/preview-20261111) · [快速上手](#快速上手) · [架构](docs/architecture.md) · [参与开发](#参与开发)
+![HHPI Web 多窗格工作台：左侧 Codex 与右侧 Antigravity 并排运行，统一侧栏按引擎筛选，底部 tmux 风格窗口栏](docs/assets/hhpi-web-split-workspace.webp)
 
-[![HHPI 实际工作区：统一会话侧栏与并排对话窗格，内容为演示数据](site/assets/demo-workspace.webp)](https://dqtz5vpvj9-create.github.io/hapi-dsh/)
+## 解决的具体问题
 
-*实际界面，演示数据。点击查看三步工作流导览。*
+日常在多台机器上同时跑 Codex、`agy`、Claude Code 和 DSH 时，常见麻烦有三件：
 
-## 从找到会话，到继续工作
+1. VS Code 插件界面崩了或者断网重连，分不清后台 Agent 到底还在跑还是已经挂了。HHPI 把“界面视图”和“后台执行”拆开：浏览器关掉、刷新或切换窗格只释放视图租约，原机器的回合和 PTY 继续跑；重新打开直接按源端序号接回现场。
+2. Codex 派出的 subagent 在原界面里很难看清进度，也接不进去。HHPI 在 Web 侧栏和手机端把父会话与 subagent 整理成树状入口，可以直接点进某个 subagent 看状态或继续对话。
+3. 出门用手机跟进任务，远程桌面（RDP）在窄屏上很难点，原版 DSH Web 又只能看单机单窗格。HHPI 的 Web 端支持 tmux 键位分屏与多窗口，手机端走原生 Flutter 客户端 `dsh-Go`，不装 PRoot 也不在本机起模型进程。
 
-1. **找到正在做的事。** 在统一侧栏搜索跨机器会话，打开已有任务，查看历史与最新进展。
-2. **把上下文摆在一起。** 用窗口组织不同项目，用分屏并排读两段对话；每个窗格独立阅读、编辑自己的草稿。
-3. **在原来源继续。** 在对应会话中输入、选择模型、处理审批；来源提供相应能力时，打开源文件、预览附件或使用终端。关闭窗格只释放视图，任务仍由原执行端管理。
+## 界面实拍
+
+**82 轮长对话时间轴跳转**：后端对历史做按字节预算分页和回合索引，打开长会话只拉最近窗口，点右上角 Turn 菜单可以直接跳到任意一轮，并显示该轮的工具调用次数。
+
+![HHPI Web 长对话 Turn Scrubber：82 轮历史随机跳转与工具调用计数](docs/assets/hhpi-web-turn-scrubber.webp)
+
+**原生 Android 客户端 (`dsh-Go`)**：从左到右分别是 Antigravity 实时对话与文件改动卡片、Codex subagent 列表与接续入口、以及权限 / Plan 模式 / 持久化 Goal 控制面板。
+
+![DSH Go HHPI 真机实拍：Antigravity 文件改动卡片、Codex 2 个可接续 subagent、权限与目标控制](docs/assets/hhpi-android-showcase.webp)
+
+## 三个仓库的边界
+
+整套系统按职责拆成三个独立仓库，没有循环依赖：
+
+| 仓库 | 职责 | 说明 |
+| --- | --- | --- |
+| [`ds-harness-remote` (`hhpi-runtime`)](https://github.com/dqtz5vpvj9-create/ds-harness-remote/tree/hhpi-runtime) | 共享运行时与协议层 | `@dsh-remote/native-runtime`、HHPI v1 协议、端到端加密 (E2EE) 多主机通道、Codex / Antigravity / Claude Code 适配器、源机文件系统与 PTY |
+| [`hapi-dsh`](https://github.com/dqtz5vpvj9-create/hapi-dsh)（本仓库） | 显示宿主与 Web 工作台 | 中心鉴权、跨机联邦路由、tmux 风格多窗格布局、账号级已读水位与通知、Source Runner 入口 |
+| [`dsh-Go`](https://github.com/dqtz5vpvj9-create/dsh-Go) | 原生移动端 | 基于 `ccch1mneyyy/dsh-Go` 的 Flutter 客户端，直连 HHPI HTTPS + 多路复用 WebSocket |
+
+## 架构速览
 
 ```mermaid
 flowchart LR
-    Local["本机 DSH"] --> Workspace["HHPI · DSH Web 工作区"]
-    Remote["配对远端 DSH"] --> Workspace
-    Codex["原生 Codex"] --> Workspace
-    Workspace --> Find["统一找会话"]
-    Workspace --> Compare["并排读历史、写草稿"]
-    Workspace --> Continue["回到原机器继续任务"]
+    Web["Web 工作台\n(DSH Web + hapi-dsh)"]
+    Mobile["Android 客户端\n(dsh-Go)"]
+    Host["Display Host\n鉴权 · 联邦路由 · 账号状态"]
+    Linux["Linux 节点\n@dsh-remote/native-runtime"]
+    Win["Windows 节点\nSource Runner + native-runtime"]
+    Engines["源机原生进程与 OS 资源\nDSH · Codex · agy · Claude · FS/PTY"]
+
+    Web <-->|"HTTPS RPC + 复用 WS"| Host
+    Mobile <-->|"HTTPS RPC + 复用 WS"| Host
+    Host <--> Linux
+    Host <-->|"E2EE 通道 / 反向隧道"| Win
+    Linux --> Engines
+    Win --> Engines
 ```
 
-## 一个入口，保留各自的工作上下文
+核心设计取舍只有四条，详细接口与数据结构见 [docs/architecture.md](docs/architecture.md)：
 
-- **跨机器组织任务。** 同一侧栏、多个窗口、可调整的分屏，让本机与远端会话放在一起工作。
-- **长对话也能接着读。** 历史分页、实时更新与消息定位进入同一个官方读者；各窗格独立阅读，草稿和附件按账号与来源隔离。
-- **熟悉的 DSH 体验。** 使用官方聊天、编辑器、文件预览和终端组件，通过公开 provider 与 slot 接入来源能力。
-- **操作回到正确的机器。** 会话身份、执行权限和资源归属贯穿文件、上传、终端及原生操作；源端继续负责工具执行与最终审批。
+- **执行权严格留在源机**。每个会话用四元组 `hhpi:<machineId>:<sourceId>:<engine>:<nativeId>` 寻址。文件读写、上传、Git Diff 和 PTY 都在对应机器的真实 OS 用户下执行；未知或离线 ID 直接报错，不会静默回落到本机。
+- **区分两类引擎，不强行用同一套假设**。Codex (`app-server`) 和 DSH 属于共享守护进程，直接复接原生 RPC，并从 `thread_history_1.sqlite` 读内联 `item_json` 绕开慢速 rollout 重放；Antigravity (`agy`) 和 Claude Code 属于单实例文件型 CLI，实时控制走用户现有的 `tmux` (Linux) 或 `psmux` (Windows) 会话，历史读取走只读字节游标和 `fs.watch`，写入前校对 `mtime`，确保你在终端里直接打字和在网页/手机上操作互不踩踏。
+- **薄信封 + 原生直通**。跨端通用部分（寻址、1.2 MiB 字节预算分页、单调 `(epoch, version)` 增量流、三态幂等操作账本 `accepted | rejected | indeterminate`）保持统一；引擎特有能力（Codex 的 fork、rollback、原生队列、goal，Antigravity 的额度与模型切换）通过 `hhpi/nativeCall` 直通，不做有损抽象。
+- **大载荷走带外通道**。超长工具输出（单事件最高 4 MiB 按需分片）、图片上传、项目文件和 PTY 字节流全部与对话 JSON 事件流隔离，避免大文本拖死浏览器或手机主线程。
 
-会话还可以分享、导出，并通过账号级服务同步已读与通知。模型、权限、队列、计划和 Goal 等操作会随当前来源能力提供，详见[原生 Codex 使用指南](docs/native-codex.md)。
+## 明确边界与不做的事
 
-## 来源与能力
-
-| 来源 | 你接入的是什么 | 执行与资源归属 |
-| --- | --- | --- |
-| 本机 DSH | 当前 Host 的官方会话与 provider | 当前 DSH Host |
-| 配对远端 DSH | 另一台 Host/Runner 的官方会话、事件与插件图 | 原 DSH 机器 |
-| 原生 Codex | 原机器的 app-server、原生 thread 与历史 | 原 Codex 执行端；文件、上传和 PTY 由显式配置的源 OS owner 提供 |
-
-可用操作由来源实际声明的能力决定。插件若直接访问本机进程或私有 Agent 状态，需要适配对应来源。其他 Agent 可通过源适配器扩展，当前已接入范围以上述三条为准。
-
-接入说明：[远端 DSH 配对](docs/install.md#配对-dsh-runner) · [原生 Codex 接入](docs/hhpi-native-attachment.md) · [资源与权限架构](docs/architecture.md)
+- 不在背后自动创建隐藏 Git worktree，新建会话直接绑定你选定的真实目录。
+- Antigravity Desktop 桌面端创建的会话目前只读，完整交互控制仅作用于 `agy` CLI 会话。
+- 模型登录态与 OAuth 凭据留在各台源机本地，Display Host 不集中托管各引擎的 API Key。
+- 重启或停止 HHPI 只断开观察者，不会杀掉你在源机上跑着的 `tmux`/`psmux` 会话或正在进行的回合。
 
 ## 快速上手
 
-**访问已有工作区：** 用浏览器打开管理员提供的受信任入口即可，无需在浏览器所在机器安装 HHPI。
+### 1. 运行环境
 
-**自建工作区：** 下载 [2026-11-11 预览版完整安装包](https://github.com/dqtz5vpvj9-create/hapi-dsh/releases/download/preview-20261111/hapi-dsh-bundle-0.1.2-preview-20261111.tgz)，校验值与本次验证范围见[发行页](https://github.com/dqtz5vpvj9-create/hapi-dsh/releases/tag/preview-20261111)。运行环境为 **Node.js 24.x、DSH `0.2.2-rc.1`、`pnpm@11.28.5`**；Host 与每个 Runner 使用同一 bundle 的完整扩展集合。安装需要联网。
+Node.js 24.x、`pnpm@11.28.5`、`@deepseek-ai/dsh@0.3.0-rc.2`（需与配套 `source-snapshots/dsh-ext` 源码扩展版本对齐）。
 
-以下命令用于首次安装；已有实例请保留原配置、机器身份与 profile，按[升级流程](docs/distribution.md)更新。
+### 2. 本地源码准备与检查
 
-```text
-npm install --global pnpm@11.28.5 @deepseek-ai/dsh@0.2.2-rc.1
-tar -xzf hapi-dsh-bundle-0.1.2-preview-20261111.tgz
-node package/dist/install.mjs install --profile hapi --role host
-```
-
-安装器会打印受管 release 目录；把下方 `RELEASE` 换成这个实际路径，再初始化并启动：
-
-```text
-node "RELEASE/runtime/node_modules/hapi-dsh/dist/cli.js" init --config-only
-node "RELEASE/runtime/node_modules/hapi-dsh/dist/cli.js" doctor
-node "RELEASE/runtime/node_modules/hapi-dsh/dist/cli.js" start
-```
-
-默认入口为 `127.0.0.1:3080`，使用官方 DSH 打印的登录链接进入。技术包名和命令仍为 `hapi-dsh`，远端插件名为 `hapi-dsh-runner`。
-
-完整 bundle 包含 HHPI 与匹配的 DSH 源码扩展；单独的插件 tgz 或普通 npm 同名 rc 不能替代这套安装。
-
-- **[完整快速指南](QUICKSTART.md)**：安装、登录、接入机器与升级。
-- **[安装与运行](docs/install.md)**：配置、配对、现有 DSH Web 挂载。
-- **[分发与回滚](docs/distribution.md)**：bundle、源码、版本核对及恢复。
-
-## 常用快捷键
-
-先按 `Ctrl B`，再按对应按键：
-
-| 按键 | 操作 |
-| --- | --- |
-| `%` / `"` | 左右 / 上下分屏 |
-| `c` / `x` / `z` | 新建窗口 / 关闭窗格 / 放大窗格 |
-| 方向键 / `o` | 移动焦点 / 下一个窗格 |
-| `n` / `p` / `1`–`9` | 切换窗口 |
-| `u` / `?` | 恢复关闭窗口 / 查看快捷键 |
-
-## 参与开发
-
-欢迎通过 [Issues](https://github.com/dqtz5vpvj9-create/hapi-dsh/issues) 提交使用反馈，或通过 [Pull requests](https://github.com/dqtz5vpvj9-create/hapi-dsh/pulls) 参与来源适配、工作区交互和原生能力接入。
-
-开始前阅读 [AGENTS.md](AGENTS.md) 与[当前架构](docs/architecture.md)。本地开发按以下顺序准备：
-
-1. **安装依赖与完整 DSH 扩展。** 先执行 `npm ci`，再按照[源码扩展指南](docs/hhpi-extension-install.md#从源码准备构建和安装)完成扩展的准备、构建与安装。每次 `npm ci` 会还原原版依赖，之后都须重新安装完整扩展。
-2. **执行测试与完整检查。** 扩展安装完成后，再运行：
-
-```text
+```bash
+npm ci
+# 按 docs/hhpi-extension-install.md 准备并安装固定版本的 DSH 源码扩展
 npm run test:changed
 npm run check
 ```
 
-[测试说明](docs/testing.md)介绍针对性测试与发布检查；[扩展安装](docs/hhpi-extension-install.md)说明固定 DSH 扩展的源码、构建与版本归档。HHPI 正在持续开发，具体发行与验证范围以对应 bundle 为准；[运行入口变更记录](docs/hhpi-retirement-release-notes.md)保留此前发布快照。
+完整安装、Host/Runner 配对与升级流程见 [QUICKSTART.md](QUICKSTART.md)、[docs/install.md](docs/install.md) 和 [docs/distribution.md](docs/distribution.md)。
 
-## 许可与来源
+### 3. 常用分屏快捷键
 
-HHPI 采用 [AGPL-3.0-only](LICENSE)。项目复用了 HAPI 的部分工作区、输入和兼容实现，保留原作者与来源声明；DeepSeek Harness 源码采用 MIT 许可。对应 DSH 扩展的补丁、完整源码和许可随发行提供。
+先按 `Ctrl B`，松开后再按功能键：
 
-具体来源、固定版本与许可见 [UPSTREAMS.json](UPSTREAMS.json)、[NOTICE](NOTICE) 和[许可目录](docs/licenses)。
+| 按键 | 行为 |
+| --- | --- |
+| `%` / `"` | 左右 / 上下分屏 |
+| `c` / `x` / `z` | 新建窗口 / 关闭当前窗格 / 放大或还原窗格 |
+| 方向键 / `o` | 切换焦点 / 跳到下一个窗格 |
+| `n` / `p` / `1`–`9` | 切换窗口 |
+| `u` / `?` | 恢复刚关闭的窗口 / 打开快捷键列表 |
+
+## 许可与致谢
+
+本项目采用 [AGPL-3.0-only](LICENSE)。工作区部分交互参考并保留了 HAPI 的原作者声明；底层复用 MIT 许可的 DeepSeek Harness 与 `ds-harness-remote`；Android 客户端基于 `ccch1mneyyy/dsh-Go` 构建。上游固定版本与完整许可清单见 [UPSTREAMS.json](UPSTREAMS.json) 与 [NOTICE](NOTICE)。
