@@ -2,8 +2,8 @@ export const BUNDLE_SCHEMA_VERSION: 1;
 export const BUNDLE_NAME: 'hapi-dsh-bundle';
 export const BUNDLE_PROTOCOL: 2;
 export const EXT_CAPABILITIES: readonly ['historySource', 'mountedChat', 'windowCommit'];
-export const PINNED_UPSTREAM_VERSION: '0.2.2-rc.1';
-export const PINNED_UPSTREAM_COMMIT: '66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db';
+export const PINNED_UPSTREAM_VERSION: '0.3.0-rc.2';
+export const PINNED_UPSTREAM_COMMIT: '3c8592f5417a5cb74e52832ac656260f3a3b58ee';
 export const MINIMUM_PNPM: '11.28.5';
 export const BUNDLE_LAYOUT: {
     install: 'dist/install.mjs';

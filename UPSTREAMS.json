@@ -1,19 +1,13 @@
 {
   "dsh": {
     "repository": "https://github.com/deepseek-ai/deepseek-harness",
-    "commit": "66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db",
-    "version": "0.2.2-rc.1",
+    "commit": "3c8592f5417a5cb74e52832ac656260f3a3b58ee",
+    "version": "0.3.0-rc.2",
     "license": "MIT",
     "modified": true,
-    "sourceSnapshot": "source-snapshots/dsh-ext/source.patch",
-    "additionalSourceSnapshots": [],
-    "sourceSnapshotManifest": "source-snapshots/manifest.json",
-    "previousRcSources": "source-snapshots/dsh-ext/releases/0.2.1-rc.3",
-    "extRelease": "hhpi-dsh-022-20261117.30",
-    "sourcePackageCount": 25,
-    "patchSetSha256": "e3faffd0fed9c61318027543b69747117f2999c88e1a10fd92d26071e45324b7",
-    "packageSetSha256": "b5337c7bc4e163a3f8971912004872b1f28c727e22a656755d3fcf1b58c054ec",
-    "previousExtensionSources": "source-snapshots/dsh-ext/releases/0.2.2-rc.1/hhpi-dsh-022-20261107.29"
+    "sourceSnapshot": "source-snapshots/dsh-ext/releases/0.3.0-rc.2/source.patch",
+    "sourceSnapshotManifest": "source-snapshots/dsh-ext/releases/0.3.0-rc.2/manifest.json",
+    "sourceSnapshotSha256": "d80f3006d6db27d6bf9330db2ce155e82b0e505e2bbfb2608ddf4dfb107b722d"
   },
   "hapi": {
     "repository": "https://github.com/dqtz5vpvj9-create/hapi",
@@ -35,13 +29,12 @@
     "repository": "https://github.com/dqtz5vpvj9-create/ds-harness-remote",
     "upstreamRepository": "https://github.com/liguobao/ds-harness-remote",
     "upstreamCommit": "f8e62202b709240452e5cc0c8924c2e67d73521c",
-    "commit": "ddaf319e5ee2f6157954957d6ce876d3e29c6632",
-    "version": "0.1.0-hhpi.12",
+    "version": "0.1.0-hhpi.13-rc2.0",
     "license": "AGPL-3.0-only",
     "package": "@dsh-remote/native-runtime",
     "sourceDirectory": "packages/native-runtime",
-    "tarball": "https://github.com/dqtz5vpvj9-create/ds-harness-remote/releases/download/hhpi-native-v0.1.0-12/dsh-remote-native-runtime-0.1.0-hhpi.12.tgz",
-    "integrity": "sha512-7bEz4lM8JffK2rJfcsyoN2d3oUUvyZXykV/mPIwKRvfnp5Gu+2333riHK8Pi6K5Zs0BQPohkfyyTB5XTyUUYvA==",
-    "release": "https://github.com/dqtz5vpvj9-create/ds-harness-remote/releases/tag/hhpi-native-v0.1.0-12"
+    "sourceSnapshot": "source-snapshots/dsh-ext/releases/0.3.0-rc.2/ds-harness-remote.patch",
+    "embedded": "vendor/native-runtime.tgz",
+    "integrity": "sha512-pFKqy6IBSbGsN5YJL8HZNFHBchnu/rRpvuEFW38iewvpE8sL0bpo94gwYwOLO4kLC4N+g/L0b1mNK34SB1Hc6g=="
   }
 }

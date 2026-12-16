@@ -1,3 +1,4 @@
+import { createTgz, readTgz } from './bundle/lib/tar.mjs';
 import { createHash } from 'node:crypto';
 import { CLIENT_CHUNKS } from '../src/shared/client-artifacts.ts';
 import { mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
@@ -5,7 +6,7 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 
 const manifest = JSON.parse(await readFile('package.json', 'utf8'));
-if (manifest.name !== 'hapi-dsh' || manifest.dependencies?.['@deepseek-ai/dsh'] !== '0.2.2-rc.1') {
+if (manifest.name !== 'hapi-dsh' || manifest.dependencies?.['@deepseek-ai/dsh'] !== '0.3.0-rc.2') {
     throw new Error('Run distribution packaging from the pinned hapi-dsh repository');
 }
 const runner = JSON.parse(await readFile('dist/runner/package.json', 'utf8'));
@@ -49,6 +50,21 @@ for (const path of paths) {
 const cli = await readFile('dist/cli.js', 'utf8');
 if (!cli.startsWith('#!/usr/bin/env node\n')) throw new Error('The distribution CLI is missing its executable hashbang');
 const file = resolve('artifacts', pack.filename);
+const pin = JSON.parse(await readFile('UPSTREAMS.json', 'utf8')).remoteNativeRuntime;
+if (pin?.embedded) {
+    const name = '@dsh-remote/native-runtime';
+    if (pin.package !== name || pin.embedded !== 'vendor/native-runtime.tgz' ||
+        manifest.dependencies[name] !== 'file:../ds-harness-remote/packages/native-runtime') throw new Error('Unexpected native package source');
+    const native = await readFile(process.env.HHPI_NATIVE_ARCHIVE ?? resolve('artifacts', 'dsh-remote-native-runtime-' + pin.version + '.tgz'));
+    if ('sha512-' + createHash('sha512').update(native).digest('base64') !== pin.integrity) throw new Error('Native runtime integrity mismatch');
+    const entries = readTgz(await readFile(file), { withData: true });
+    const entry = entries.find(e => e.path === 'package/package.json');
+    const packed = JSON.parse(entry.data.toString('utf8'));
+    packed.dependencies[name] = pin.version;
+    entry.data = Buffer.from(JSON.stringify(packed, null, 2) + '\n');
+    entries.push({ path: 'package/' + pin.embedded, data: native });
+    await writeFile(file, createTgz(entries));
+}
 const hash = createHash('sha256').update(await readFile(file)).digest('hex');
 await writeFile('artifacts/SHA256SUMS', `${hash}  ${pack.filename}\n`);
 await writeFile('artifacts/INSTALL.md', await readFile('QUICKSTART.md', 'utf8'));

@@ -13,3 +13,5 @@ artifacts/
 tsconfig.build-*.json
 .qoder/
 .tmp/
+__pycache__/
+*.pyc

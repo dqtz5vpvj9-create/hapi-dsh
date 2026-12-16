@@ -50,9 +50,8 @@ export async function runStage(name, args, { root, files = [], timeoutMs, stdio 
   const started = performance.now()
   const temporary = existsSync('/mnt/cache/data-cache') ? '/mnt/cache/data-cache' : tmpdir()
   const dshSource = process.env.HHPI_DSH_SOURCE || [
-    '/mnt/cache/data-cache/hhpi-agy-win-20261117/ui-graph',
-    '/mnt/cache/src/dsh-ext',
-  ].find(candidate => existsSync(path.join(candidate, 'node_modules/micromark-util-decode-string')))
+    '/mnt/cache/build-cache/hhpi-dsh-0.3.0-rc.2/rc2',
+  ].find(candidate => existsSync(path.join(candidate, 'packages/client/ui-primitives')))
   return new Promise(resolve => {
     const child = spawn(process.execPath, args, {
       cwd: root, stdio, detached: process.platform !== 'win32',

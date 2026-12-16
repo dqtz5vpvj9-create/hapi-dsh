@@ -1,9 +1,10 @@
 /** Clean-package integration: real npm install and official profiles; no live source or model call. */
+import { prepareNativeRuntimeDependency } from './bundle/lib/native-runtime-dependency.mjs';
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -43,7 +44,10 @@ let host;
 let hostClosed;
 try {
     process.stdout.write('Installing the tarball with runtime dependencies in a clean temporary directory…\n');
-    await npm(['install', '--prefix', directory, '--omit=dev', '--no-audit', '--no-fund', 'pnpm@11.28.5', archive, ...extensions.packages.map(item => item.path)]);
+    await copyFile(archive, join(directory, 'payload.tgz'));
+    const vendor = await prepareNativeRuntimeDependency({ releaseRoot: directory, manifest: { payload: { hapi: { tarball: 'payload.tgz' } } } });
+    const additional = vendor.length ? [join(directory, 'runtime/vendor/native-runtime.tgz')] : [];
+    await npm(['install', '--prefix', directory, '--omit=dev', '--no-audit', '--no-fund', 'pnpm@11.28.5', archive, ...additional, ...extensions.packages.map(item => item.path)]);
     const packageRoot = join(directory, 'node_modules', 'hapi-dsh');
     const cli = join(packageRoot, 'dist', 'cli.js');
     for (const item of extensions.packages) {

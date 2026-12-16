@@ -26,8 +26,8 @@ function walk(root, directory) {
 export function discoverTests(root) {
   const files = walk(root, 'tests')
   return {
-    node: files.filter(file => /^tests\/[^/]+\.test\.ts$/.test(file)).sort(),
-    experience: files.filter(file => /^tests\/experience\/.+\.test\.tsx$/.test(file)).sort(),
+    node: files.filter(file => /^tests\/.+\.test\.(?:ts|mjs)$/.test(file) && !file.includes('/e2e-') && !file.includes('/experience/')).sort(),
+    experience: files.filter(file => /^tests\/(?:experience\/.+\.test\.tsx|[^/]+\.test\.tsx)$/.test(file)).sort(),
   }
 }
 

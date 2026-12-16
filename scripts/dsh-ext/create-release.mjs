@@ -15,7 +15,7 @@ await mkdir(join(output, 'licenses'));
 await cp(join(source, 'LICENSE'), join(output, 'licenses/DSH-MIT.txt'));
 const sourceOffer = [];
 for (const [from, to] of [
-  ['source-snapshots/dsh-ext/source.patch', 'source/source.patch'],
+  ['source-snapshots/dsh-ext/releases/0.3.0-rc.2/source.patch', 'source/source.patch'],
   ['docs/adr/hhpi-dsh-022-upgrade.md', 'source/architecture.md'],
   ['docs/upstream-pr-dsh-022-upload-provider.md', 'source/upstream-pr.md'],
   ['docs/adr/hhpi-terminal-owner.md', 'source/terminal-owner-architecture.md'],
@@ -83,8 +83,8 @@ run('tar', ['--exclude=lib', '--exclude=node_modules', '-czf', join(output, 'sou
 const packages = built.map(({ name, file, sha256 }) => ({ name, version: UPSTREAM_VERSION, tarball: file, sha256 }));
 const release = {
   upstreamVersion: manifest.upstreamVersion, upstreamCommit: manifest.upstreamCommit,
-  extRelease: 'hhpi-dsh-022-20261117.30', patchSetSha256: manifest.patchSetSha256,
-  packageSetSha256: packageSetSha256(packages), compositionVersion: `${UPSTREAM_VERSION}+hhpi.20261117.30`,
+  extRelease: 'hhpi-dsh-030rc2-20261214.1', patchSetSha256: manifest.patchSetSha256,
+  packageSetSha256: packageSetSha256(packages), compositionVersion: `${UPSTREAM_VERSION}+hhpi.20261214.1`,
   protocol: 2, capabilities: { historySource: 1, mountedChat: 1, windowCommit: 1 },
   packages, sourceOffer, licenses: ['licenses/DSH-MIT.txt'],
 };

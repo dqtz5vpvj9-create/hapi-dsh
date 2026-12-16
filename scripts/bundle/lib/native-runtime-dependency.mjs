@@ -17,10 +17,13 @@ export async function prepareNativeRuntimeDependency({ releaseRoot, manifest, fe
     const spec = json('package.json')?.dependencies?.[NAME];
     if (!spec) return [];
     const pin = json('UPSTREAMS.json')?.remoteNativeRuntime;
-    if (!pin || pin.package !== NAME || spec !== pin.tarball || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(pin.integrity ?? '') ||
+    const embedded = pin?.embedded === 'vendor/native-runtime.tgz' && pin.tarball === undefined &&
+        spec === pin.version && /^\d+\.\d+\.\d+(?:-[a-zA-Z0-9.-]+)?$/.test(spec);
+    const remote = pin?.embedded === undefined && spec === pin?.tarball && typeof spec === 'string' &&
+        spec.startsWith(`${pin.repository}/releases/download/`) && !spec.includes('/latest/') && spec.endsWith('.tgz');
+    if (!pin || pin.package !== NAME || (!embedded && !remote) || !/^sha512-[A-Za-z0-9+/]{86}==$/.test(pin.integrity ?? '') ||
         typeof pin.version !== 'string' || typeof pin.repository !== 'string' ||
-        !pin.repository.startsWith('https://github.com/') || !pin.tarball.startsWith(`${pin.repository}/releases/download/`) ||
-        pin.tarball.includes('/latest/') || !pin.tarball.endsWith('.tgz')) {
+        !pin.repository.startsWith('https://github.com/')) {
         throw new Error('Shared native runtime requires an exact release URL and integrity pin');
     }
     const directory = join(releaseRoot, 'runtime');
@@ -31,7 +34,13 @@ export async function prepareNativeRuntimeDependency({ releaseRoot, manifest, fe
     const existing = await lstat(target).catch(error => { if (error.code === 'ENOENT') return undefined; throw error; });
     if (existing && !existing.isFile()) throw new Error('Native runtime cache must be a regular file');
     let bytes = existing ? await readFile(target) : undefined;
-    if (!bytes) {
+    if (embedded) {
+        const entries = payload.filter(entry => entry.path === 'package/vendor/native-runtime.tgz');
+        if (entries.length !== 1 || !entries[0].data || (bytes && !bytes.equals(entries[0].data))) {
+            throw new Error('Missing or inconsistent embedded native runtime');
+        }
+        bytes = entries[0].data;
+    } else if (!bytes) {
         const response = await fetchPackage(pin.tarball, { signal: AbortSignal.timeout(60_000) });
         if (!response.ok || !response.body) throw new Error(`Native runtime download failed (${response.status})`);
         const chunks = []; let size = 0;

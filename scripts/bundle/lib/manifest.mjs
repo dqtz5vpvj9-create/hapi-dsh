@@ -12,8 +12,8 @@ export const BUNDLE_NAME = 'hapi-dsh-bundle';
 export const BUNDLE_PROTOCOL = 2;
 /** Capability names fixed by the distribution spec (section 4/5). */
 export const EXT_CAPABILITIES = Object.freeze(['historySource', 'mountedChat', 'windowCommit']);
-export const PINNED_UPSTREAM_VERSION = '0.2.2-rc.1';
-export const PINNED_UPSTREAM_COMMIT = '66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db';
+export const PINNED_UPSTREAM_VERSION = '0.3.0-rc.2';
+export const PINNED_UPSTREAM_COMMIT = '3c8592f5417a5cb74e52832ac656260f3a3b58ee';
 export const MINIMUM_PNPM = '11.28.5';
 
 export const BUNDLE_LAYOUT = Object.freeze({
@@ -61,7 +61,12 @@ export function validateBundleManifest(input, { storedRelease = false } = {}) {
     if (!isRecord(release)) errors.push('release must be an object');
     else {
         checkString(errors, release.upstreamVersion, 'release.upstreamVersion', SEMVER);
-        const previousRc = storedRelease && release.upstreamVersion === '0.2.1-rc.3' && release.upstreamCommit === '1f81c047fc48fa190a683e469daa699857e9afe8';
+        // Existing rollback targets remain auditable. Incoming packages still
+        // require the current version and commit as a pair.
+        const previousRc = storedRelease && (
+            (release.upstreamVersion === '0.2.1-rc.3' && release.upstreamCommit === '1f81c047fc48fa190a683e469daa699857e9afe8') ||
+            (release.upstreamVersion === '0.2.2-rc.1' && release.upstreamCommit === '66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db')
+        );
         if (!previousRc && release.upstreamVersion !== PINNED_UPSTREAM_VERSION) errors.push(`release.upstreamVersion must be the pinned ${PINNED_UPSTREAM_VERSION}`);
         checkString(errors, release.upstreamCommit, 'release.upstreamCommit', /^[a-f0-9]{40}$/);
         if (!previousRc && release.upstreamCommit !== PINNED_UPSTREAM_COMMIT) errors.push(`release.upstreamCommit must be the pinned ${PINNED_UPSTREAM_COMMIT}`);

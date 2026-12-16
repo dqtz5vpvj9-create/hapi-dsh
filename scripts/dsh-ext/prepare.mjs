@@ -5,12 +5,12 @@ import { mkdir, mkdtemp, readFile, readdir, stat, rename, rm, writeFile } from '
 import { join, resolve } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { fingerprint, readJson, snapshot, withLock, writeJson } from './cache.mjs';
-export const UPSTREAM_COMMIT = '66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db';
-export const UPSTREAM_VERSION = '0.2.2-rc.1';
+export const UPSTREAM_COMMIT = '3c8592f5417a5cb74e52832ac656260f3a3b58ee';
+export const UPSTREAM_VERSION = '0.3.0-rc.2';
 export const UI_EXTENSION_PACKAGES = ['packages/client/file-upload', 'packages/api/session-controller', 'packages/client/ui-slots', 'packages/client/ui-renderer', 'packages/client/ui-session', 'packages/client/ui-conversation', 'packages/client/ui-chat', 'packages/client/ui-trajectory', 'packages/client/ui-tool', 'packages/client/ui-user-questions', 'packages/client/ui-plan', 'packages/client/ui-input-trigger', 'packages/client/ui-commands', 'packages/client/ui-sidebar-files', 'packages/client/ui-workspace', 'packages/client/ui-theme'];
-export const NATIVE_EXTENSION_PACKAGES = ['packages/session/session-persistence', 'packages/session/session-format-v3-to-v4', 'packages/session/session-persistence-jsonl'];
+export const NATIVE_EXTENSION_PACKAGES = ['packages/core/session-store'];
 export const WORKSPACE_EXTENSION_PACKAGES = ['packages/api/terminal-controller'];
-export const FILESYSTEM_EXTENSION_PACKAGES = ['packages/fs/fs', 'packages/fs/fs-local', 'packages/fs/fs-sandbox'];
+export const FILESYSTEM_EXTENSION_PACKAGES = [];
 export const TRANSLATION_EXTENSION_PACKAGES = ['packages/experimental/translator', 'packages/experimental/client-ui-cot-translation'];
 export const EXTENSION_PACKAGES = [...UI_EXTENSION_PACKAGES, ...WORKSPACE_EXTENSION_PACKAGES, ...FILESYSTEM_EXTENSION_PACKAGES, ...NATIVE_EXTENSION_PACKAGES, ...TRANSLATION_EXTENSION_PACKAGES];
 export const ROOT = resolve(fileURLToPath(new URL('../../', import.meta.url)));
@@ -28,7 +28,7 @@ export async function sourceSnapshot(directory) {
 }
 export async function prepareDshSource(parent = '/mnt/cache/data-cache/hhpi-dsh-ext', options = {}) {
   parent = resolve(parent);
-  const patch = options.patch ?? join(ROOT, 'source-snapshots/dsh-ext/source.patch');
+  const patch = options.patch ?? join(ROOT, 'source-snapshots/dsh-ext/releases/0.3.0-rc.2/source.patch');
   const patchBytes = await readFile(patch);
   const provenance = await sourceProvenance(patch, patchBytes);
   const directory = join(parent, `source-${UPSTREAM_COMMIT.slice(0, 12)}-${provenance.patchSetSha256}`);
@@ -74,8 +74,8 @@ export async function prepareDshSource(parent = '/mnt/cache/data-cache/hhpi-dsh-
     return { directory, provenance, reused: false, localObjects: Boolean(local) };
   });
 }
-export async function sourceProvenance(patch = join(ROOT, 'source-snapshots/dsh-ext/source.patch'), patchBytes) {
-  const inputs = [{ path: 'source-snapshots/dsh-ext/source.patch', sha256: sha256(patchBytes ?? await readFile(patch)) }];
+export async function sourceProvenance(patch = join(ROOT, 'source-snapshots/dsh-ext/releases/0.3.0-rc.2/source.patch'), patchBytes) {
+  const inputs = [{ path: 'source-snapshots/dsh-ext/releases/0.3.0-rc.2/source.patch', sha256: sha256(patchBytes ?? await readFile(patch)) }];
   const identity = { upstreamCommit: UPSTREAM_COMMIT, upstreamVersion: UPSTREAM_VERSION, inputs, patchSetSha256: sha256(JSON.stringify(inputs)) };
   return { ...identity, nativeSourceExtension: identity };
 }

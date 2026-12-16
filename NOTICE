@@ -28,19 +28,15 @@ third-party component has been copied into this plugin.
 
 DeepSeek Harness
 ----------------
-The project uses official @deepseek-ai/dsh runtime services together with a
-source-built set of 22 modified DSH packages. The current complete extension
-release is hhpi-dsh-022-20261107.27. Its consolidated patch, contract tests and
-source references are in source-snapshots/dsh-ext/source.patch and the matching
-source manifest; build and reconstruction instructions are in
-docs/hhpi-extension-install.md. The corresponding source, lockfile, build tools
-and original license accompany each extension release. DeepSeek Harness and
-these modified packages retain the MIT License.
+The RC2 candidate uses official DeepSeek Harness runtime services with
+changes documented in source-snapshots/dsh-ext/releases/0.3.0-rc.2/.
+The original DeepSeek Harness code and patches retain the MIT License.
+The compatibility overlay positioning hooks are from DSH 0.2.2-rc.1.
 
 Copyright (c) 2026 DeepSeek
 Source: https://github.com/deepseek-ai/deepseek-harness
-Version: 0.2.2-rc.1
-Source reference: 66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db
+Version: 0.3.0-rc.2
+Source reference: 3c8592f5417a5cb74e52832ac656260f3a3b58ee
 The unmodified upstream license is included in docs/licenses/DSH-MIT.txt.
 
 Federated Client store runtime

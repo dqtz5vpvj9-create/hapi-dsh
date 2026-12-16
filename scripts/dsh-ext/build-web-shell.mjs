@@ -23,16 +23,13 @@ if (release.upstreamCommit !== provenance.upstreamCommit || release.patchSetSha2
 const sourceSha256 = fingerprint(await sourceSnapshot(source));
 await mkdir(output);
 const app = join(source, 'apps/web'), appRequire = createRequire(join(app, 'package.json'));
-const rootRequire = createRequire(join(source, 'package.json'));
 const { build, loadConfigFromFile } = await import(pathToFileURL(appRequire.resolve('vite')).href);
-const { default: sourcePaths } = await import(pathToFileURL(rootRequire.resolve('vite-tsconfig-paths')).href);
 const loaded = await loadConfigFromFile({ command: 'build', mode: 'production' }, join(app, 'vite.config.ts'));
 if (!loaded) throw Error('The official Web build configuration was not found.');
 const config = loaded.config;
 // Build the served product, not the independent browser-worker preview. The
 // original theme, assets, build defines and product isolation checks remain.
 config.plugins = config.plugins.filter(plugin => plugin.name !== 'dsh-emit-preview-page');
-config.plugins.unshift(sourcePaths({ projects: [join(source, 'tsconfig.base.json')] }));
 config.build.rollupOptions.input = { index: join(app, 'index.html') };
 const staging = join(output, 'web-shell-package');
 config.build.outDir = join(staging, 'dist');

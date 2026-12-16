@@ -16,7 +16,9 @@ package/
   SOURCE-OFFER/
 ```
 
-active 上游是 DSH `0.2.2-rc.1`、提交 `66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db`。当前准备中的源码发行是 `hhpi-dsh-022-20261107.25`，新增空输入提示、键盘与操作时的 queueActions 一致检查，保留 typed draft steering 和缺少投影的默认行为。`.24` 新增 QueueDock 可选逐行 queueActions 与原提交者附件预览交接；缺少投影或行时保留普通 DSH 行为。`.23` 在 `.22` 草稿修订隔离基础上，合入注册表候选失败保留有效正文、root 注册间隙恢复与公开 historySource 整窗/代际选择修复；该 `.23` 批次十三叶输入及来源身份先于正式 SDK 构建冻结；安装及实际路径验收另行记录。二十二包完整集合、每包身份与补丁输入由源 release 的 `release.json` / package manifest 定义；不能只比较相同的 rc 字符串。`.15` 的 purity 构建失败记录独立保留；`.16` 的显式模块请求和工作区导航所有权开关保留；`.17` 的动态主题焦点局部样式保留；`.18` 的等估值尺寸修订修复保留；`.19` 的 range-only 与非读者布局滚动保护保留；`.20` 修复布局快照改写 reading pin 的反馈环；本版修复已观察到的尺寸偏移误判和 pending reader 保存中间态，真实阅读采样、确切导航和待完成采样各保留其 semantic owner。来源契约已通过，实际搜索/Zoom及阅读待验；正式 390px 的 100ms 仍未归因。已有阅读性能负证据保留，不能把源码构建当成 80ms 通过。更早 rc 的材料独立归档。
+当前上游为 DSH `0.3.0-rc.2`，提交 `3c8592f5417a5cb74e52832ac656260f3a3b58ee`，扩展发行版为 `hhpi-dsh-030rc2-20261214.1`。安装和验证记录见 [RC2 发行说明](../../source-snapshots/dsh-ext/releases/0.3.0-rc.2/README.md)。
+
+上一版源码发行是 `hhpi-dsh-022-20261107.25`，新增空输入提示、键盘与操作时的 queueActions 一致检查，保留 typed draft steering 和缺少投影的默认行为。`.24` 新增 QueueDock 可选逐行 queueActions 与原提交者附件预览交接；缺少投影或行时保留普通 DSH 行为。`.23` 在 `.22` 草稿修订隔离基础上，合入注册表候选失败保留有效正文、root 注册间隙恢复与公开 historySource 整窗/代际选择修复；该 `.23` 批次十三叶输入及来源身份先于正式 SDK 构建冻结；安装及实际路径验收另行记录。二十二包完整集合、每包身份与补丁输入由源 release 的 `release.json` / package manifest 定义；不能只比较相同的 rc 字符串。`.15` 的 purity 构建失败记录独立保留；`.16` 的显式模块请求和工作区导航所有权开关保留；`.17` 的动态主题焦点局部样式保留；`.18` 的等估值尺寸修订修复保留；`.19` 的 range-only 与非读者布局滚动保护保留；`.20` 修复布局快照改写 reading pin 的反馈环；本版修复已观察到的尺寸偏移误判和 pending reader 保存中间态，真实阅读采样、确切导航和待完成采样各保留其 semantic owner。来源契约已通过，实际搜索/Zoom及阅读待验；正式 390px 的 100ms 仍未归因。已有阅读性能负证据保留，不能把源码构建当成 80ms 通过。更早 rc 的材料独立归档。
 
 安装器沿用现有 releaseId、清单、payload 和源码身份检查，不接受改变同名不可变 release。源码 offer 包含补丁、实际包源码、锁文件、构建输入、ADR、上游 PR 草稿和许可。用于 source extension 的 manifest protocol 与 HHPI wire v1 是不同的契约。
 
