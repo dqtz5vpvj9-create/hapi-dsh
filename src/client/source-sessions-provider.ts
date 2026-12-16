@@ -1,3 +1,4 @@
+import { installForge } from './source-forge.ts'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 /**
  * Pre-UI client composition for the public source-session facade.
@@ -21,6 +22,7 @@ import { installNativeQuestionProvider } from './native-question-provider.ts'
 import { installCommandDirectoryProvider } from './command-directory-provider.ts'
 import { installSourceTerminalProvider } from './source-terminal-provider.ts'
 import { installSourceWorkspaceFilesProvider } from './source-workspace-provider.ts'
+import { installFileReferenceProvider } from './file-reference-provider.ts'
 import { createSourceFileClient } from './source-workspace-client.ts'
 
 function diagnosticMark(name: string): void {
@@ -31,8 +33,8 @@ function diagnosticMark(name: string): void {
 declare module '@deepseek-ai/cordis' { interface Context {
   hapiSourceSessions: RemoteSessions
   questionPresentationPolicy: {
-    autoPresent(sessionId: import('@deepseek-ai/dsh-session/types').SessionId, callId: import('@deepseek-ai/dsh-llm/brand').ToolCallId): boolean
-    dismiss(sessionId: import('@deepseek-ai/dsh-session/types').SessionId, callId: import('@deepseek-ai/dsh-llm/brand').ToolCallId): void
+    autoPresent(sessionId: import('@deepseek-ai/dsh-session/types').SessionId, callId: import('@deepseek-ai/dsh-llm/types').ToolCallId): boolean
+    dismiss(sessionId: import('@deepseek-ai/dsh-session/types').SessionId, callId: import('@deepseek-ai/dsh-llm/types').ToolCallId): void
   }
 } }
 
@@ -73,6 +75,8 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
   let stopQuestions: () => Promise<void> = async () => {}
   let stopCommands: () => Promise<void> = async () => {}
   let stopFiles: () => Promise<void> = async () => {}
+  let stopFileReferences: () => Promise<void> = async () => {}
+  let stopForge: () => Promise<void> = async () => {}
   let stopTerminals: () => Promise<void> = async () => {}
   const remember = (entry: Entry): void => {
     if (!prior.has(entry)) prior.set(entry, { isolate: entry.options.isolate ? { ...entry.options.isolate } : null, config: entry.options.config })
@@ -137,6 +141,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
         // earlier can suspend an already active official terminal row while
         // that row is still waiting for this contribution to be mounted.
         stopTerminals = await installSourceTerminalProvider(ctx)
+        stopForge = await installForge(ctx)
         // $mount installs the official Cordis service `remote.hhpi`. Wait on
         // that dotted service through Cordis injection instead of reading an
         // undeclared nested service from the root Remote service.
@@ -150,9 +155,10 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
             dismiss: (sessionId, callId) => remote!.dismissQuestionPresentation(sessionId, callId),
           }
           unprovideQuestionPolicy = owner.reflect.provide('questionPresentationPolicy', questionPolicy)
-          const transport = owner.get('sourceWorkspaceTransport') ?? { hostId: 'local', fetch: globalThis.fetch.bind(globalThis) }
+          const transport = owner.get('sourceWorkspaceTransport') ?? { hostId: 'local', fetch: (...args: Parameters<typeof fetch>) => globalThis.fetch(...args) }
           unprovideFiles = owner.reflect.provide('sourceFiles', createSourceFileClient(hhpiContext.remote.sourceWorkspace, remote, transport))
           stopFiles = await installSourceWorkspaceFilesProvider(ctx)
+          stopFileReferences = await installFileReferenceProvider(ctx)
           provider = scope.plugin({ name: 'hapi-source-sessions-provider', apply(providerContext: Context) {
             providerContext.reflect.provide('sessions', remote!)
             // G4 compatibility probe: count real session-provider registrations
@@ -191,7 +197,9 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     stopHook()
     await stopQuestions()
     await stopCommands()
+    await stopFileReferences()
     await stopFiles()
+    await stopForge()
     await stopTerminals()
     await originalOwner?.dispose()
     await restore()
@@ -203,7 +211,9 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     stopHook()
     await stopQuestions()
     await stopCommands()
+    await stopFileReferences()
     await stopFiles()
+    await stopForge()
     await stopTerminals()
     await originalOwner?.dispose()
     await restore()

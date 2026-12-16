@@ -4,7 +4,7 @@
  */
 import { useEffect, useId, useRef, useState, useSyncExternalStore, type RefObject } from 'react'
 import { NativeSourceSearch, type NativeHistoryTarget, type NativeSearchOccurrence, type NativeThreadSummary } from './sidebar-search-query.ts'
-import { noticeText } from './error-policy.ts'
+import { noticeText, userErrorText } from './error-policy.ts'
 import type { WorkspaceTranslate } from './locales.ts'
 import { localDayKey, parseLocalDate, selectSidebarDate } from '../workspace/sidebar-time.ts'
 
@@ -24,7 +24,7 @@ export function SidebarSearchControls({ query, onQueryChange, start, end, onDate
     activityDates: ReadonlySet<string>
     expanded: boolean
     onExpandedChange: (value: boolean) => void
-    inputRef: RefObject<HTMLInputElement>
+    inputRef: RefObject<HTMLInputElement | null>
     t: WorkspaceTranslate
     persistent?: boolean
 }) {
@@ -46,14 +46,14 @@ export function SidebarSearchControls({ query, onQueryChange, start, end, onDate
             else if (!persistent) { onExpandedChange(false); requestAnimationFrame(() => searchButton.current?.focus()) }
         }}>
         {visible ? <div className="hapi-search"><SearchIcon/>
-            <input ref={inputRef} type="search" value={query} onChange={event => onQueryChange(event.currentTarget.value)} aria-label={t('search')} placeholder={t('search')}/>
-            {query && <button type="button" className="hapi-search-clear" aria-label={t('clearSearch')} title={t('clearSearch')} onClick={() => { onQueryChange(''); focusSearch() }}>×</button>}
+            <input ref={inputRef} type="search" data-agent-id="dsh.web.sidebar.search" value={query} onChange={event => onQueryChange(event.currentTarget.value)} aria-label={t('search')} placeholder={t('search')}/>
+            {query && <button type="button" className="hapi-search-clear" data-agent-id="dsh.web.sidebar.search.clear" aria-label={t('clearSearch')} title={t('clearSearch')} onClick={() => { onQueryChange(''); focusSearch() }}>×</button>}
         </div> : <div className={`hapi-search-chip${query ? ' hapi-search-chip-active' : ''}`}>
-            <button ref={searchButton} type="button" aria-label={query ? `${t('openSearch')}: ${query}` : t('openSearch')} title={query || t('openSearch')}
+            <button ref={searchButton} type="button" data-agent-id="dsh.web.sidebar.search.open" aria-label={query ? `${t('openSearch')}: ${query}` : t('openSearch')} title={query || t('openSearch')}
                 onClick={() => onExpandedChange(true)}><SearchIcon/><span>{query || t('openSearch')}</span></button>
-            {query && <button type="button" className="hapi-search-clear" aria-label={t('clearSearch')} onClick={() => { onQueryChange(''); focusSearch() }}>×</button>}
+            {query && <button type="button" className="hapi-search-clear" data-agent-id="dsh.web.sidebar.search.clear" aria-label={t('clearSearch')} onClick={() => { onQueryChange(''); focusSearch() }}>×</button>}
         </div>}
-        <button ref={dateButton} type="button" className={`hapi-calendar-trigger${hasRange ? ' hapi-calendar-active' : ''}`} aria-label={t('dateRange')}
+        <button ref={dateButton} type="button" data-agent-id="dsh.web.sidebar.date-range" className={`hapi-calendar-trigger${hasRange ? ' hapi-calendar-active' : ''}`} aria-label={t('dateRange')}
             title={hasRange ? `${t('dateRange')}: ${start} – ${end}` : t('dateRange')} aria-expanded={calendar} aria-controls={calendar ? dialogId : undefined}
             onClick={() => setCalendar(value => !value)}><CalendarIcon/>{hasRange && <span aria-hidden="true"/>}</button>
         {calendar && <>
@@ -104,14 +104,14 @@ function SidebarCalendar({ id, start, end, activityDates, onDatesChange, onCompl
 
 function searchError(message: string, language: string): string {
     const text = noticeText(message, language)
-    if (!language.startsWith('zh')) return text
-    if (/cursor did not advance/.test(text)) return '来源返回了重复的分页位置，请重新搜索。'
-    if (/another original source|another conversation|exact (current conversation|native thread)/.test(text)) return '无法在当前来源定位该会话，请重新选择会话。'
+    if (!language.startsWith('zh')) return userErrorText(text, language)
+    if (/cursor did not advance/.test(text)) return '无法继续加载搜索结果，请重新搜索。'
+    if (/another original source|another conversation|exact (current conversation|native thread)/.test(text)) return '无法定位该会话，请重新选择。'
     if (/account or connection changed|earlier (query|search)/.test(text)) return '搜索结果已失效，请重新搜索。'
-    if (/invalid (native|thread search)/.test(text)) return '来源返回的搜索结果格式无效。'
+    if (/invalid (native|thread search)/.test(text)) return '无法读取搜索结果，请重新搜索。'
     if (/Native history search is not connected/.test(text)) return '历史搜索尚未连接，请稍后重试。'
-    if (/does not provide this history read|cannot search this conversation/.test(text)) return '当前来源不支持此项历史搜索。'
-    return text
+    if (/does not provide this history read|cannot search this conversation/.test(text)) return '当前会话不支持历史搜索。'
+    return userErrorText(text, language, '搜索失败，请重新搜索。', 'Search failed. Try again.')
 }
 
 /** This panel queries the source, while SidebarSearchControls filters metadata already on this device. */
@@ -124,11 +124,11 @@ export function NativeSourceSearchPanel({ controller, open, origin, conversation
     useEffect(() => { ++generation.current; submission.current = null; setQuery(controller.getSnapshot().query); setOpening(false); setError(''); return () => { ++generation.current } }, [controller])
     useEffect(() => setQuery(state.query), [state.query])
     const select = async (row: NativeThreadSummary) => {
-        const current = generation.current
+        const current = generation.current; setError('')
         try { await controller.select(row) } catch (cause) { if (current === generation.current) setError(cause instanceof Error ? cause.message : String(cause)) }
     }
     const back = async () => {
-        const current = generation.current
+        const current = generation.current; setError('')
         try { await controller.returnToOrigin(open, origin) } catch (cause) { if (current === generation.current) setError(cause instanceof Error ? cause.message : String(cause)) }
     }
     const navigate = async (row: NativeThreadSummary, occurrence?: NativeSearchOccurrence) => {
@@ -146,40 +146,40 @@ export function NativeSourceSearchPanel({ controller, open, origin, conversation
         const work = state.scope === 'conversation' ? controller.searchConversation(query, conversationSessionId!) : controller.search(query, archived)
         void work.finally(() => { if (submission.current === token) submission.current = null }).catch(() => {})
     }
-    return <section className="hhpi-native-history" aria-label={zh ? '来源历史搜索' : 'Source history search'}>
-        <h3>{state.scope === 'conversation' ? zh ? '搜索当前会话' : 'Search this conversation' : zh ? '搜索来源正文' : 'Search source history'}</h3>
+    return <section className="hhpi-native-history" aria-label={zh ? '历史消息搜索' : 'Search message history'}>
+        <h3>{state.scope === 'conversation' ? zh ? '搜索当前会话' : 'Search this conversation' : zh ? '搜索消息内容' : 'Search messages'}</h3>
         {conversationSessionId && <fieldset disabled={searching || opening}><legend>{zh ? '搜索范围' : 'Search scope'}</legend>
-            <label><input type="radio" name={scopeId} checked={state.scope === 'conversation'} onChange={() => controller.setScope('conversation')}/>{zh ? '当前会话' : 'Current conversation'}</label>
-            <label><input type="radio" name={scopeId} checked={state.scope === 'source'} onChange={() => controller.setScope('source')}/>{zh ? '整个来源' : 'Entire source'}</label>
+            <label><input type="radio" name={scopeId} checked={state.scope === 'conversation'} onChange={() => { setError(''); controller.setScope('conversation') }}/>{zh ? '当前会话' : 'Current conversation'}</label>
+            <label><input type="radio" name={scopeId} checked={state.scope === 'source'} onChange={() => { setError(''); controller.setScope('source') }}/>{zh ? '此 Agent 的会话' : 'This Agent’s conversations'}</label>
         </fieldset>}
         <p>{state.scope === 'conversation' ? zh ? '查找当前会话的用户与助手正文。' : 'Find messages in this conversation.'
-            : zh ? '搜索整个来源的用户与助手正文，包括代码块。结果会逐步显示，可随时取消。' : 'Search user and assistant messages across this source, including code blocks. Results appear as the search continues; cancel at any time.'}</p>
+            : zh ? '搜索此 Agent 会话中的消息，包括代码块。结果会逐步显示，可随时取消。' : 'Search messages from this Agent’s conversations, including code blocks. Results appear as the search continues.'}</p>
         <form onSubmit={event => { event.preventDefault(); event.stopPropagation(); submit() }}>
             <label>{zh ? '正文查询' : 'Message query'}<input type="search" value={query} onChange={event => setQuery(event.currentTarget.value)}/></label>
             {state.scope === 'source' && <label><input type="checkbox" disabled={searching || opening} checked={state.archived} onChange={event => submit(event.currentTarget.checked)}/>{zh ? '搜索已归档历史' : 'Search archived history'}</label>}
-            <button type="submit" disabled={searching || opening || !query.trim()}>{state.scope === 'conversation' ? zh ? '搜索当前会话' : 'Search conversation' : zh ? '搜索来源' : 'Search source'}</button>
+            <button type="submit" disabled={searching || opening || !query.trim()}>{state.scope === 'conversation' ? zh ? '搜索当前会话' : 'Search conversation' : zh ? '搜索会话消息' : 'Search conversations'}</button>
             {searching && <button type="button" onClick={() => { submission.current = null; controller.cancelSearch(); controller.cancelOccurrences() }}>{zh ? '取消搜索' : 'Cancel search'}</button>}
         </form>
-        {state.busy && !state.occurrenceBusy && <p role="status">{state.scope === 'conversation' ? zh ? '正在搜索当前会话…' : 'Searching conversation…' : zh ? '正在搜索来源…' : 'Searching source…'}</p>}
+        {state.busy && !state.occurrenceBusy && <p role="status">{state.scope === 'conversation' ? zh ? '正在搜索当前会话…' : 'Searching conversation…' : zh ? '正在搜索会话消息…' : 'Searching conversations…'}</p>}
         {(state.error || error) && <p role="alert">{searchError(state.error || error, language)}</p>}
-        {state.scope === 'source' && !!state.query.trim() && !state.busy && !state.error && state.complete && !state.rows.length && <p>{zh ? '来源没有返回匹配记录。' : 'The source returned no matches.'}</p>}
+        {state.scope === 'source' && !!state.query.trim() && !state.busy && !state.error && state.complete && !state.rows.length && <p>{zh ? '未找到匹配记录。' : 'No matches found.'}</p>}
         {state.scope === 'source' && !!state.query.trim() && !state.busy && !state.error && !state.complete && !state.nextCursor && <p role="status">{zh ? '搜索已停止，已找到的结果会保留。可以重新搜索。' : 'Search stopped. Matches already found are kept. You can search again.'}</p>}
         {state.scope === 'source' && <ul>{state.rows.map(row => <li key={row.sessionId}>
             <strong>{row.title}</strong><small> · {row.cwd} · {row.status}</small><p>{row.snippet}</p>
             <button type="button" disabled={opening} onClick={() => { void navigate(row) }}>{zh ? '打开此会话' : 'Open conversation'}</button>
             <button type="button" disabled={state.occurrenceBusy && state.selected?.nativeId === row.nativeId} onClick={() => { void select(row) }}>{zh ? '查看正文命中' : 'Show message matches'}</button>
         </li>)}</ul>}
-        {state.scope === 'source' && state.nextCursor && <button type="button" disabled={searching || opening} onClick={() => { void controller.next() }}>
+        {state.scope === 'source' && state.nextCursor && <button type="button" disabled={searching || opening} onClick={() => { setError(''); void controller.next() }}>
             {zh ? '加载更多结果' : 'Load more matches'}</button>}
         {state.selected && <section aria-label={zh ? '正文命中' : 'Message matches'}><h4>{state.selected.title}</h4>
-            {state.scope === 'source' && <button type="button" onClick={() => controller.closeOccurrences()}>{zh ? '返回搜索结果' : 'Back to results'}</button>}
+            {state.scope === 'source' && <button type="button" onClick={() => { setError(''); controller.closeOccurrences() }}>{zh ? '返回搜索结果' : 'Back to results'}</button>}
             {state.occurrenceBusy && <p role="status">{zh ? '正在查找正文位置…' : 'Finding message positions…'}</p>}
             {state.scope === 'source' && state.occurrenceBusy && <button type="button" onClick={() => controller.cancelOccurrences()}>{zh ? '取消查找位置' : 'Cancel message lookup'}</button>}
             {state.occurrenceError && <p role="alert">{searchError(state.occurrenceError, language)}</p>}
-            {!state.occurrenceBusy && !state.occurrenceError && !state.occurrences.length && <p>{zh ? '来源没有返回可定位的正文命中。' : 'The source returned no message occurrences.'}</p>}
+            {!state.occurrenceBusy && !state.occurrenceError && !state.occurrences.length && <p>{zh ? '未找到可打开的匹配消息。' : 'No matching messages could be opened.'}</p>}
             <ol>{state.occurrences.map(value => <li key={JSON.stringify([value.turnId, value.itemId])}><p>{value.snippet.slice(0, value.start)}<mark>{value.snippet.slice(value.start, value.end)}</mark>{value.snippet.slice(value.end)}</p>
                 <button type="button" disabled={opening} onClick={() => { void navigate(state.selected!, value) }}>{zh ? '打开此处' : 'Open this match'}</button></li>)}</ol>
-            {state.occurrenceCursor && <button type="button" disabled={state.occurrenceBusy} onClick={() => { void controller.nextOccurrences() }}>{zh ? '读取下一页正文命中' : 'Read next matches'}</button>}
+            {state.occurrenceCursor && <button type="button" disabled={state.occurrenceBusy} onClick={() => { setError(''); void controller.nextOccurrences() }}>{zh ? '读取下一页正文命中' : 'Read next matches'}</button>}
         </section>}
         {(state.origin || origin) && <button type="button" disabled={opening} onClick={() => { void back() }}>{zh ? '返回原入口' : 'Return to origin'}</button>}
     </section>

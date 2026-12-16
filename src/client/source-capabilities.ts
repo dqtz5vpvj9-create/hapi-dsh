@@ -5,7 +5,7 @@ import type { SourceSession } from '../remote/protocol.ts'
 import { sourceDirectoryKey, sourceRoute } from '../shared/source-capability.ts'
 
 type DirectoryApi = Pick<HhpiRemoteApi, 'nativeCall' | 'nativeCapabilities'>
-const directoryMethods = new Set(['model/list', 'permissionProfile/list', 'skills/list', 'plugin/list', 'plugin/installed', 'mcpServerStatus/list'])
+const directoryMethods = new Set(['model/list', 'permissionProfile/list', 'collaborationMode/list', 'skills/list', 'plugin/list', 'plugin/installed', 'mcpServerStatus/list'])
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 
 /** Cancelling a menu read must not cancel the shared read used by another Pane. */
@@ -26,7 +26,7 @@ export class SourceDirectory {
   constructor(private readonly api: DirectoryApi, readonly sourceId: string) {}
 
   capabilities(signal?: AbortSignal): Promise<CodexCapabilities> {
-    this.lifetime.signal.throwIfAborted()
+    if (this.lifetime.signal.aborted) return Promise.reject(this.lifetime.signal.reason)
     if (!this.capabilityRead) {
       const read = (async () => {
         if (!this.api.nativeCapabilities) throw new Error('Native source capability discovery is not connected.')
@@ -38,12 +38,12 @@ export class SourceDirectory {
       this.capabilityRead = read
       void read.catch(() => { if (this.capabilityRead === read) this.capabilityRead = undefined })
     }
-    return waitFor(this.capabilityRead, signal)
+    return waitFor(this.capabilityRead, signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal)
   }
 
   /** Only directory reads are cached. Thread content and all writes stay outside this owner. */
   read(method: string, params: Record<string, unknown> = {}, signal?: AbortSignal): Promise<unknown> {
-    this.lifetime.signal.throwIfAborted()
+    if (this.lifetime.signal.aborted) return Promise.reject(this.lifetime.signal.reason)
     if (!directoryMethods.has(method)) return Promise.reject(new Error('This method is not a source directory read.'))
     const key = JSON.stringify([method, params])
     let work = this.reads.get(key)
@@ -62,7 +62,7 @@ export class SourceDirectory {
       const active = work
       void work.catch(() => { if (this.reads.get(key) === active) this.reads.delete(key) })
     }
-    return waitFor(work, signal)
+    return waitFor(work, signal ? AbortSignal.any([signal, this.lifetime.signal]) : this.lifetime.signal)
   }
 
   async list(method: string, params: Record<string, unknown> = {}, signal?: AbortSignal): Promise<readonly unknown[]> {

@@ -518,6 +518,7 @@ class ConversationHistoryController {
         const next = this.content.getAttribute('data-conversation-session')
         if (next === this.sessionId) { this.bindSourceWindow(); return }
         const previous = this.sessionId
+        if (this.deferredEarlier !== undefined) { clearTimeout(this.deferredEarlier); this.deferredEarlier = undefined }
         this.cancelLatest()
         this.cancelPending('session-changed')
         this.policy.reset()
@@ -1330,6 +1331,8 @@ class ConversationHistoryController {
 
     /** Cancel an in-flight request without counting it as a failure (session switch). */
     private cancelPending(detail: string): void {
+        this.pendingProgrammatic?.abort(new Error(detail))
+        this.pendingProgrammatic = undefined
         this.releaseInterruptedAnchor()
         const pending = this.pending
         if (pending === null) return

@@ -30,7 +30,7 @@ function addAnchor(element: HTMLElement, name: string): () => void {
 export function usePickerPopover({ visible, id, triggers, settingsPopup, actionsPopup, close }: {
     visible: PickerMode | null; id: string
     triggers: RefObject<Partial<Record<PickerMode, HTMLButtonElement | null>>>
-    settingsPopup: RefObject<HTMLDivElement>; actionsPopup: RefObject<HTMLDivElement>
+    settingsPopup: RefObject<HTMLDivElement | null>; actionsPopup: RefObject<HTMLDivElement | null>
     close(): void
 }) {
     const [support] = useState(nativePickerSupport)

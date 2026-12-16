@@ -57,13 +57,20 @@ export function createWorkspaceUpdatePreparations(options: { timeoutMs?: number 
                 for (const phase of ['prepare', 'verify'] as const) {
                     const outcomes = await Promise.allSettled(snapshot.filter(entry => entry.phase === phase).map(async entry => {
                         let timer: ReturnType<typeof setTimeout> | undefined;
+                        let onDispose: (() => void) | undefined;
                         const attempt = new AbortController();
                         try {
-                            await Promise.race([Promise.resolve().then(() => entry.prepare(AbortSignal.any([lifetime.signal, attempt.signal]))), new Promise<never>((_, reject) => {
-                                timer = setTimeout(() => { attempt.abort(); reject(new Error('Saving has not finished. The current page and editors remain open; try again after the plugin responds.')); }, timeoutMs);
-                            })]);
+                            await Promise.race([
+                                Promise.resolve().then(() => entry.prepare(AbortSignal.any([lifetime.signal, attempt.signal]))),
+                                new Promise<never>((_, reject) => {
+                                    if (lifetime.signal.aborted) { reject(new Error('The workspace is closed.')); return; }
+                                    onDispose = () => { attempt.abort(); reject(new Error('The workspace is closed.')); };
+                                    lifetime.signal.addEventListener('abort', onDispose, { once: true });
+                                    timer = setTimeout(() => { attempt.abort(); reject(new Error('Saving has not finished. The current page and editors remain open; try again after the plugin responds.')); }, timeoutMs);
+                                }),
+                            ]);
                         } catch (error) { throw new Error(`${entry.label}: ${error instanceof Error ? error.message : String(error)}`); }
-                        finally { clearTimeout(timer); }
+                        finally { clearTimeout(timer); if (onDispose) lifetime.signal.removeEventListener('abort', onDispose); }
                     }));
                     const failures = outcomes.flatMap(result => result.status === 'rejected' ? [result.reason as Error] : []);
                     if (failures.length) throw new Error(failures.map(error => error.message).join('\n'));

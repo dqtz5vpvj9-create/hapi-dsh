@@ -56,7 +56,8 @@ export interface PrefetchOptions {
  * @returns promise settling after all prefetches finished.
  */
 export async function prefetchPaneArtifacts(options: PrefetchOptions): Promise<void> {
-    const limit = Math.max(1, Math.min(options.concurrency ?? 6, 32))
+    const rawConcurrency = options.concurrency !== undefined && Number.isFinite(options.concurrency) ? options.concurrency : 6
+    const limit = Math.max(1, Math.min(Math.floor(rawConcurrency), 32))
     const queue: string[] = []
     const seen = new Set<string>()
     for (const entry of options.entries) {
@@ -73,7 +74,7 @@ export async function prefetchPaneArtifacts(options: PrefetchOptions): Promise<v
             const key = queue[index]!
             if (options.artifacts.has(key)) continue
             let pending: Promise<string>
-            pending = options.load(key).catch(error => {
+            pending = Promise.resolve().then(() => options.load(key)).catch(error => {
                 if (options.artifacts.get(key) === pending) options.artifacts.delete(key)
                 throw error
             })

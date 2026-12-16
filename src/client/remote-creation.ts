@@ -21,11 +21,15 @@ export const creationStoragePrefix = (scope: string): string => `hhpi:creation:v
 const validTarget = (source: RemoteCreationRecord['source'], target: SourceIdentity & { id: string }): boolean => target.sourceId === source.id
   && target.machineId === source.machineId && target.engine === source.engine && target.id === sourceSessionId(target)
 function decode(raw: string): RemoteCreationRecord {
-  const value = JSON.parse(raw) as RemoteCreationRecord
-  if (value.version !== 1 || !value.request.operationId || value.request.sourceId !== value.source.id
-    || !['prepared', 'dispatching', 'confirming', 'accepted', 'rejected'].includes(value.phase)
+  const value = JSON.parse(raw) as Partial<RemoteCreationRecord> | null
+  if (!value || typeof value !== 'object' || value.version !== 1
+    || !value.source || typeof value.source !== 'object'
+    || !value.request || typeof value.request !== 'object'
+    || (value.request.worktree !== undefined && value.request.worktree !== true)
+    || !value.request.operationId || value.request.sourceId !== value.source.id
+    || !value.phase || !['prepared', 'dispatching', 'confirming', 'accepted', 'rejected'].includes(value.phase)
     || value.target && !validTarget(value.source, value.target)) throw new Error('The saved native creation cannot be restored. Nothing was sent.')
-  return value
+  return value as RemoteCreationRecord
 }
 export class RemoteCreationController {
   private state: RemoteCreationState = { record: null, busy: false, loading: true, error: null }
@@ -70,7 +74,7 @@ export class RemoteCreationController {
     if (value === null) this.access.storage.removeItem(this.key)
     else this.access.storage.setItem(this.key, JSON.stringify({ version: 1, id: this.id }))
   }
-  async start(source: CreationSource, cwd: string, newAttempt = false): Promise<RemoteCreationRecord | null> {
+  async start(source: CreationSource, cwd: string, newAttempt = false, worktree = false): Promise<RemoteCreationRecord | null> {
     await this.ready()
     if (this.state.busy || this.disposed) return null
     const generation = this.generation
@@ -79,7 +83,7 @@ export class RemoteCreationController {
       if (!this.ledger || !source.create || !source.online) throw new Error('Choose an online source that supports native creation.')
       if (!cwd.trim()) throw new Error('Enter a working directory on the selected source.')
       const candidate: RemoteCreationRecord = { version: 1, source: { id: source.id, machineId: source.machineId, engine: source.engine },
-        request: { sourceId: source.id, cwd: cwd.trim(), operationId: this.options.operationId?.() ?? randomId() }, phase: 'prepared', message: 'Saved on this device.' }
+        request: { sourceId: source.id, cwd: cwd.trim(), ...(worktree ? { worktree: true as const } : {}), operationId: this.options.operationId?.() ?? randomId() }, phase: 'prepared', message: 'Saved on this device.' }
       const prepared = await this.ledger.transition(this.id, (raw, terminal) => {
         this.assertCurrent(generation)
         // A cleared account disposes this instance. A fresh authenticated form
@@ -88,7 +92,7 @@ export class RemoteCreationController {
         if (raw) {
           const previous = decode(raw)
           if (!['accepted', 'rejected'].includes(previous.phase) || !newAttempt) {
-            if (previous.source.id !== source.id || previous.source.machineId !== source.machineId || previous.source.engine !== source.engine || previous.request.cwd !== candidate.request.cwd) {
+            if (previous.source.id !== source.id || previous.source.machineId !== source.machineId || previous.source.engine !== source.engine || previous.request.cwd !== candidate.request.cwd || previous.request.worktree !== candidate.request.worktree) {
               throw new Error('Confirm the original creation before changing its source or directory.')
             }
             return raw
@@ -188,7 +192,9 @@ export class RemoteCreationController {
   /** Resolves the exact returned identity, never a title/cwd match. No create call occurs here. */
   async resolveTarget(): Promise<SourceSession> {
     await this.ready()
-    const generation = this.generation, target = this.state.record?.target
+    const generation = this.generation
+    this.assertCurrent(generation)
+    const target = this.state.record?.target
     if (!target || this.state.record?.phase !== 'accepted') throw new Error('The original creation has no confirmed target yet.')
     const response = this.api.resolve ? await this.api.resolve({ sessionId: target.id }) : await this.api.catalog()
     this.assertCurrent(generation)

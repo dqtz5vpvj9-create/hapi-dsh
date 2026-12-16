@@ -1,4 +1,4 @@
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 /** HAPI share-page UX adapted from 0f8ef697. Copyright HAPI contributors.
  * AGPL-3.0-only. Selection only returns an immutable source address; delivery
  * and original Blob ownership remain with WorkspaceShareInbox. */
@@ -71,10 +71,10 @@ export function ShareTargetPicker({ controller, busy, language, t, onSelect }: {
     const availability = useMemo(() => resolveShareCandidates(results?.candidates ?? [], current.catalog), [results, current.catalog])
     const unavailable = discovery.hosts.filter(host => host.phase === 'unavailable')
     const hasLoadedHost = discovery.hosts.some(host => host.phase === 'ready')
-    const statusLabel = (status: 'pending' | 'missing' | 'offline' | 'ambiguous'): string => status === 'offline' ? tr('Host offline', 'Host 离线')
-        : status === 'pending' ? tr('Source identity is still loading', '源会话身份仍在加载')
-            : status === 'ambiguous' ? tr('More than one binding reports this source. Refresh the list.', '多个显示绑定报告了同一源会话，请刷新列表。')
-                : tr('This source is no longer listed. Refresh the list.', '该源会话已不在列表中，请刷新列表。')
+    const statusLabel = (status: 'pending' | 'missing' | 'offline' | 'ambiguous'): string => status === 'offline' ? tr('Machine offline', '机器离线')
+        : status === 'pending' ? tr('Loading conversation information…', '正在加载会话信息…')
+            : status === 'ambiguous' ? tr('More than one entry matches this conversation. Refresh the list.', '找到多个匹配会话，请刷新列表。')
+                : tr('This conversation is no longer listed. Refresh the list.', '该会话已不在列表中，请刷新列表。')
     return <section className="hapi-share-picker" aria-label={tr('Choose share destination', '选择分享目标')}>
         <fieldset disabled={busy}><SidebarSearchControls query={query} onQueryChange={setQuery} start={start} end={end}
             onDatesChange={(from, through) => { setStart(from); setEnd(through) }} activityDates={snapshot?.activityDates ?? new Set()}
@@ -82,8 +82,8 @@ export function ShareTargetPicker({ controller, busy, language, t, onSelect }: {
         {!snapshot && <p role="status">{tr('Loading the first conversation snapshot…', '正在加载首次会话快照…')}
             {hasLoadedHost && <Button size="sm" variant="ghost" type="button" disabled={busy} onClick={capture}>{tr('Use loaded conversations', '使用已加载的会话')}</Button>}</p>}
         {(discovery.source === 'unavailable' || unavailable.length > 0) && <p className="hapi-share-catalog-status" role="status">
-            {discovery.source === 'unavailable' && <span>{tr('An original source is unavailable. Loaded conversations are still selectable.', '原始来源当前不可用，仍可选择已加载的会话。')}{discovery.sourceError ? ` ${discovery.sourceError}` : ''}</span>}
-            {unavailable.length > 0 && <span>{tr('Unavailable Hosts', '不可用的 Host')}: {unavailable.map(host => host.label).join(', ')}</span>}
+            {discovery.source === 'unavailable' && <span>{tr('Some conversations are unavailable. You can select one from the list.', '部分会话暂时不可用，仍可选择列表中的会话。')}</span>}
+            {unavailable.length > 0 && <span>{tr('Unavailable machines', '不可用的机器')}: {unavailable.map(host => host.label).join(', ')}</span>}
         </p>}
         {results && <>
             <header><h3>{results.searching ? tr('Matching sessions', '匹配的会话') : tr('Recent active sessions', '最近活跃会话')}</h3>

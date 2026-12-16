@@ -1,7 +1,7 @@
 export interface WorkbenchChange { path: string; previousPath?: string; staged: boolean; status: string; added?: number; removed?: number }
 /** Git's quoted UTF-8 path format is not JSON (it also uses octal byte escapes). */
 export function decodeGitPath(input: string): string {
-    if (!input.startsWith('"') || !input.endsWith('"')) return input;
+    if (input.length < 2 || !input.startsWith('"') || !input.endsWith('"')) return input;
     const bytes: number[] = [];
     const text = input.slice(1, -1);
     const escapes: Record<string, string> = { a: '\x07', b: '\b', t: '\t', n: '\n', v: '\v', f: '\f', r: '\r', '\\': '\\', '"': '"' };
@@ -30,7 +30,7 @@ export function parseWorkbenchChanges(status: string, stagedStats = '', unstaged
     const changes: WorkbenchChange[] = [];
     const stats = (source: string): Map<string, { added?: number; removed?: number }> => {
         const result = new Map<string, { added?: number; removed?: number }>();
-        for (const line of source.split('\n')) {
+        for (const line of source.split(/\r?\n/)) {
             const match = /^(\d+|-)\t(\d+|-)\t(.+)$/.exec(line);
             if (!match) continue;
             result.set(decodeGitPath(match[3]!), { ...(match[1] === '-' ? {} : { added: Number(match[1]) }), ...(match[2] === '-' ? {} : { removed: Number(match[2]) }) });
@@ -38,7 +38,7 @@ export function parseWorkbenchChanges(status: string, stagedStats = '', unstaged
         return result;
     };
     const staged = stats(stagedStats), unstaged = stats(unstagedStats);
-    for (const line of status.split('\n')) {
+    for (const line of status.split(/\r?\n/)) {
         if (line.startsWith('# branch.head ')) { branch = line.slice(14); continue; }
         if (line.startsWith('? ')) { changes.push({ path: decodeGitPath(line.slice(2)), staged: false, status: '?' }); continue; }
         const kind = line[0];
@@ -59,7 +59,7 @@ export function parseWorkbenchChanges(status: string, stagedStats = '', unstaged
 /** Paths are interpreted by the source Runner, never by the browser's OS. */
 export function childPath(parent: string, child: string): string {
     if (!parent || /[\\/]$/.test(parent)) return parent + child;
-    const separator = parent.includes('\\') && !parent.startsWith('/') ? '\\' : '/';
+    const separator = /^(?:[a-zA-Z]:(?:[\\/]|$)|\\\\)/.test(parent) ? '\\' : '/';
     return parent + separator + child;
 }
 export function parentPath(path: string): string {
@@ -68,6 +68,11 @@ export function parentPath(path: string): string {
     const separator = Math.max(trimmed.lastIndexOf('/'), trimmed.lastIndexOf('\\'));
     return root + (separator < 0 ? '' : trimmed.slice(0, separator));
 }
+export function decodeBase64Bytes(data: string): Uint8Array<ArrayBuffer> | undefined {
+    try { return Uint8Array.from(atob(data), char => char.charCodeAt(0)); }
+    catch { return undefined; }
+}
+
 export function bytesToBase64(bytes: Uint8Array): string {
     let text = '';
     for (let index = 0; index < bytes.length; index += 16_384) text += String.fromCharCode(...bytes.subarray(index, index + 16_384));

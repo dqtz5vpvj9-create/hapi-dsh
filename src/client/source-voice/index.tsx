@@ -1,9 +1,9 @@
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 /** The official package-local chunk loader only loads the browser-local dictation composer. */
-import { useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from '../workspace-ui.ts'
 import { VoicePreferencesPanel, words } from './settings.tsx'
@@ -12,34 +12,32 @@ import { useWorkspacePane } from '../surface/pane-context.tsx'
 import { loadVoiceComposer } from '../client-chunks.ts'
 import type { VoiceComposer as VoiceComposerComponent } from './composer.tsx'
 import { useComposerIdentity } from '../composer-identity.ts'
-import { accountComposerDraftKey, notifyComposerRecoveries, readComposerRecoveries, subscribeComposerRecoveries } from '../composer-autosave.ts'
+import { accountComposerDraftKey } from '../composer-autosave.ts'
+import { readTranscripts, subscribeTranscripts } from './transcripts.ts'
 type ComposerProps = PropsRuntime<'conversation.input.left'>
 function VoiceComposer(props: Parameters<typeof VoiceComposerComponent>[0]) {
     const [Loaded, setLoaded] = useState<typeof VoiceComposerComponent | null>(null)
-    const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false)
+    const [busy, setBusy] = useState(false), [failed, setFailed] = useState(false), busyRef = useRef(false), mountedRef = useRef(true)
     const pane = useWorkspacePane(props.ctx), identity = useComposerIdentity(props.ctx, props.binding.sessionId, props.ui.application)
     const key = identity && !identity.signal.aborted ? accountComposerDraftKey(identity.scope, pane?.hostId ?? 'local', props.binding.sessionId) : null
     const [retained, setRetained] = useState<{ key: string; pending: boolean }>()
     useLayoutEffect(() => {
         if (!key) return
         const refresh = () => {
-            try { setRetained({ key, pending: readComposerRecoveries(localStorage, key).some(copy => copy.retention?.kind === 'dictation') }) }
+            try { setRetained({ key, pending: readTranscripts(localStorage, key).some(copy => copy.retention?.kind === 'dictation') }) }
             catch { setRetained(undefined) }
         }
-        refresh(); return subscribeComposerRecoveries(key, refresh)
+        refresh(); return subscribeTranscripts(key, refresh)
     }, [key])
-    // This always-mounted entry owns retained dictation even before its lazy
-    // panel is loaded or while closed. A failed loader leaves generic recovery
-    // available until retry succeeds; words must never become unreachable.
     const entryKey = !failed ? key : null
-    useEffect(() => { if (key) { notifyComposerRecoveries(key); return () => notifyComposerRecoveries(key) } }, [key, entryKey])
+    useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false } }, [])
     if (Loaded) return <div className="hapi-voice-seat" data-hapi-dictation-entry={entryKey ?? undefined}><Loaded {...props} initialOpen/></div>
     const tr = words(props.language), label = tr('Local dictation', '本机听写')
     return <div className="hapi-voice-seat" data-hapi-dictation-entry={entryKey ?? undefined}><button type="button" className="hapi-voice-trigger" aria-haspopup="dialog"
         aria-label={label} title={failed ? tr('Local dictation could not load.', '无法加载本机听写。') : label} aria-busy={busy} disabled={busy}
         onMouseDown={event => event.preventDefault()} onClick={() => {
-            setBusy(true); setFailed(false)
-            void loadVoiceComposer().then(module => setLoaded(() => module.VoiceComposer)).catch(() => setFailed(true)).finally(() => setBusy(false))
+            if (busyRef.current) return; busyRef.current = true; setBusy(true); setFailed(false)
+            void loadVoiceComposer().then(module => { if (mountedRef.current) setLoaded(() => module.VoiceComposer) }).catch(() => { if (mountedRef.current) setFailed(true) }).finally(() => { busyRef.current = false; if (mountedRef.current) setBusy(false) })
         }}>
         <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><rect x="7" y="2" width="6" height="10" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5"/><path d="M4.5 9a5.5 5.5 0 0 0 11 0M10 14.5V18M6.5 18h7" fill="none" stroke="currentColor" strokeWidth="1.5"/></svg>
         {retained?.key === key && retained.pending ? <span>{tr('Transcript ready', '转录待插入')}</span> : null}

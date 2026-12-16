@@ -116,6 +116,7 @@ export class EarlierLoadBudget {
      * @returns whether a request may start, with the blocking reason when not.
      */
     allow(now: number): EarlierLoadBudgetVerdict {
+        if (!Number.isFinite(now)) return { allowed: false, reason: 'cooldown' }
         this.expired(now)
         if (this.pending) return { allowed: false, reason: 'pending' }
         if (this.automaticPages >= this.limits.maxAutomaticPages) return { allowed: false, reason: 'exhausted' }
@@ -137,6 +138,7 @@ export class EarlierLoadBudget {
      *   gate on {@link allow} first; a double start would break single flight).
      */
     requested(now: number): void {
+        if (!Number.isFinite(now)) throw new Error('EarlierLoadBudget.requested: non-finite timestamp')
         const verdict = this.allow(now)
         if (!verdict.allowed) throw new Error(`EarlierLoadBudget.requested: ${verdict.reason}`)
         this.pending = true
@@ -156,7 +158,7 @@ export class EarlierLoadBudget {
     succeeded(now: number): void {
         if (!this.pending) return
         this.pending = false
-        this.requestedAt = now
+        if (Number.isFinite(now)) this.requestedAt = now
         this.failures = 0
         this.lastFailureAt = null
     }
@@ -170,9 +172,11 @@ export class EarlierLoadBudget {
     failed(now: number): void {
         if (!this.pending) return
         this.pending = false
-        this.requestedAt = now
+        if (Number.isFinite(now)) {
+            this.requestedAt = now
+            this.lastFailureAt = now
+        }
         this.failures++
-        this.lastFailureAt = now
     }
 
     /**
@@ -185,7 +189,7 @@ export class EarlierLoadBudget {
     abandoned(now: number): void {
         if (!this.pending) return
         this.pending = false
-        this.requestedAt = now
+        if (Number.isFinite(now)) this.requestedAt = now
         if (this.burstCount > 0) this.burstCount--
         if (this.automaticPages > 0) this.automaticPages--
     }
@@ -197,7 +201,7 @@ export class EarlierLoadBudget {
      * @returns whether a pending request was marked failed by this call.
      */
     expired(now: number): boolean {
-        if (!this.pending) return false
+        if (!this.pending || !Number.isFinite(now)) return false
         if (now - this.requestedAt < this.limits.requestTimeoutMs) return false
         this.failed(now)
         return true
@@ -238,10 +242,15 @@ export class EarlierLoadBudget {
      * @returns immutable snapshot.
      */
     snapshot(now: number): EarlierLoadBudgetSnapshot {
-        const untilFailure = this.lastFailureAt === null ? 0 : this.cooldownMs() - (now - this.lastFailureAt)
+        const finiteNow = Number.isFinite(now)
+        const untilFailure = this.lastFailureAt === null
+            ? 0
+            : finiteNow ? this.cooldownMs() - (now - this.lastFailureAt) : this.cooldownMs()
+        const requestsInBurst = this.burstStart !== null && finiteNow && now - this.burstStart >= this.limits.burstWindowMs
+            ? 0 : this.burstCount
         return {
             pending: this.pending,
-            requestsInBurst: this.burstCount,
+            requestsInBurst,
             automaticPages: this.automaticPages,
             consecutiveFailures: this.failures,
             lastFailureAt: this.lastFailureAt,

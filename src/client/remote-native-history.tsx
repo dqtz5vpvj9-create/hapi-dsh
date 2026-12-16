@@ -1,6 +1,7 @@
+import { userErrorText } from './error-policy.ts'
 /** Native related-task presentation; read ownership lives in the unchanged state leaf. */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { Button, Checkbox, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, Checkbox, IconChevronDownOutlineRegular, IconChevronLeftOutlineRegular, IconChevronRightOutlineRegular, IconCloseOutlineRegular, IconRefreshOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { NativeHistoryTarget } from './sidebar-search-query.ts'
 import { NativeThreadHistory } from './remote-native-history-state.ts'
 export { NativeThreadHistory, type NativeThreadHistorySnapshot } from './remote-native-history-state.ts'
@@ -34,10 +35,10 @@ export function RemoteNativeHistoryPanel({ controller, threadId, open, origin, l
             onClick={() => { void run(() => controller.parent(open, origin)) }}>{tr('Parent task', '父任务')}</Button>}
             <Checkbox checked={state.archived} onChange={archived => { void controller.refresh(threadId, archived) }} label={tr('Archived tasks', '已归档任务')}/></div>
         {state.busy && <p role="status">{tr('Loading tasks…', '正在读取任务…')}</p>}
-        {(state.error || error) && <p role="alert">{state.error || error}</p>}
+        {(state.error || error) && <p role="alert">{userErrorText(state.error || error, language)}</p>}
         {!state.busy && !state.error && !state.children.length && <p className="hhpi-related-empty">{tr(state.archived ? 'No archived subtasks.' : 'No subtasks.', state.archived ? '没有已归档的子任务。' : '没有子任务。')}</p>}
         {state.detailBusy && <p role="status">{tr('Loading result…', '正在读取结果…')}</p>}
-        {state.detailError && <p role="alert">{state.detailError}</p>}
+        {state.detailError && <p role="alert">{userErrorText(state.detailError, language)}</p>}
         <ul className="hhpi-related-list">{state.children.map(row => <li key={row.sessionId}>
             <div className="hhpi-related-row"><Button size="sm" variant="ghost" className="hhpi-related-open" disabled={opening}
                 aria-label={`${tr('Open task', '打开任务')}: ${row.title}`} onClick={() => { void run(() => controller.open(row, open, origin)) }}>
@@ -49,9 +50,9 @@ export function RemoteNativeHistoryPanel({ controller, threadId, open, origin, l
             {state.detail?.row.sessionId === row.sessionId && <section className="hhpi-related-result" aria-label={tr('Task result', '任务结果')}>
                 <header><h4>{state.detail.row.title}</h4><Button size="sm" variant="toolbar" aria-label={tr('Close result', '关闭结果')} onClick={() => controller.closeDetail()}><IconCloseOutlineRegular size={14}/></Button></header>
                 <p>{state.detail.lastTurn ? `${tr('Latest result: ', '最近结果：')}${status(state.detail.lastTurn.status)}` : tr('No recorded result.', '暂无已记录的结果。')}</p>
-                {state.detail.lastTurn?.error && <p role="alert">{state.detail.lastTurn.error}</p>}
+                {state.detail.lastTurn?.error && <p role="alert">{userErrorText(state.detail.lastTurn.error, language)}</p>}
                 <details><summary>{tr('Technical details', '技术详情')}</summary><dl><dt>{tr('Directory', '目录')}</dt><dd>{state.detail.row.cwd}</dd>
-                    <dt>{tr('Native ID', '原生 ID')}</dt><dd><code>{state.detail.row.nativeId}</code></dd><dt>{tr('Source state', '来源状态')}</dt><dd>{state.detail.row.status}</dd></dl></details>
+                    <dt>{tr('Original ID', '原始 ID')}</dt><dd><code>{state.detail.row.nativeId}</code></dd><dt>{tr('Conversation status', '会话状态')}</dt><dd>{state.detail.row.status}</dd></dl></details>
             </section>}
         </li>)}</ul>
         {state.nextCursor && <Button size="sm" variant="ghost" disabled={state.busy} onClick={() => { void controller.next() }}>{tr('More tasks', '更多任务')}</Button>}

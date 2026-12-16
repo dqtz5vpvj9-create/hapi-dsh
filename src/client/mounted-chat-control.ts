@@ -9,6 +9,7 @@
  */
 import { isSourceSessionId } from '../remote/protocol.ts';
 import { remoteReadingOwner } from './remote-reading-owner.ts';
+import { findChatElement, revealChatElement } from './reading-anchor.ts';
 import type { Context } from '@deepseek-ai/cordis';
 import type { ChatConversationViewNode } from '@deepseek-ai/dsh-client-ui-chat/client';
 
@@ -161,6 +162,153 @@ export async function toLatestThroughMountedChat(
     if (!control) return false;
     try { await control.toLatest(signal); return true }
     catch { return false }
+}
+
+function isTargetUnavailableError(cause: unknown): boolean {
+    if (!cause || typeof cause !== 'object') return false;
+    const code = (cause as { code?: unknown }).code;
+    if (code === 'TARGET_UNAVAILABLE') return true;
+    return cause instanceof Error && /unavailable|not mounted|not found/i.test(cause.message);
+}
+
+function waitNextFrameOrCommit(control: MountedChatControlV1, signal?: AbortSignal): Promise<void> {
+    return new Promise((resolve, reject) => {
+        if (signal?.aborted) { reject(signal.reason ?? new DOMException('Aborted', 'AbortError')); return }
+        let settled = false;
+        let rafId: number | undefined;
+        const finish = (err?: unknown): void => {
+            if (settled) return;
+            settled = true;
+            stopSub();
+            signal?.removeEventListener('abort', onAbort);
+            if (rafId !== undefined && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(rafId);
+            if (err !== undefined) reject(err); else resolve();
+        };
+        const onAbort = (): void => finish(signal?.reason ?? new DOMException('Aborted', 'AbortError'));
+        const stopSub = typeof control.subscribe === 'function' ? control.subscribe(() => {
+            if (typeof requestAnimationFrame === 'function') {
+                if (rafId === undefined) rafId = requestAnimationFrame(() => finish());
+            } else {
+                queueMicrotask(() => finish());
+            }
+        }) : () => {};
+        signal?.addEventListener('abort', onAbort, { once: true });
+        if (typeof requestAnimationFrame === 'function') {
+            rafId = requestAnimationFrame(() => finish());
+        } else {
+            queueMicrotask(() => finish());
+        }
+    });
+}
+
+function findScrollPort(owner: HTMLElement, element?: HTMLElement): HTMLElement | undefined {
+    if (element) {
+        for (let cur: HTMLElement | null = element.parentElement; cur && cur !== owner.parentElement; cur = cur.parentElement) {
+            if (cur.hasAttribute?.('data-conversation-scroll')) return cur;
+            if (cur.scrollHeight > cur.clientHeight + 4) return cur;
+        }
+    }
+    return owner.querySelector?.<HTMLElement>('[data-conversation-scroll]') ?? undefined;
+}
+
+function isRowVisibleInPort(port: HTMLElement, element: HTMLElement): boolean {
+    const pr = port.getBoundingClientRect();
+    const er = element.getBoundingClientRect();
+    if (er.height <= 0 || pr.height <= 0) return false;
+    return er.bottom > pr.top + 8 && er.top < pr.bottom - 8;
+}
+
+function assertControlCurrent(
+    control: MountedChatControlV1,
+    owner: HTMLElement,
+    verifyControl?: () => MountedChatControlV1 | undefined,
+): void {
+    if (verifyControl) {
+        if (verifyControl() !== control) {
+            throw Object.assign(new Error('The mounted Chat view changed during navigation.'), { code: 'DISPOSED' });
+        }
+        return;
+    }
+    if (typeof owner.closest === 'function') {
+        const current = resolveMountedChatForPane(owner);
+        if (current !== undefined && current !== control) {
+            throw Object.assign(new Error('The mounted Chat view changed during navigation.'), { code: 'DISPOSED' });
+        }
+    }
+}
+
+/**
+ * Reveal a loaded target through the mounted Chat control, bridging three
+ * official ChatView races while strictly preserving official `landKey()`
+ * ownership, cancellation semantics, and post-settle visibility:
+ * 1. `loadThrough()`/`reading.read({ kind: 'around' })` resolves before React
+ *    commits the new window into `ChatView`'s `dependencies.order()`.
+ * 2. When the target row is virtualized out inside a spacer, `scrollToKey(key)`
+ *    pins it via `virtualRows.reveal()` and returns `null` synchronously.
+ * 3. When the target row lives inside a never-opened collapsed process group,
+ *    the group header must be disclosed before the child row mounts in DOM.
+ */
+export async function revealMountedChatTarget(
+    control: MountedChatControlV1,
+    owner: HTMLElement | undefined,
+    target: MountedChatTargetV1 & { readonly turn?: number; readonly kind?: string },
+    signal?: AbortSignal,
+    verifyControl?: () => MountedChatControlV1 | undefined,
+): Promise<void> {
+    const clicked = new WeakSet<HTMLElement>();
+    const targetMeta = {
+        key: target.key,
+        kind: target.kind ?? 'node',
+        ...(target.turn === undefined ? {} : { turn: target.turn }),
+    };
+    const maxAttempts = 12;
+    let lastError: unknown;
+    for (let attempt = 0; attempt < maxAttempts; attempt++) {
+        signal?.throwIfAborted();
+        if (owner) assertControlCurrent(control, owner, verifyControl);
+        else if (verifyControl && verifyControl() !== control) {
+            throw Object.assign(new Error('The mounted Chat view changed during navigation.'), { code: 'DISPOSED' });
+        }
+
+        // Disclose any collapsed owning process group or <details> EVEN when the
+        // target child is not yet mounted in DOM (lazy process-group children).
+        if (owner && typeof owner.querySelectorAll === 'function') {
+            revealChatElement(owner, targetMeta, clicked);
+        }
+
+        try {
+            await control.reveal({ key: target.key, seq: target.seq }, signal);
+            signal?.throwIfAborted();
+            if (owner) assertControlCurrent(control, owner, verifyControl);
+
+            // Let virtualizer spacer re-measurements settle for one frame and verify
+            // the target row actually exists and remains visible in the scrollport.
+            await waitNextFrameOrCommit(control, signal);
+            signal?.throwIfAborted();
+            if (owner) assertControlCurrent(control, owner, verifyControl);
+
+            if (owner && typeof owner.querySelectorAll === 'function') {
+                const port = findScrollPort(owner);
+                const hasMeasuredPort = Boolean(port && port.getBoundingClientRect().height > 0);
+                const landed = findChatElement(owner, target.key);
+                if (hasMeasuredPort) {
+                    if (!landed || !isRowVisibleInPort(port!, landed)) {
+                        // Row disappeared or drifted during the settling frame: retry
+                        // official control.reveal() so landKey/acceptNavigation keeps ownership.
+                        lastError = Object.assign(new Error(`Target "${target.key}" is not visible in the viewport after reveal.`), { code: 'TARGET_UNAVAILABLE' });
+                        continue;
+                    }
+                }
+            }
+            return;
+        } catch (cause) {
+            if (signal?.aborted || (cause instanceof Error && cause.name === 'AbortError')) throw cause;
+            if (!isTargetUnavailableError(cause)) throw cause;
+            lastError = cause;
+            await waitNextFrameOrCommit(control, signal);
+        }
+    }
+    throw lastError ?? Object.assign(new Error(`Target "${target.key}" is unavailable.`), { code: 'TARGET_UNAVAILABLE' });
 }
 
 /**

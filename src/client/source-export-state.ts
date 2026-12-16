@@ -115,10 +115,13 @@ export class OriginalSourceExporter implements SourceExportApi {
         const pages: Array<{ request: Read; before: string | null; after: string | null; hasBefore: boolean; hasAfter: boolean; sequences: number[] }> = []
         let read: Read = { kind: 'latest' }, materialized = false
         const changed = () => new Error('The original history changed during export. Prepare it again; no partial export was created')
-        const matches = (current: ExportPage, original: typeof pages[number]): boolean => current.before === original.before && current.after === original.after
-            && current.hasBefore === original.hasBefore && current.hasAfter === original.hasAfter && current.entries.length === original.sequences.length
-            && current.entries.every((entry, index) => entry.type === 'event' && entry.event.seq === original.sequences[index]
-                && JSON.stringify(entry.event) === JSON.stringify(events.get(entry.event.seq)))
+        const matches = (current: ExportPage, original: typeof pages[number]): boolean => {
+            const currentEvents = current.entries.filter(entry => entry.type === 'event')
+            return current.before === original.before && current.after === original.after
+                && current.hasBefore === original.hasBefore && current.hasAfter === original.hasAfter && currentEvents.length === original.sequences.length
+                && currentEvents.every((entry, index) => entry.event.seq === original.sequences[index]
+                    && JSON.stringify(entry.event) === JSON.stringify(events.get(entry.event.seq)))
+        }
         try {
             for (;;) {
                 signal.throwIfAborted(); window.assertCurrent()
@@ -127,7 +130,7 @@ export class OriginalSourceExporter implements SourceExportApi {
                     materialized = true
                 }
                 if (window.materializesHistory) pages.push({ request: read, before: page.before, after: page.after,
-                    hasBefore: page.hasBefore, hasAfter: page.hasAfter, sequences: page.entries.map(entry => entry.event.seq) })
+                    hasBefore: page.hasBefore, hasAfter: page.hasAfter, sequences: page.entries.filter(entry => entry.type === 'event').map(entry => entry.event.seq) })
                 for (const entry of page.entries) if (entry.type === 'event' && !events.has(entry.event.seq)) {
                     bytes += encoder.encode(JSON.stringify(entry.event)).byteLength
                     if (bytes > MAX_BYTES) throw new Error('The original conversation exceeds the 100 MiB export limit')

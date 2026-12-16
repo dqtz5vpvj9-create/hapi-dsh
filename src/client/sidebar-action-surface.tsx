@@ -97,8 +97,8 @@ export function SidebarActionSurface({ rowId, title, label, icon, children, acti
                 if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(true); return }
                 if (event.key === 'Tab') { close(); return }
                 const elements = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled):not([aria-disabled="true"])') ?? [])]
-                const index = elements.indexOf(document.activeElement as HTMLElement)
-                const next = event.key === 'ArrowDown' ? (index + 1) % elements.length : event.key === 'ArrowUp' ? (index - 1 + elements.length) % elements.length
+                if (!elements.length) return; const index = elements.indexOf(document.activeElement as HTMLElement)
+                const next = event.key === 'ArrowDown' ? (index + 1) % elements.length : event.key === 'ArrowUp' ? (index <= 0 ? elements.length - 1 : index - 1)
                     : event.key === 'Home' ? 0 : event.key === 'End' ? elements.length - 1 : -1
                 if (next >= 0 && elements[next]) { event.preventDefault(); event.stopPropagation(); elements[next].focus() }
             }}>

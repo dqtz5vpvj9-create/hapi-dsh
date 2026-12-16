@@ -1,13 +1,22 @@
+import { decodeBase64Bytes } from './workbench-model.ts'
+import { userErrorText } from './error-policy.ts'
 /** Native tool detail presentation through the official keyed Tool slot. */
 import { createElement, useEffect, useRef, useState, useSyncExternalStore, type ComponentType } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsLocale, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsLocale, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import type { HhpiRemoteApi } from '../hhpi-api.ts'
 import { TOOL_DETAIL_CHUNK_BYTES, TOOL_DETAIL_MIME, toolDetailEnvelope, toolDetailPageSchema, toolDetailPath, type ToolDetail, type ToolDetailEnvelope } from '../shared/native-tool-detail.ts'
 
-const bytes = (value: string): Uint8Array => Uint8Array.from(atob(value), char => char.charCodeAt(0))
+function resultText(block: { type: string; text?: unknown; mimeType?: unknown; uri?: unknown; attachment?: unknown; resource?: unknown }): string {
+    if (block.type === 'text' && typeof block.text === 'string') return block.text
+    const meta = block.attachment ?? block.resource ?? block
+    if (meta === null || typeof meta !== 'object') return block.type
+    const labels = ['name', 'mimeType', 'mediaType', 'uri'].map(key => Reflect.get(meta, key))
+    return [block.type, ...labels.filter(value => typeof value === 'string' && value.length > 0)].join(' · ')
+}
+
 const parse = (text: string | undefined): unknown => { if (text === undefined) return; try { return JSON.parse(text) } catch { return } }
 
 /** Keep authentication, exact revision and byte cursor attached to every chunk. */
@@ -16,14 +25,44 @@ export async function readToolDetailChunk(api: Pick<HhpiRemoteApi, 'resource'>, 
     signal.throwIfAborted()
     if (!result.ok) throw result.error
     if (result.value.mimeType !== TOOL_DETAIL_MIME) throw new Error('The source returned a different kind of tool detail.')
-    const page = toolDetailPageSchema.parse(JSON.parse(new TextDecoder().decode(bytes(result.value.content))))
-    const content = bytes(page.bytesBase64), next = offset + content.byteLength
+    const envelope = decodeBase64Bytes(result.value.content)
+    if (!envelope) throw new Error('The source returned an invalid tool detail.')
+    const page = toolDetailPageSchema.parse(JSON.parse(new TextDecoder().decode(envelope)))
+    const content = decodeBase64Bytes(page.bytesBase64)
+    if (!content) throw new Error('The source returned invalid tool detail bytes.')
+    const next = offset + content.byteLength
     if (page.ref !== detail.ref || page.revision !== detail.revision || page.part !== detail.part || page.offset !== offset
         || page.total !== detail.bytes || content.byteLength > TOOL_DETAIL_CHUNK_BYTES || next > page.total
         || page.nextOffset !== (next < page.total ? next : null) || next === offset && next < page.total) {
         throw new Error('The source tool detail changed while it was being read.')
     }
     return { page, content }
+}
+
+/** Indexed decoder checkpoints keep backward navigation bounded to one page read. */
+class ToolPageDecoder {
+    private decoder = new TextDecoder('utf-8')
+    private nextOffset: number | null = 0
+    private readonly carry = new Map<number, Uint8Array>()
+
+    decode(offset: number, next: number | null, content: Uint8Array): string {
+        const prefix = this.carry.get(offset)
+        if (this.nextOffset !== offset) {
+            this.decoder = new TextDecoder('utf-8')
+            if (prefix) this.decoder.decode(prefix, { stream: true })
+        }
+        const text = this.decoder.decode(content, { stream: next !== null })
+        if (next !== null) {
+            const tail = Uint8Array.from([...(prefix ?? []), ...content.subarray(-3)]).slice(-3)
+            let lead = tail.length - 1
+            while (lead >= 0 && (tail[lead]! & 0xc0) === 0x80) lead--
+            const byte = tail[lead] ?? 0
+            const length = byte >= 0xf0 && byte <= 0xf4 ? 4 : byte >= 0xe0 && byte <= 0xef ? 3 : byte >= 0xc2 && byte <= 0xdf ? 2 : 1
+            if (lead >= 0 && length > tail.length - lead) this.carry.set(next, tail.slice(lead))
+        }
+        this.nextOffset = next
+        return text
+    }
 }
 
 /** One chunk on screen; complete content is fetched only by explicit download. */
@@ -33,15 +72,17 @@ export function ToolDetailPanel({ sessionId, value, api, zh = false }: {
     const detail = value._hhpiDetail, lifetime = useRef<AbortController | null>(null)
     const [current, setCurrent] = useState<{ offset: number; next: number | null; previous: number | null; text: string } | null>(null)
     const visited = useRef<number[]>([])
+    const decoder = useRef<ToolPageDecoder | null>(null)
     const [busy, setBusy] = useState(false), [error, setError] = useState(''), [downloaded, setDownloaded] = useState(0)
     useEffect(() => {
         const controller = new AbortController(); lifetime.current = controller
-        setCurrent(null); setBusy(false); setError(''); setDownloaded(0); visited.current = []
+        setCurrent(null); setBusy(false); setError(''); setDownloaded(0); visited.current = []; decoder.current = new ToolPageDecoder()
         return () => { controller.abort(); if (lifetime.current === controller) lifetime.current = null }
     }, [sessionId, detail.ref, detail.revision, detail.part])
     const label = detail.part === 'input' ? (zh ? '工具输入' : 'Tool input') : (zh ? '工具结果' : 'Tool result')
     const read = async (offset: number): Promise<void> => {
-        if (busy || !lifetime.current) return
+        const pager = decoder.current
+        if (busy || !lifetime.current || !pager) return
         const signal = lifetime.current.signal
         setBusy(true); setError('')
         try {
@@ -49,7 +90,7 @@ export function ToolDetailPanel({ sessionId, value, api, zh = false }: {
             signal.throwIfAborted()
             let position = visited.current.indexOf(offset)
             if (position === -1) { visited.current.push(offset); position = visited.current.length - 1 }
-            setCurrent({ offset, next: page.nextOffset, previous: visited.current[position - 1] ?? null, text: new TextDecoder().decode(content) })
+            setCurrent({ offset, next: page.nextOffset, previous: visited.current[position - 1] ?? null, text: pager.decode(offset, page.nextOffset, content) })
         } catch (cause) { if (!signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)) }
         finally { if (!signal.aborted) setBusy(false) }
     }
@@ -68,7 +109,7 @@ export function ToolDetailPanel({ sessionId, value, api, zh = false }: {
             signal.throwIfAborted()
             const address = URL.createObjectURL(new Blob(chunks, { type: 'application/json' }))
             const link = document.createElement('a'); link.href = address; link.download = `tool-${detail.part}.json`
-            link.click(); setTimeout(() => { URL.revokeObjectURL(address) }, 0)
+            link.click(); setTimeout(() => { URL.revokeObjectURL(address) }, 30_000)
         } catch (cause) { if (!signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)) }
         finally { if (!signal.aborted) setBusy(false) }
     }
@@ -82,7 +123,7 @@ export function ToolDetailPanel({ sessionId, value, api, zh = false }: {
             {current && <span>{current.offset.toLocaleString()} / {detail.bytes.toLocaleString()}</span>}
             {busy && <span role="status">{zh ? '正在读取' : 'Reading'}{downloaded ? ` ${downloaded.toLocaleString()} / ${detail.bytes.toLocaleString()}` : '…'}</span>}
         </div>
-        {error && <p role="alert">{error}</p>}
+        {error && <p role="alert">{userErrorText(error, zh ? 'zh' : 'en')}</p>}
     </section>
 }
 
@@ -121,14 +162,14 @@ export function installNativeToolDetails(ctx: Context): () => void {
                         const input = toolDetailEnvelope(parsedInput)
                         const content = 'kind' in props.block ? props.block.content : []
                         const output = content.length === 1 && content[0]?.type === 'text' ? toolDetailEnvelope(parse(content[0].text)) : undefined
-                        if (!input && !output && Original) return createElement(Original, props)
+                        if (!input && !output && Original) return <div data-hhpi-tool-call={sourceTool}>{createElement(Original, props)}</div>
                         const zh = language.startsWith('zh')
-                        return <details data-hhpi-native-tool-detail-row="" style={{ minWidth: 0, maxWidth: '100%' }}>
-                            <summary>{titles[sourceTool.replace('codex.', '')]?.[zh ? 1 : 0] ?? (zh ? '工具详情' : 'Tool details')}{'kind' in props.block && props.block.isError ? (zh ? ' · 失败' : ' · Failed') : ''}</summary>
+                        return <details data-hhpi-tool-call={sourceTool} data-hhpi-native-tool-detail-row="" style={{ minWidth: 0, maxWidth: '100%' }}>
+                            <summary aria-label={titles[sourceTool.replace('codex.', '')]?.[zh ? 1 : 0] ?? sourceTool}>{titles[sourceTool.replace('codex.', '')]?.[zh ? 1 : 0] ?? (zh ? '工具详情' : 'Tool details')}{'kind' in props.block && props.block.isError ? (zh ? ' · 失败' : ' · Failed') : ''}</summary>
                             {input && <ToolDetailPanel key={`${props.sessionId}:${input._hhpiDetail.ref}:${input._hhpiDetail.revision}`} sessionId={props.sessionId} value={input} api={ctx.remote.hhpi} zh={zh}/>}
                             {output && <ToolDetailPanel key={`${props.sessionId}:${output._hhpiDetail.ref}:${output._hhpiDetail.revision}`} sessionId={props.sessionId} value={output} api={ctx.remote.hhpi} zh={zh}/>}
                             {!input && raw && <details><summary>{zh ? '输入' : 'Input'}</summary><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{raw}</pre></details>}
-                            {!output && content.length > 0 && <details><summary>{zh ? '结果' : 'Result'}</summary><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{content.map(block => block.type === 'text' ? block.text : '').join('\n')}</pre></details>}
+                            {!output && content.length > 0 && <details><summary>{zh ? '结果' : 'Result'}</summary><pre style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>{content.map(resultText).join('\n')}</pre></details>}
                         </details>
                     }
                     ownComponents.add(NativeDetails)

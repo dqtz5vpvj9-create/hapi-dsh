@@ -45,7 +45,9 @@ export class RemotePaneSession implements SessionFace {
   private savedReading: { epoch: string; seq: number } | undefined
   private navigationAbort: AbortController | undefined
   private olderRevision = 0
+  private awaitingConsumption = false
   private olderRead: { abort: AbortController; promise: Promise<void> } | undefined
+  private afterRead: { abort: AbortController; promise: Promise<boolean> } | undefined
   private progress: SourceWindowProgress & { hasMoreAfter: boolean } = { before: null, hasMoreAfter: false }
   readonly sourceWindow = {
     getSnapshot: (): SourceWindowProgress & { hasMoreAfter: boolean } => this.progress,
@@ -137,7 +139,7 @@ export class RemotePaneSession implements SessionFace {
     if (this.disposed) return
     const base = this.owner.getSnapshot(), reading = this.window?.snapshot.getSnapshot()
     const nextState: SessionSnapshot = { ...base, openState: reading?.version == null ? 'loading' : 'open',
-      hasMore: reading?.hasBefore ?? false, loadingOlder: reading?.busy ?? false }
+      hasMore: reading?.hasBefore ?? false, loadingOlder: reading?.busy ?? false, historyLoadStatus: reading?.busy ? 'loading' : this.awaitingConsumption ? 'pendingConsumption' : 'idle' }
     // No HAPI coordinate is synthesized from an opaque native cursor. The
     // monotonic count proves that this occurrence committed an older request.
     const nextProgress: typeof this.progress = { before: null, hasMoreAfter: reading?.hasAfter ?? false,
@@ -172,7 +174,19 @@ export class RemotePaneSession implements SessionFace {
     if (this.window === undefined) throw new Error('The official Pane reader has not been attached.')
     return this.window
   }
-  async loadOlder(): Promise<void> {
+  // The native reader publishes data atomically. Chat still needs a single
+  // consumption acknowledgement to finish its manual paging intent.
+  consumeOlder(): boolean {
+    if (!this.awaitingConsumption || this.disposed) return false
+    this.awaitingConsumption = false
+    this.publish()
+    return true
+  }
+  async loadOlder(options?: { deferConsumption?: boolean }): Promise<void> {
+    if (this.awaitingConsumption) {
+      if (options?.deferConsumption) return
+      this.consumeOlder()
+    }
     const view = this.reader()
     if (this.olderRead) return this.olderRead.promise
     const state = view.snapshot.getSnapshot()
@@ -182,7 +196,11 @@ export class RemotePaneSession implements SessionFace {
     const promise = view.read({ kind: 'before', cursor: state.before }, AbortSignal.any([abort.signal, this.abort.signal]))
       .then(snapshot => {
         this.assertLive()
-        if (snapshot.before !== state.before) { ++this.olderRevision; this.publish() }
+        if (snapshot.before !== state.before) {
+          ++this.olderRevision
+          this.awaitingConsumption = options?.deferConsumption === true && snapshot.hasBefore
+          this.publish()
+        }
       })
       .finally(() => { if (this.olderRead?.abort === abort) this.olderRead = undefined })
     this.olderRead = { abort, promise }
@@ -190,15 +208,29 @@ export class RemotePaneSession implements SessionFace {
   }
   cancelOlderPage(reason: unknown = new DOMException('Reading cancelled.', 'AbortError')): void {
     this.olderRead?.abort.abort(reason)
+    this.consumeOlder()
+  }
+  cancelAfterPage(reason: unknown = new DOMException('Reading cancelled.', 'AbortError')): void {
+    this.afterRead?.abort.abort(reason)
   }
   async loadAfter(): Promise<boolean> {
-    const view = this.reader(), state = view.snapshot.getSnapshot()
-    if (!state.hasAfter || state.after == null) return false
-    await view.read({ kind: 'after', cursor: state.after }, this.abort.signal)
-    return true
+    const view = this.reader()
+    if (this.afterRead) return this.afterRead.promise
+    const state = view.snapshot.getSnapshot()
+    if (state.busy || !state.hasAfter || state.after == null) return false
+    const abort = new AbortController()
+    const promise = view.read({ kind: 'after', cursor: state.after }, AbortSignal.any([abort.signal, this.abort.signal]))
+      .then(snapshot => {
+        this.assertLive()
+        return snapshot.after !== state.after || snapshot.hasAfter !== state.hasAfter
+      })
+      .finally(() => { if (this.afterRead?.abort === abort) this.afterRead = undefined })
+    this.afterRead = { abort, promise }
+    return promise
   }
   private beginNavigation(signal?: AbortSignal): AbortSignal {
     this.cancelOlderPage()
+    this.cancelAfterPage()
     this.navigationAbort?.abort()
     this.navigationAbort = new AbortController()
     return AbortSignal.any([this.navigationAbort.signal, this.abort.signal, ...(signal ? [signal] : [])])
@@ -269,6 +301,18 @@ export class RemotePaneSession implements SessionFace {
   }
   operate(...args: Parameters<RemoteSourceSession['operate']>): ReturnType<RemoteSourceSession['operate']> {
     this.assertLive(); return this.owner.operate(...args)
+  }
+  resolveUnverifiedQueueItem(...args: Parameters<RemoteSourceSession['resolveUnverifiedQueueItem']>): ReturnType<RemoteSourceSession['resolveUnverifiedQueueItem']> {
+    this.assertLive(); return this.owner.resolveUnverifiedQueueItem(...args)
+  }
+  resumePausedQueue(...args: Parameters<RemoteSourceSession['resumePausedQueue']>): ReturnType<RemoteSourceSession['resumePausedQueue']> {
+    this.assertLive(); return this.owner.resumePausedQueue(...args)
+  }
+  readQueue(...args: Parameters<RemoteSourceSession['readQueue']>): ReturnType<RemoteSourceSession['readQueue']> {
+    this.assertLive(); return this.owner.readQueue(...args)
+  }
+  answerQuestion(...args: Parameters<RemoteSourceSession['answerQuestion']>): ReturnType<RemoteSourceSession['answerQuestion']> {
+    this.assertLive(); return this.owner.answerQuestion(...args)
   }
   dispose(): void {
     if (this.disposed) return

@@ -2,7 +2,7 @@
 import type { CodexCall, CodexCallResult } from '../remote/codex-access.ts'
 import { parseSourceSessionId } from '../remote/protocol.ts'
 
-export type NativeActionKind = 'settings' | 'rename' | 'archive' | 'fork' | 'compact' | 'review' | 'plan' | 'queue' | 'goal'
+export type NativeActionKind = 'settings' | 'rename' | 'archive' | 'delete' | 'fork' | 'compact' | 'review' | 'plan' | 'queue' | 'goal'
 export type NativeActionPhase = 'prepared' | 'dispatching' | 'confirming' | 'accepted' | 'rejected'
 export interface NativeActionOutcome {
   status: CodexCallResult['status']
@@ -12,6 +12,8 @@ export interface NativeActionOutcome {
   resultUnavailable?: true
   /** Native delete replies can succeed without deleting an item that already left. */
   queueDeleted?: boolean
+  /** Native queue/add replies include the assigned queuedSubmission ID. */
+  queuedSubmissionId?: string
 }
 export interface NativeActionRecord {
   version: 1
@@ -44,6 +46,10 @@ export function confirmedNativeArchive(record: NativeActionRecord | undefined): 
   return record.previousAcceptedArchive
 }
 
+export function confirmedNativeDelete(record: NativeActionRecord | undefined): boolean {
+  return Boolean(record && record.kind === 'delete' && record.phase === 'accepted' && record.request.method === 'thread/delete')
+}
+
 /** The transaction ledger adds authenticated account/Host scope to this primary key. */
 export function nativeActionKey(sessionId: string, intent: string): string {
   return JSON.stringify(['native-action', sessionId, intent])
@@ -69,10 +75,14 @@ export function nativeActionOutcome(request: CodexCall, response: CodexCallResul
   const result = response.result
   const thread = result && typeof result === 'object' && 'thread' in result ? result.thread : undefined
   const nativeId = thread && typeof thread === 'object' && 'id' in thread && typeof thread.id === 'string' ? thread.id : undefined
+  const queuedSubmission = result && typeof result === 'object' && 'queuedSubmission' in result ? result.queuedSubmission : undefined
+  const queuedSubmissionId = queuedSubmission && typeof queuedSubmission === 'object' && 'id' in queuedSubmission && typeof queuedSubmission.id === 'string'
+    ? queuedSubmission.id : undefined
   return { status: response.status, message: response.message,
     ...(request.method === 'thread/fork' && response.status === 'accepted' && nativeId ? { targetNativeId: nativeId } : {}),
     ...(request.method === 'thread/queue/delete' && response.status === 'accepted' && result && typeof result === 'object'
       && 'deleted' in result && typeof result.deleted === 'boolean' ? { queueDeleted: result.deleted } : {}),
+    ...(request.method === 'thread/queue/add' && response.status === 'accepted' && queuedSubmissionId ? { queuedSubmissionId } : {}),
     ...(response.resultUnavailable ? { resultUnavailable: true as const } : {}) }
 }
 

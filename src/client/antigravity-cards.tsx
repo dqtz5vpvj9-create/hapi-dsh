@@ -1,21 +1,26 @@
+import { useSharedWorkspacePane } from './surface/pane-context.tsx'
+import { userErrorText } from './error-policy.ts'
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AssistantBlock, ConversationMatch, ConversationNodeDefinition } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { createSnapshotStore, type SnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { Button, MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, MarkdownText, Modal } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { isAbsoluteWorkspacePath, fileAddressFor, workspaceTitleOf } from '@deepseek-ai/dsh-util-workspace-path'
 import { sourceIsOffline } from '../shared/source-connectivity.ts'
 import { randomId } from './random-id.ts'
 import type { RemotePaneSession } from './remote-reading-session.ts'
 import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { RemoteSourceSession } from './remote-sessions.ts'
-import { sourceMarkdownLabels } from './source-markdown.tsx'
+import { loadWorkspaceArtifact, readWorkspaceArtifactBytes } from './artifact-content.ts'
+import type { SourceFileContext } from './source-workspace-provider.ts'
+import { normalizeMarkdownFileLinks } from './source-document-path.ts'
+import { SourceMarkdown, sourceMarkdownLabels } from './source-markdown.tsx'
 
 type Artifact = { kind: 'artifact'; callId: string; path: string; summary: string; text?: string; excerpt: boolean }
 type Question = { kind: 'question'; callId: string; index: number; question: string; options: Map<string, string>; multi: boolean }
 type Card = Artifact | Question
-const brainDocument = /[/\\]\.gemini[/\\]antigravity-cli[/\\]brain[/\\][^/\\]+[/\\][^/\\]+\.md$/i
+const brainDocument = /[/\\]\.gemini[/\\]antigravity-cli[/\\]brain[/\\][^/\\]+[/\\][^/\\]+\.(?:md|png|jpe?g|webp|svg|html|json)$/i
 const noUpdates = () => () => {}, noMetadata = () => undefined
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value)
 
@@ -36,7 +41,8 @@ function collectTurnCalls(state: readonly AssistantBlock[], { event }: Conversat
         const current = blocks ?? state
         const index = current.findIndex(block => block.kind === 'tool-call' && block.callId === callId)
         const previous = current[index]
-        if (previous?.kind === 'tool-call' && previous.name === name && previous.argsRaw === argsRaw) return
+        if (previous?.kind === 'tool-call' && previous.name === name
+            && (previous.argsRaw === argsRaw || /^\s*(?:\{\s*\})?\s*$/u.test(argsRaw))) return
         blocks ??= [...state]
         blocks[index < 0 ? blocks.length : index] = { kind: 'tool-call', callId, name, argsRaw }
     }
@@ -113,6 +119,36 @@ function stepCards(blocks: readonly AssistantBlock[]): Card[] {
     return [...cards.values()]
 }
 
+export function loadedArtifacts(entries: readonly SessionEventLikeEntry[]) {
+    const artifacts = new Map<string, { turn: number; path: string }>()
+    const add = (turn: number, name: string, callId: string, argsRaw: string) => {
+        if (name !== 'write_file' && name !== 'edit_file') return
+        for (const card of stepCards([{ kind: 'tool-call', name, callId, argsRaw }])) {
+            if (card.kind === 'artifact') artifacts.set(card.path, { turn, path: card.path })
+        }
+    }
+    for (const { event } of entries) {
+        if (event.type === 'tool/call') add(event.data.turn, event.data.name, event.data.callId, event.data.arguments)
+        if (event.type === 'assistant/message') for (const block of event.data.message.content) {
+            if (block.type === 'tool-call') add(event.data.turn, block.name, block.id, block.arguments)
+        }
+    }
+    return [...artifacts.values()]
+}
+
+async function copyPath(path: string) {
+    try { await navigator.clipboard.writeText(path); return } catch { /* Try legacy clipboard support. */ }
+    const focus = document.activeElement
+    const field = document.createElement('textarea')
+    field.value = path
+    field.style.cssText = 'position:fixed;opacity:0;pointer-events:none'
+    document.body.append(field)
+    try {
+        field.focus({ preventScroll: true }); field.select()
+        if (!document.execCommand('copy')) throw new Error('Copy failed')
+    } finally { field.remove(); if (focus instanceof HTMLElement) focus.focus({ preventScroll: true }) }
+}
+
 function insideWorkspace(path: string, cwd?: string): boolean {
     if (!cwd || !isAbsoluteWorkspacePath(cwd) || path.split(/[/\\]/).includes('..') || /[\u0000-\u001f]/.test(path)) return false
     const windows = /^(?:[a-z]:[/\\]|[/\\]{2})/i.test(cwd)
@@ -124,24 +160,74 @@ function insideWorkspace(path: string, cwd?: string): boolean {
 function ArtifactCard({ card, sessionId, ctx, cwd, language }: {
     card: Artifact; sessionId: SessionId; ctx: Context; cwd: string | undefined; language: string
 }) {
+    const pane = useSharedWorkspacePane()
+    const openFile = (address: string, line?: number) => {
+        const options = line === undefined ? {} : { params: { line } }
+        if (pane) pane.openResource(address, options)
+        else ctx.sidebarRight.openResourceIn(sessionId, address, options)
+    }
     const [preview, setPreview] = useState(false), [error, setError] = useState('')
     const zh = language.startsWith('zh'), title = workspaceTitleOf(card.path)
+    const image = /\.(?:png|jpe?g|webp|svg)$/i.test(card.path)
+    const routed = insideWorkspace(card.path, cwd) || Boolean(cwd && brainDocument.test(card.path) && !card.path.split(/[/\\]/).includes('..'))
+    const [imageUrl, setImageUrl] = useState('')
+    const [files, setFiles] = useState<SourceFileContext>()
+    const hasInlineText = !image && card.text !== undefined
+    useEffect(() => {
+        if (!preview) return
+        const client = ctx.get?.('sourceFiles')
+        if (!client) return
+        const lifetime = new AbortController()
+        let url: string | undefined
+        const load = async () => {
+            const access = ctx.hhpiSessions.captureWorkspaceAccess(sessionId)
+            const signal = AbortSignal.any([lifetime.signal, access.signal])
+            access.signal.addEventListener('abort', () => setPreview(false), { once: true, signal: lifetime.signal })
+            const context = await client.resolve(sessionId, signal)
+            signal.throwIfAborted()
+            access.assertCurrent()
+            if (context.owner.scope !== access.scope || context.owner.binding.target.sessionId !== sessionId) throw new Error('The document owner changed.')
+            if (image && routed) {
+                const resource = { target: context.owner.binding.target, document: { kind: 'file' as const, path: card.path } }
+                const loaded = await loadWorkspaceArtifact({ resolve: async () => context }, resource, signal)
+                const { metadata } = loaded
+                if (!/^image\/(?:png|jpeg|webp|svg\+xml)$/i.test(metadata.mimeType)) throw new Error('Unsupported image format.')
+                const bytes = await readWorkspaceArtifactBytes(loaded, signal)
+                signal.throwIfAborted()
+                url = URL.createObjectURL(new Blob([bytes], { type: metadata.mimeType }))
+                setImageUrl(url)
+            }
+            setFiles(context)
+        }
+        void load().catch(cause => {
+            if (lifetime.signal.aborted) return
+            if (hasInlineText) { setFiles(undefined); return }
+            setError(userErrorText(cause, language))
+            setPreview(false)
+        })
+        return () => { lifetime.abort(); if (url) URL.revokeObjectURL(url); setImageUrl(''); setFiles(undefined) }
+    }, [ctx, sessionId, preview, language, image, routed, card.path, hasInlineText])
     return <section className="hhpi-agy-artifact-card" aria-label={title}>
-        <header><small>{zh ? '文档产物' : 'Artifact'}</small><strong>{title}</strong></header>
+        <header><small>{zh ? '文档产物' : 'Artifact'}</small><strong style={{ overflowWrap: 'anywhere' }}>{title}</strong></header>
         {card.summary && <p>{card.summary}</p>}
         <div className="hhpi-agy-card-actions">
-            <Button size="sm" variant="outline" disabled={card.text === undefined} onClick={() => setPreview(true)}>{zh ? '预览文档' : 'Preview'}</Button>
+            <Button size="sm" variant="outline" disabled={image ? !routed || !ctx.get?.('sourceFiles') : card.text === undefined} onClick={() => { setError(''); setPreview(true) }}>{zh ? '预览文档' : 'Preview'}</Button>
             <Button size="sm" variant="ghost" onClick={async () => {
-                try { await navigator.clipboard.writeText(card.path); setError('') }
+                try { await copyPath(card.path); setError('') }
                 catch { setError(zh ? '复制失败，请手动复制路径。' : 'Copy failed. Copy the path manually.') }
             }}>{zh ? '复制路径' : 'Copy path'}</Button>
-            {(insideWorkspace(card.path, cwd) || cwd && brainDocument.test(card.path) && !card.path.split(/[/\\]/).includes('..')) && <Button size="sm" variant="ghost" onClick={() => ctx.sidebarRight.openResourceIn(sessionId, fileAddressFor(sessionId, cwd, card.path))}>
-                {zh ? '在侧栏打开' : 'Open in sidebar'}</Button>}
+            {routed && <Button size="sm" variant="ghost" onClick={() => openFile(fileAddressFor(sessionId, cwd, card.path))}>
+                {zh ? '打开文件' : 'Open file'}</Button>}
         </div>
-        {error && <p role="alert">{error} <code>{card.path}</code></p>}
+        {error && <p role="alert">{userErrorText(error, zh ? 'zh' : 'en')} <code style={{ overflowWrap: 'anywhere', wordBreak: 'break-all' }}>{card.path}</code></p>}
         {preview && <Modal open onClose={() => setPreview(false)} title={title} closeLabel={zh ? '关闭' : 'Close'}
             contentClassName="hhpi-agy-preview" {...(card.excerpt ? { description: zh ? '本次编辑的替换内容' : 'Replacement from this edit' } : {})}>
-            <MarkdownText text={card.text ?? ''} labels={sourceMarkdownLabels(language)} />
+            {image ? (imageUrl ? <img src={imageUrl} alt={title} style={{ maxWidth: '100%' }}/> : <p role="status">{zh ? '正在读取图片…' : 'Loading image…'}</p>) : files ? <SourceMarkdown text={card.text ?? ''} complete context={files} language={language} documentPath={card.path}
+                fileDrag={ctx.fileDrag.actions} openFile={(path, line) => {
+                    openFile(fileAddressFor(sessionId, files.owner.binding.root, path),
+                        line)
+                    setPreview(false)
+                }}/> : <MarkdownText text={normalizeMarkdownFileLinks(card.text ?? '')} labels={sourceMarkdownLabels(language)} />}
         </Modal>}
     </section>
 }
@@ -203,7 +289,7 @@ function QuestionCard({ card, session, sessionId, questionKey, canSend, isCurren
         {!card.options.size && <input aria-label={card.question} value={submitted?.choices[0] ?? reply} disabled={disabled} onChange={event => setReply(event.target.value)}/>}
         {(card.multi || !card.options.size) && <Button size="sm" variant="primary" disabled={disabled || !(card.options.size ? selection.length : reply.trim())}
             onClick={() => void send(card.options.size ? selection : [reply.trim()])}>{zh ? '发送回答' : 'Send answer'}</Button>}
-        {attempt?.error && <p role="alert">{attempt.error}</p>}
+        {attempt?.error && <p role="alert">{userErrorText(attempt.error, zh ? 'zh' : 'en')}</p>}
     </section>
 }
 

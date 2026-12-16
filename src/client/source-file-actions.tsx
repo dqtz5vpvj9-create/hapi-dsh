@@ -1,8 +1,10 @@
+import { forgeAddress } from './source-forge.ts'
+import { useSharedWorkspacePane } from './surface/pane-context.tsx'
 /** Exact source operations contributed to the official Files and Document slots. */
 import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { CodeBlock } from '@deepseek-ai/dsh-client-ui-primitives'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import { Button, Input, CodeBlock } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { fileAddressFor, pathPartsOf, resolveWorkspacePath } from '@deepseek-ai/dsh-util-workspace-path'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-files/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client'
@@ -18,78 +20,80 @@ import type { NativeDocumentJournal } from './native-document-journal.ts'
 import { SourceFileMutation, sourceFileContains, validSourceFileName } from './source-file-management.ts'
 import { sourceFileMutationKey, type SourceFileMutationJournal, type SourceFileOwner } from './source-file-mutation-journal.ts'
 import type {} from './workspace-ui.ts'
-import { childPath, parentPath, parseWorkbenchChanges, type WorkbenchChange } from './workbench-model.ts'
+import { childPath, parentPath } from './workbench-model.ts'
 import { errorMessage } from './controller.ts'
 import { sourceFileAccess, type SourceFileClient, type SourceFileContext } from './source-workspace-provider.ts'
 export type { SourceFileClient, SourceFileContext } from './source-workspace-provider.ts'
 
+import { userErrorText } from './error-policy.ts'
+
 const en = {
-  tools: 'Source file tools', edit: 'Edit source file', search: 'Find files', git: 'Git changes', manage: 'Manage files', close: 'Close',
-  loading: 'Reading source…', working: 'Working on source…', query: 'Search file names', searchHelp: 'Search the session workspace on its source machine.',
-  none: 'No matching files.', open: 'Open in official preview', openDirectory: 'Manage directory', staged: 'Staged', unstaged: 'Working tree',
-  refresh: 'Refresh from source', noChanges: 'No changes reported by Git.', noDiff: 'No textual diff was returned. Open the file to inspect its current contents.',
-  save: 'Save source file', saved: 'Source confirmed the saved revision.', draft: 'Unsaved draft', discard: 'Discard draft', content: 'File contents',
-  readOnly: 'This source is read only.', cannotEdit: 'This file is binary or exceeds the editable size limit. Use preview or download instead.',
-  uncertain: 'The source result is unconfirmed or changed. No operation will be repeated automatically. Read the current source before taking another action.',
-  inspect: 'Inspect current source', current: 'Current source contents', keepDraft: 'Keep draft using this source revision', useCurrent: 'Use current source contents',
-  discardAsk: 'Discard the unsaved source file drafts in this view?', mutationDraftAsk: 'This operation affects an unsaved source file draft. Discard that draft and continue?',
-  pending: 'A source operation is still in progress. Keep this view until it settles.',
-  draftNotRetained: 'The browser has not retained this draft or operation. Keep the view open and restore storage, or download the draft.', review: 'I reviewed the source; start a new action',
-  operation: 'Operation', path: 'Source path', destination: 'Destination path', name: 'Name', target: 'Inspect target',
+  tools: 'File tools', edit: 'Edit file', search: 'Find files', git: 'Git changes', manage: 'Manage files', close: 'Close',
+  loading: 'Reading…', working: 'Working…', query: 'Search file names', searchHelp: 'Search files in this conversation’s working directory.',
+  none: 'No matching files.', open: 'Open preview', openDirectory: 'Manage directory', staged: 'Staged', unstaged: 'Working tree',
+  refresh: 'Refresh', noChanges: 'No changes reported by Git.', noDiff: 'No textual diff was returned. Open the file to inspect its current contents.',
+  save: 'Save file', saved: 'Saved.', draft: 'Unsaved draft', discard: 'Discard draft', content: 'File contents',
+  readOnly: 'This conversation is read-only. Files cannot be edited.', cannotEdit: 'This file is binary or exceeds the editable size limit. Use preview or download instead.',
+  uncertain: 'The result is still unconfirmed. Refresh status before continuing.',
+  inspect: 'Refresh status', current: 'Current file contents', keepDraft: 'Keep current draft', useCurrent: 'Restore file contents',
+  discardAsk: 'Discard the unsaved drafts in this view?', mutationDraftAsk: 'This affects an unsaved draft. Discard it and continue?',
+  pending: 'This operation is still in progress. Wait for it to finish before closing.',
+  draftNotRetained: 'The browser has not retained this draft or operation. Keep the view open and restore storage, or download the draft.', review: 'I checked the file. Start a new action.',
+  operation: 'Operation', path: 'Original path', destination: 'Destination path', name: 'Name', target: 'Inspect target',
   newFile: 'New file', newDirectory: 'New directory', rename: 'Rename', move: 'Move', copy: 'Copy', delete: 'Delete', upload: 'Upload files',
-  execute: 'Apply source operation', completed: 'Source confirmed this operation.', entries: 'Entries affected', inspected: 'Inspected source revision', uploadDirectory: 'Upload directory',
-  deleteConfirm: 'Permanently delete this inspected source entry and, for a directory, all its children?',
+  execute: 'Apply', completed: 'Operation complete.', entries: 'Entries affected', inspected: 'Checked file version', uploadDirectory: 'Upload directory',
+  deleteConfirm: 'Delete permanently? Deleting a folder also deletes everything inside it.',
   invalidName: 'Enter one nonempty file name without separators, control characters, or a drive prefix.',
   invalidDestination: 'Choose a different destination outside the selected entry.',
-  tooLarge: 'Each upload is limited to 64 MiB.', notFound: 'The source path is absent.', unknown: 'No result', partial: 'The source reported partial progress. Inspect the paths before continuing.',
-  sourceChanged: 'The displayed source session changed. Open the file from its own session.',
-  copyText: 'Copy', copied: 'Copied', code: 'Source', wrap: 'Wrap lines', unwrap: 'Keep columns',
+  tooLarge: 'Each upload is limited to 64 MiB.', notFound: 'This path does not exist.', unknown: 'No result', partial: 'The operation only partly finished. Check the affected paths before continuing.',
+  sourceChanged: 'The conversation changed. Open the file from its own conversation.',
+  copyText: 'Copy', copied: 'Copied', code: 'File contents', wrap: 'Wrap lines', unwrap: 'Keep columns',
   browserCopy: 'Saved browser draft', inspectBrowser: 'Compare saved browser draft', browserDiscarded: 'The saved browser copy was discarded by another editor.',
   useBrowser: 'Use this saved browser draft', keepBrowser: 'Keep my current draft in this browser', downloadDraft: 'Download current draft',
   useBrowserAsk: 'Replace the current editor text with this saved browser draft? Download your current draft first if you want to keep both.',
-  recover: 'Recover source file operation', receipt: 'Saved operation intent', receiptId: 'Operation ID', readReceipt: 'Read saved operation',
+  recover: 'Resume file operation', receipt: 'Unfinished operations', receiptId: 'Operation ID', readReceipt: 'Refresh status',
   uploadReviewed: 'The staged upload is closed on this device.',
-  reviewed: 'Source state checked. You can start a new operation.',
-  omittedPaths: 'Additional affected paths omitted from the bounded browser receipt',
-  resumeUpload: 'Resume original upload', reselectUpload: 'Reselect original file', cancelUpload: 'Cancel staged upload',
-  reselectAsk: 'Confirm this is the original file for the saved destination, size and type. Only unconfirmed bytes will be uploaded.',
-  needUploadFile: 'Reselect the original file to resume this upload. File contents were not retained in browser storage.',
+  reviewed: 'Status checked. You can continue.',
+  omittedPaths: 'Other affected paths',
+  resumeUpload: 'Resume upload', reselectUpload: 'Reselect original file', cancelUpload: 'Cancel staged upload',
+  reselectAsk: 'Select the same file to upload the remaining portion.',
+  needUploadFile: 'Select the same file to upload the remaining portion.',
 } as const
 const zh: Record<keyof typeof en, string> = {
-  tools: '源文件工具', edit: '编辑源文件', search: '查找文件', git: 'Git 改动', manage: '管理文件', close: '关闭',
-  loading: '正在读取源端…', working: '正在操作源端…', query: '搜索文件名', searchHelp: '在此会话所属源机器的工作目录中搜索。',
-  none: '没有匹配文件。', open: '在官方预览中打开', openDirectory: '管理目录', staged: '已暂存', unstaged: '工作目录',
-  refresh: '从源端刷新', noChanges: 'Git 未报告改动。', noDiff: '未返回文本差异。可以打开文件查看当前内容。',
-  save: '保存源文件', saved: '源端已确认保存后的版本。', draft: '未保存的草稿', discard: '丢弃草稿', content: '文件内容',
-  readOnly: '此源会话当前只读。', cannotEdit: '此文件为二进制文件或超过在线编辑大小限制，请使用预览或下载。',
-  uncertain: '源端结果尚未确认或已发生变化。操作不会自动重发。请先读取当前源状态，再选择下一步。',
-  inspect: '核对当前源状态', current: '源端当前内容', keepDraft: '保留草稿并使用此源版本', useCurrent: '使用源端当前内容',
-  discardAsk: '丢弃此视图中尚未保存的源文件草稿吗？', mutationDraftAsk: '此操作会影响未保存的源文件草稿。丢弃该草稿后继续吗？',
-  pending: '源操作仍在进行，请等待结果后再关闭此视图。',
-  draftNotRetained: '浏览器尚未保存这份草稿或操作记录。请保留视图并恢复存储，或先下载草稿。', review: '已核对源状态，开始新的操作',
-  operation: '操作', path: '源路径', destination: '目标路径', name: '名称', target: '检查目标',
+  tools: '文件工具', edit: '编辑文件', search: '查找文件', git: 'Git 改动', manage: '管理文件', close: '关闭',
+  loading: '正在读取…', working: '正在处理…', query: '搜索文件名', searchHelp: '搜索此会话工作目录中的文件。',
+  none: '没有匹配文件。', open: '打开预览', openDirectory: '管理目录', staged: '已暂存', unstaged: '未暂存',
+  refresh: '刷新', noChanges: 'Git 未报告改动。', noDiff: '未返回文本差异。可以打开文件查看当前内容。',
+  save: '保存文件', saved: '已保存。', draft: '未保存的草稿', discard: '丢弃草稿', content: '文件内容',
+  readOnly: '当前会话为只读，无法编辑。', cannotEdit: '此文件为二进制文件或超过在线编辑大小限制，请使用预览或下载。',
+  uncertain: '操作结果尚未确认，请先刷新查看当前状态。',
+  inspect: '刷新状态', current: '文件当前内容', keepDraft: '保留当前草稿', useCurrent: '恢复原文件内容',
+  discardAsk: '丢弃当前未保存的草稿吗？', mutationDraftAsk: '此操作会影响未保存的草稿。丢弃草稿后继续吗？',
+  pending: '操作仍在进行，请等待完成后再关闭。',
+  draftNotRetained: '浏览器尚未保存这份草稿或操作记录。请保留视图并恢复存储，或先下载草稿。', review: '已检查，开始新操作',
+  operation: '操作', path: '原路径', destination: '目标路径', name: '名称', target: '检查目标',
   newFile: '新建文件', newDirectory: '新建目录', rename: '重命名', move: '移动', copy: '复制', delete: '删除', upload: '上传文件',
-  execute: '执行源文件操作', completed: '源端已确认此操作。', entries: '影响的条目数', inspected: '已检查的源版本', uploadDirectory: '上传目录',
-  deleteConfirm: '永久删除此已检查的源条目吗？目录中的所有子条目也将删除。',
+  execute: '执行操作', completed: '操作已完成。', entries: '影响的条目数', inspected: '已检查的文件版本', uploadDirectory: '上传目录',
+  deleteConfirm: '确定要永久删除吗？文件夹内的所有内容也会一并删除。',
   invalidName: '请输入一个非空名称，不要包含路径分隔符、控制字符或盘符前缀。',
   invalidDestination: '请选择不同且位于所选条目之外的目标路径。',
-  tooLarge: '每个上传文件最多为 64 MiB。', notFound: '源路径不存在。', unknown: '尚无结果', partial: '源端报告了部分改动。请先检查路径，再继续操作。',
-  sourceChanged: '当前显示的源会话已切换，请从文件所属会话打开。',
-  copyText: '复制', copied: '已复制', code: '源内容', wrap: '自动换行', unwrap: '保留列宽',
+  tooLarge: '每个上传文件最多为 64 MiB。', notFound: '找不到此路径。', unknown: '尚无结果', partial: '操作只完成了一部分，请检查相关路径后再继续。',
+  sourceChanged: '当前会话已切换，请从文件所属会话打开。',
+  copyText: '复制', copied: '已复制', code: '文件内容', wrap: '自动换行', unwrap: '保留列宽',
   browserCopy: '浏览器已保存的草稿', inspectBrowser: '对比浏览器保存的草稿', browserDiscarded: '其他编辑器已丢弃浏览器中的保存副本。',
   useBrowser: '采用此浏览器保存草稿', keepBrowser: '在浏览器中保留当前草稿', downloadDraft: '下载当前草稿',
   useBrowserAsk: '用这份浏览器保存草稿替换当前编辑器内容吗？如需保留两份，请先下载当前草稿。',
-  recover: '恢复源文件操作', receipt: '已保存的操作意图', receiptId: '操作 ID', readReceipt: '读取已保存的操作',
+  recover: '恢复文件操作', receipt: '未完成的操作', receiptId: '操作 ID', readReceipt: '刷新状态',
   uploadReviewed: '本机的暂存上传已结束。',
-  reviewed: '已核对源端当前状态，可继续操作。',
-  omittedPaths: '浏览器有界回执中省略的其他受影响路径数量',
-  resumeUpload: '继续原上传', reselectUpload: '重选原文件', cancelUpload: '取消暂存上传',
-  reselectAsk: '请确认这是原文件，目标路径、文件大小和类型均与已保存意图一致。仅上传源端尚未确认的字节。',
-  needUploadFile: '请重选原文件以继续上传。浏览器存储没有保存文件内容。',
+  reviewed: '已检查当前状态，可继续操作。',
+  omittedPaths: '其余受影响路径数',
+  resumeUpload: '继续上传', reselectUpload: '重选原文件', cancelUpload: '取消暂存上传',
+  reselectAsk: '请重新选择同一个原文件以继续上传未完成部分。',
+  needUploadFile: '请重新选择同一个原文件以继续上传未完成部分。',
 }
 type Key = keyof typeof en
 type Translate = (key: Key) => string
-declare module '@deepseek-ai/dsh-client-ui-slots' { interface LocaleNamespaceMap { hapiSourceFiles: Key } }
+declare module '@deepseek-ai/dsh-client-ui-slots/client' { interface LocaleNamespaceMap { hapiSourceFiles: Key } }
 
 const css = `
 .hapi-source-actions{display:inline-flex;align-items:center;gap:4px}.hapi-source-actions>button{font:inherit;color:inherit;border:1px solid var(--hapi-border,var(--dsw-alias-border-main,#d8dedf));background:transparent;border-radius:5px;min-height:28px;padding:3px 7px;cursor:pointer;white-space:nowrap}
@@ -168,13 +172,13 @@ function SourceCode({ code, diff = false, t }: { code: string; diff?: boolean; t
 }
 function SourceDialog({ title, busy, close, t, children }: { title: string; busy: boolean; close: () => void; t: Translate; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null), id = useId()
-  useEffect(() => { const dialog = ref.current!; dialog.showModal(); return () => { dialog.close() } }, [])
+  useEffect(() => { const dialog = ref.current!; if (!dialog.open) dialog.showModal(); return () => { if (dialog.open) dialog.close() } }, [])
   return <dialog ref={ref} className="hapi-source-dialog" aria-labelledby={id} onCancel={event => { event.preventDefault(); if (!busy) close() }}>
     <header><h2 id={id}>{title}</h2><button type="button" disabled={busy} aria-label={t('close')} onClick={close}>×</button></header>
     {children}
   </dialog>
 }
-function SourceEdit({ editor, writable, t }: { editor: SourceFileEdit; writable: boolean; t: Translate }) {
+export function SourceEdit({ editor, writable, language, t = key => (language.startsWith('zh') ? zh : en)[key] }: { editor: SourceFileEdit; writable: boolean; t?: Translate; language: string }) {
   const state = useSyncExternalStore(editor.subscribe, editor.getSnapshot), input = useRef<HTMLTextAreaElement>(null)
   useLayoutEffect(() => {
     if (input.current) input.current.setSelectionRange(state.selection.start, state.selection.end, state.selection.direction)
@@ -184,12 +188,12 @@ function SourceEdit({ editor, writable, t }: { editor: SourceFileEdit; writable:
   return <div className="hapi-source-body">
     <p className="hapi-source-path">{editor.path}</p>
     {state.busy && <p role="status">{state.busy === 'save' ? t('working') : t('loading')}</p>}
-    {state.error && <p className="hapi-source-error" role="alert">{state.error}</p>}
+    {state.error && <p className="hapi-source-error" role="alert">{userErrorText(state.error, language)}</p>}
     {state.error && <button type="button" disabled={!!state.busy} onClick={() => { void editor.inspectBrowserDraft() }}>{t('inspectBrowser')}</button>}
     {state.base && !editor.writable && <p>{t('cannotEdit')}</p>}
     {typeof state.base?.text === 'string' && <>
       <textarea ref={input} className="hapi-source-editor" aria-label={t('content')} value={state.text} spellCheck={false} autoCapitalize="none" autoCorrect="off"
-        readOnly={!writable || !editor.writable} onChange={event => editor.edit(event.target.value, selection(event.target))} onSelect={event => editor.select(selection(event.currentTarget))}
+        readOnly={!writable || !editor.writable} onChange={event => { if (writable && editor.writable) editor.edit(event.target.value, selection(event.target)) }} onSelect={event => editor.select(selection(event.currentTarget))}
         onKeyDown={event => { if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') { event.preventDefault(); if (writable) void editor.save() } }}/>
       <div className="hapi-source-row"><button type="button" disabled={!writable || !editor.writable || !editor.dirty || !!state.busy || state.uncertain} onClick={() => { void editor.save() }}>{t('save')}</button>
         <button type="button" disabled={!editor.dirty || !!state.busy} onClick={() => { if (window.confirm(t('discardAsk'))) editor.discard() }}>{t('discard')}</button>
@@ -211,7 +215,7 @@ function SourceEdit({ editor, writable, t }: { editor: SourceFileEdit; writable:
   </div>
 }
 
-function SourceSearch({ context, open, t }: { context: SourceFileContext; open: (path: string, directory?: boolean) => void; t: Translate }) {
+function SourceSearch({ context, open, t, language }: { context: SourceFileContext; open: (path: string, directory?: boolean) => void; t: Translate; language: string }) {
   const [query, setQuery] = useState(''), [files, setFiles] = useState<readonly WorkspaceEntry[]>([])
   const [busy, setBusy] = useState(false), [error, setError] = useState<string | null>(null)
   useEffect(() => {
@@ -220,51 +224,21 @@ function SourceSearch({ context, open, t }: { context: SourceFileContext; open: 
       setBusy(true); setError(null)
       void context.services.documents.search(query, 500, sourceFileAccess(context.owner, controller.signal)).then(result => {
         if (!controller.signal.aborted) setFiles(result)
-      }).catch(error => { if (!controller.signal.aborted) setError(errorMessage(error)) }).finally(() => { if (!controller.signal.aborted) setBusy(false) })
+      }).catch(error => { if (!controller.signal.aborted) { setFiles([]); setError(errorMessage(error)) } }).finally(() => { if (!controller.signal.aborted) setBusy(false) })
     }, 250)
     return () => { controller.abort(); clearTimeout(timer) }
   }, [context, query])
   return <div className="hapi-source-body"><div className="hapi-source-form"><label>{t('query')}<input autoFocus value={query} onChange={event => setQuery(event.target.value)} spellCheck={false}/></label></div>
-    <p className="hapi-source-help">{t('searchHelp')}</p>{busy && <p role="status">{t('loading')}</p>}{error && <p role="alert" className="hapi-source-error">{error}</p>}
+    <p className="hapi-source-help">{t('searchHelp')}</p>{busy && <p role="status">{t('loading')}</p>}{error && <p role="alert" className="hapi-source-error">{userErrorText(error, language)}</p>}
     <ul className="hapi-source-list">{files.map(file => <li key={file.absolutePath}><button type="button" title={file.absolutePath} onClick={() => open(file.absolutePath, file.type === 'directory')}>{file.name}</button><small>{file.type === 'directory' ? '▸' : ''}</small></li>)}</ul>
-    {!busy && !files.length && <p>{t('none')}</p>}
-  </div>
-}
-
-function SourceGit({ context, cwd, path, open, t }: { context: SourceFileContext; cwd: string; path: string; open: (path: string) => void; t: Translate }) {
-  const [changes, setChanges] = useState<ReturnType<typeof parseWorkbenchChanges> | null>(null), [selected, setSelected] = useState<WorkbenchChange | null>(null)
-  const [diff, setDiff] = useState<string | null>(null), [error, setError] = useState<string | null>(null), [busy, setBusy] = useState(false), [revision, setRevision] = useState(0)
-  useEffect(() => {
-    const controller = new AbortController(), access = sourceFileAccess(context.owner, controller.signal); setBusy(true); setError(null)
-    void Promise.all([context.services.documents.git({ kind: 'status' }, access), context.services.documents.git({ kind: 'numstat', staged: true }, access), context.services.documents.git({ kind: 'numstat', staged: false }, access)])
-      .then(([status, staged, unstaged]) => {
-        if (status.exitCode || staged.exitCode || unstaged.exitCode) throw new Error(status.stderr || staged.stderr || unstaged.stderr || 'Git could not read the source workspace')
-        if (!controller.signal.aborted) { const result = parseWorkbenchChanges(status.stdout, staged.stdout, unstaged.stdout); setChanges(result); setSelected(result.changes.find(change => resolveWorkspacePath(cwd, change.path) === path) ?? null) }
-      }).catch(error => { if (!controller.signal.aborted) setError(errorMessage(error)) }).finally(() => { if (!controller.signal.aborted) setBusy(false) })
-    return () => { controller.abort() }
-  }, [context, cwd, path, revision])
-  useEffect(() => {
-    const controller = new AbortController(); setDiff(null)
-    if (selected) void context.services.documents.git({ kind: 'diff', path: selected.path, staged: selected.staged }, sourceFileAccess(context.owner, controller.signal)).then(result => {
-      if (result.exitCode) throw new Error(result.stderr || 'The source diff could not be read')
-      if (!controller.signal.aborted) setDiff(result.stdout)
-    }).catch(error => { if (!controller.signal.aborted) setError(errorMessage(error)) })
-    return () => { controller.abort() }
-  }, [context, selected])
-  return <div className="hapi-source-body"><div className="hapi-source-row"><button type="button" disabled={busy} onClick={() => setRevision(value => value + 1)}>{t('refresh')}</button><span>{changes?.branch}</span></div>
-    {busy && <p role="status">{t('loading')}</p>}{error && <p className="hapi-source-error" role="alert">{error}</p>}
-    <ul className="hapi-source-list">{changes?.changes.map(change => <li key={`${change.staged}:${change.path}`}><button type="button" aria-pressed={selected === change} onClick={() => setSelected(change)}>{change.path}</button>
-      <small>{change.staged ? t('staged') : t('unstaged')} · {change.status}{change.added === undefined ? '' : ` +${change.added}`}{change.removed === undefined ? '' : ` −${change.removed}`}</small></li>)}</ul>
-    {changes && !changes.changes.length && <p>{t('noChanges')}</p>}
-    {selected && <section><div className="hapi-source-row"><strong>{selected.path}</strong><button type="button" onClick={() => open(resolveWorkspacePath(cwd, selected.path))}>{t('open')}</button></div>
-      {diff === null ? <p role="status">{t('loading')}</p> : diff ? <div className="hapi-source-diff"><SourceCode code={diff} diff t={t}/></div> : <p>{t('noDiff')}</p>}</section>}
+    {!busy && !error && !files.length && <p>{t('none')}</p>}
   </div>
 }
 
 type ManageAction = 'create-file' | 'create-directory' | 'rename' | 'move' | 'copy' | 'delete'
 const actionKey: Record<ManageAction, Key> = { 'create-file': 'newFile', 'create-directory': 'newDirectory', rename: 'rename', move: 'move', copy: 'copy', delete: 'delete' }
-function SourceManage({ actions, context, cwd, path, directory, writable, open, t }: {
-  actions: SourceActions; context: SourceFileContext; cwd: string; path: string; directory: boolean; writable: boolean; open: (path: string, directory?: boolean) => void; t: Translate;
+function SourceManage({ actions, context, cwd, path, directory, writable, open, t, language }: {
+  actions: SourceActions; context: SourceFileContext; cwd: string; path: string; directory: boolean; writable: boolean; open: (path: string, directory?: boolean) => void; t: Translate; language: string;
 }) {
   const mutation = useMemo(() => actions.mutation(context), [actions, context]), state = useSyncExternalStore(mutation.subscribe, mutation.getSnapshot)
   const [action, setAction] = useState<ManageAction>(directory ? 'create-file' : 'rename'), [target, setTarget] = useState(path), [value, setValue] = useState('')
@@ -367,7 +341,7 @@ function SourceManage({ actions, context, cwd, path, directory, writable, open, 
         <button type="button" disabled={disabled || !context.services.uploads} onClick={() => uploadInput.current?.click()}>{t('upload')}</button><input ref={uploadInput} type="file" multiple hidden aria-label={t('upload')} onChange={event => { void upload(event.target.files) }}/></div>
     </form>
     {(state.busy || uploading || submitting) && <p role="status">{t('working')}</p>}
-    {(error || state.error) && <p className="hapi-source-error" role="alert">{error || state.error}</p>}
+    {(error || state.error) && <p className="hapi-source-error" role="alert">{userErrorText(error || state.error, language)}</p>}
     {state.storageError && <button type="button" disabled={state.busy} onClick={() => { void mutation.load() }}>{t('readReceipt')}</button>}
     {state.result?.status === 'indeterminate' && <div className="hapi-source-warning"><p>{t('partial')}</p></div>}
     {state.omittedPaths > 0 && <p>{t('omittedPaths')}: {state.omittedPaths}</p>}
@@ -390,7 +364,8 @@ export function SourceTools(options: SourceToolsProps) {
   return isSourceSessionId(options.props.sessionId) ? <BoundSourceTools {...options}/> : null
 }
 function BoundSourceTools({ ctx, actions, props, directory, t }: SourceToolsProps) {
-  useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot())
+  const pane = useSharedWorkspacePane()
+  const language = useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active)
   useSyncExternalStore(actions.subscribe, actions.getSnapshot)
   const canSave = props.useAccess('sourceWorkspace/save'), canManage = props.useAccess('sourceWorkspace/manage')
   const [context, setContext] = useState<SourceFileContext>(), [revision, retry] = useState(0)
@@ -410,26 +385,34 @@ function BoundSourceTools({ ctx, actions, props, directory, t }: SourceToolsProp
   const mutation = useMemo(() => context ? actions.mutation(context) : null, [actions, context])
   useEffect(() => { if (mutation) void mutation.load() }, [mutation])
   useEffect(() => { setMode(null); setManageTarget(null) }, [props.absolutePath])
-  if (!context) return <span className="hapi-source-actions"><button type="button" disabled={!error} onClick={() => retry(value => value + 1)}>{error ? t('refresh') : t('loading')}</button>{error && <span role="alert">{error}</span>}</span>
+  if (!context) return <span className="hapi-source-actions"><button type="button" disabled={!error} onClick={() => retry(value => value + 1)}>{error ? t('refresh') : t('loading')}</button>{error && <span role="alert">{userErrorText(error, language)}</span>}</span>
   const cwd = context.owner.binding.root, writable = !!context.services.mutations && canManage
   const editable = !!context.services.mutations && canSave
   const open = (path: string, directory = false): void => {
-    if (ctx.sidebarRight.mounted.getSnapshot() !== props.sessionId) { setError(t('sourceChanged')); return }
-    if (directory) { setManageTarget({ path, directory: true }); setMode('manage'); return }
-    ctx.sidebarRight.openResource(fileAddressFor(props.sessionId, cwd, path)); setMode(null)
+    if (!pane && ctx.sidebarRight.mounted.getSnapshot() !== props.sessionId) { setError(t('sourceChanged')); return }
+    setError(null); if (directory) { setManageTarget({ path, directory: true }); setMode('manage'); return }
+    const address = fileAddressFor(props.sessionId, cwd, path)
+    if (pane) pane.openResource(address, {})
+    else ctx.sidebarRight.openResourceIn(props.sessionId, address)
+    setMode(null)
   }
-  const close = (): void => { if (!actions.pending) setMode(null) }
+  const close = (): void => { if (!actions.pending) { setError(null); setMode(null) } }
   return <span className="hapi-source-actions">
     {!directory && <button type="button" title={t('edit')} aria-label={t('edit')} disabled={!editable} onClick={() => setMode('edit')}>✎</button>}
     <button type="button" aria-label={t('tools')} title={t('tools')} onClick={() => setMode(directory ? 'search' : 'manage')}>⋯</button>
     {mutation && (mutation.getSnapshot().uncertain || mutation.getSnapshot().storageError || mutation.getSnapshot().busy) && <button type="button" onClick={() => setMode('manage')}>{t('recover')}</button>}
     {mode && <SourceDialog title={t('tools')} busy={actions.pending} close={close} t={t}>
-      <nav aria-label={t('tools')}>{(['search', 'git', 'manage', ...(!directory ? ['edit' as const] : [])] as Mode[]).map(item => <button type="button" key={item} aria-pressed={mode === item} disabled={actions.pending || item === 'edit' && !editable} onClick={() => setMode(item)}>{t(item)}</button>)}</nav>
-      {error && <p role="alert" className="hapi-source-error">{error}</p>}
-      {mode === 'edit' && <SourceEdit editor={actions.editor(context, props.absolutePath)} writable={editable} t={t}/>}
-      {mode === 'search' && <SourceSearch context={context} open={open} t={t}/>}
-      {mode === 'git' && <SourceGit context={context} cwd={cwd} path={props.absolutePath} open={open} t={t}/>}
-      {mode === 'manage' && <SourceManage key={manageTarget?.path ?? props.absolutePath} actions={actions} context={context} cwd={cwd} path={manageTarget?.path ?? props.absolutePath} directory={manageTarget?.directory ?? directory} writable={writable} open={open} t={t}/>}
+      <nav aria-label={t('tools')}>{(['search', 'git', 'manage', ...(!directory ? ['edit' as const] : [])] as Mode[]).map(item => <button type="button" key={item} aria-pressed={mode === item} disabled={actions.pending || item === 'edit' && !editable} onClick={() => { setError(null)
+        if (item!=='git') { setMode(item); return }
+        if (!pane && ctx.sidebarRight.mounted.getSnapshot()!==props.sessionId) { setError(t('sourceChanged')); return }
+        const address=forgeAddress(props.sessionId)
+        if(pane) pane.openResource(address,{beside:'horizontal'})
+        else ctx.sidebarRight.openResourceIn(props.sessionId,address)
+        close() }}>{t(item)}</button>)}</nav>
+      {error && <p role="alert" className="hapi-source-error">{userErrorText(error, language)}</p>}
+      {mode === 'edit' && <SourceEdit editor={actions.editor(context, props.absolutePath)} writable={editable} t={t} language={language}/>}
+      {mode === 'search' && <SourceSearch context={context} open={open} t={t} language={language}/>}
+      {mode === 'manage' && <SourceManage key={manageTarget?.path ?? props.absolutePath} actions={actions} context={context} cwd={cwd} path={manageTarget?.path ?? props.absolutePath} directory={manageTarget?.directory ?? directory} writable={writable} open={open} t={t} language={language}/>}
       <footer><button type="button" disabled={actions.pending} onClick={close}>{t('close')}</button></footer>
     </SourceDialog>}
   </span>
@@ -451,7 +434,7 @@ export function installSourceFileActions(ctx: Context, client: SourceFileClient)
   scoped.push(() => { void guard.dispose() })
   let active = true
   scoped.push(() => { active = false })
-  scoped.push(current.hapiWorkspaceUi.updates.registerCheckpoint({ kind: 'document', label: 'Source file editors',
+  scoped.push(current.hapiWorkspaceUi.updates.registerCheckpoint({ kind: 'document', label: 'File editors',
     revision: actions.getCheckpointRevision, current: () => active, save: async signal => { await actions.prepareReload(); signal.throwIfAborted() } }))
   const leave = (event: BeforeUnloadEvent): void => { if (!actions.preparedForReload && (actions.dirty || actions.pending || actions.unresolved)) { event.preventDefault(); event.returnValue = '' } }
   window.addEventListener('beforeunload', leave); scoped.push(() => window.removeEventListener('beforeunload', leave))

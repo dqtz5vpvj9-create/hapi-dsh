@@ -1,3 +1,4 @@
+import { userErrorText } from './error-policy.ts'
 /** Share links resolve after authentication and retain an explicit retry on failure. */
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
@@ -18,7 +19,7 @@ export function installWorkspaceSharing(ctx: Context, controller: WorkspaceContr
         const identity = useSyncExternalStore(ui.application.subscribe, ui.application.getSnapshot)
         const language = useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active)
         const [state, setState] = useState<{ busy: boolean; error: string | null; dismissed: boolean }>({ busy: false, error: null, dismissed: false })
-        const attempt = useRef<AbortController>(), sequence = useRef(0)
+        const attempt = useRef<AbortController | undefined>(undefined), sequence = useRef(0)
         const open = async (): Promise<void> => {
             if (!identity || identity.signal.aborted || !new URL(location.href).searchParams.has('hhpiShare')) return
             const mine = ++sequence.current, controllerAtStart = controller.store.getSnapshot()
@@ -47,7 +48,7 @@ export function installWorkspaceSharing(ctx: Context, controller: WorkspaceContr
         if (!state.error || state.dismissed) return null
         const zh = language.startsWith('zh')
         return <aside className="hhpi-share-recovery" role="alert"><strong>{zh ? '暂时无法打开分享' : 'Could not open this share'}</strong>
-            <p>{state.error}</p><div><button type="button" disabled={state.busy} onClick={() => { void open() }}>{zh ? '重试' : 'Retry'}</button>
+            <p>{userErrorText(state.error, zh ? 'zh' : 'en')}</p><div><button type="button" disabled={state.busy} onClick={() => { void open() }}>{zh ? '重试' : 'Retry'}</button>
                 <button type="button" onClick={() => setState(current => ({ ...current, dismissed: true }))}>{zh ? '关闭提示' : 'Dismiss'}</button></div></aside>
     }
     const stop = ctx.slots.inject('shell.overlay', () => ctx.slots.register({ name: 'shell.overlay', id: 'hhpi-share-recovery', order: 34 }, ResumeShare))

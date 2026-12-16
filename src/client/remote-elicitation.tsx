@@ -1,6 +1,7 @@
+import { userErrorText } from './error-policy.ts'
 /** Native MCP forms submit typed values; unsupported schemas and device proof never become generic approvals. */
 import { useState } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { SourceApproval } from '../remote/protocol.ts'
 const record = (value: unknown): value is Record<string, unknown> => !!value && typeof value === 'object' && !Array.isArray(value)
 function choices(schema: Record<string, unknown>): Array<{ value: string; title: string }> {
@@ -36,9 +37,10 @@ export function NativeElicitation({ request, disabled, zh, submit }: { request: 
     for (const [name, field] of fields) {
       if (field.type === 'boolean') content[name] = data.get(name) === 'on'
       else if (field.type === 'array') {
-        const values = data.getAll(name)
+        const values = data.getAll(name).map(String).filter(Boolean)
+        if (requiredNames.includes(name) && values.length === 0) { setError(zh ? '请至少选择一个选项。' : 'Select at least one option.'); return }
         if (typeof field.minItems === 'number' && values.length < field.minItems || typeof field.maxItems === 'number' && values.length > field.maxItems) { setError(zh ? '请选择符合数量限制的选项。' : 'Select the number of options requested by this service.'); return }
-        content[name] = values
+        if (values.length > 0) content[name] = values
       } else if (data.has(name) && data.get(name) !== '') {
         const value = String(data.get(name))
         if (field.type === 'number' || field.type === 'integer') {
@@ -51,6 +53,10 @@ export function NativeElicitation({ request, disabled, zh, submit }: { request: 
         }
       }
     }
+    if (!urlMode && fields.length > 0 && Object.keys(content).length === 0 && requiredNames.length === 0) {
+      setError(zh ? '请选择选项或填写回答。' : 'Select an option or enter an answer.')
+      return
+    }
     void submit({ action: 'accept', ...(urlMode ? {} : { content }) })
   }}>
     {typeof params.serverName === 'string' && <p>{zh ? '服务：' : 'Service: '}{params.serverName}</p>}
@@ -58,9 +64,19 @@ export function NativeElicitation({ request, disabled, zh, submit }: { request: 
     {urlMode && <a href={url} target="_blank" rel="noopener noreferrer">{zh ? '打开服务验证页面' : 'Open service verification page'}</a>}
     {supported && fields.map(([name, field]) => {
       const required = requiredNames.includes(name), options = choices(field)
+      if (field.type === 'array' && record(field.items)) {
+        const defaults = new Set(Array.isArray(field.default) ? field.default.map(String) : [])
+        return <fieldset key={name} className="hhpi-question-field" disabled={disabled}>
+          <legend>{String(field.title ?? name)}</legend>
+          {choices(field.items).map(option => <label key={option.value} className="hhpi-question-option">
+            <input type="checkbox" name={name} value={option.value} defaultChecked={defaults.has(option.value)} disabled={disabled}/>
+            <span>{option.title}</span>
+          </label>)}
+          {typeof field.description === 'string' && <small>{field.description}</small>}
+        </fieldset>
+      }
       return <label key={name} className={field.type === 'boolean' ? 'hhpi-question-option' : 'hhpi-question-field'}>{String(field.title ?? name)}
         {field.type === 'boolean' ? <input name={name} type="checkbox" defaultChecked={field.default === true} disabled={disabled}/>
-          : field.type === 'array' && record(field.items) ? <select className="hhpi-question-input" name={name} multiple required={required} disabled={disabled} defaultValue={Array.isArray(field.default) ? field.default.map(String) : []}>{choices(field.items).map(option => <option key={option.value} value={option.value}>{option.title}</option>)}</select>
           : options.length ? <select className="hhpi-question-input" name={name} required={required} disabled={disabled} defaultValue={typeof field.default === 'string' ? field.default : ''}><option value="">—</option>{options.map(option => <option key={option.value} value={option.value}>{option.title}</option>)}</select>
           : <input className="hhpi-question-input" name={name} disabled={disabled} required={required} defaultValue={typeof field.default === 'string' || typeof field.default === 'number' ? field.default : ''}
             type={field.type === 'integer' || field.type === 'number' ? 'number' : field.format === 'email' ? 'email' : field.format === 'uri' ? 'url' : field.format === 'date' ? 'date' : 'text'}
@@ -69,8 +85,8 @@ export function NativeElicitation({ request, disabled, zh, submit }: { request: 
         }{typeof field.description === 'string' && <small>{field.description}</small>}
       </label>
     })}
-    {!supported && !urlMode && <p>{params.mode === 'openai/userVerification' ? zh ? '此请求需要可信原生界面生成设备验证证明。' : 'This request needs a trusted native interface to produce device verification proof.' : zh ? '此表单需要服务专用的原生界面。' : 'This form requires the service’s native interface.'}</p>}
-    {error && <p role="alert">{error}</p>}
+    {!supported && !urlMode && <p>{params.mode === 'openai/userVerification' ? zh ? '此请求需要对应客户端完成设备验证。' : 'Complete device verification in the corresponding app.' : zh ? '请在对应客户端中填写此表单。' : 'This form requires the app that provides it.'}</p>}
+    {error && <p role="alert">{userErrorText(error, zh ? 'zh' : 'en')}</p>}
     <div className="hhpi-approval-actions"><Button size="sm" variant="primary" type="submit" disabled={disabled || !supported && !urlMode}>{urlMode ? zh ? '我已完成服务验证' : 'I completed service verification' : zh ? '确认' : 'Confirm'}</Button>
       <Button size="sm" variant="outline" type="button" disabled={disabled} onClick={() => { void submit({ action: 'decline' }) }}>{zh ? '拒绝' : 'Decline'}</Button>
       <Button size="sm" variant="ghost" type="button" disabled={disabled} onClick={() => { void submit({ action: 'cancel' }) }}>{zh ? '取消' : 'Cancel'}</Button></div>

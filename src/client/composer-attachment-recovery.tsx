@@ -1,3 +1,4 @@
+import { userErrorText } from './error-policy.ts'
 import { useWorkspacePane } from './surface/pane-context.tsx'
 import { randomId } from './random-id.ts'
 /** Durable bytes around the published official composer attachment owner. */
@@ -7,7 +8,7 @@ import { accountComposerDraftKey, composerDraftSnapshot, copySourceRouteDraft, t
 import { useComposerIdentity, type ComposerIdentity } from './composer-identity.ts';
 import { DraftOwnership } from './draft-ownership.ts';
 import type { Context } from '@deepseek-ai/cordis';
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client';
 import type { InboxState } from '@deepseek-ai/dsh-agent/types';
 import type { SourceComposerBridge } from './source-composer.tsx';
 import type {} from './workspace-ui.ts';
@@ -76,7 +77,8 @@ class AttachmentStore {
             const previous = store.get(key);
             previous.onsuccess = () => {
                 try {
-                    if ((decodeEntry(previous.result)?.revision ?? null) !== expectedRevision) throw new Error('Another window saved a newer attachment draft. Current files are untouched; review the latest saved copy before replacing it.');
+                    const current = decodeEntry(previous.result);
+                    if ((current?.revision ?? null) !== expectedRevision && (current?.value !== null || value !== null)) throw new Error('Another window saved a newer attachment draft. Current files are untouched; review the latest saved copy before replacing it.');
                     // Keep a revision tombstone so an older tab cannot resurrect a discarded draft.
                     store.put(entry, key);
                 } catch (error) { reason = error instanceof Error ? error : new Error(String(error)); transaction.abort(); }
@@ -144,9 +146,16 @@ export function installComposerAttachmentRecovery(ctx: Context, bridge: SourceCo
                 return result;
             };
             const confirmed = (copy: SavedCopy, ids: ReadonlySet<string>) => Boolean(copy.requestIds?.length && copy.requestIds.every(id => ids.has(id)));
-            const fingerprint = () => { const input = live(); return JSON.stringify([input.draftRev, input.phase, input.attachmentIds, pendingNow().map(value => value.requestId),
-                bridge.captureFiles(props.sessionId, input.attachmentIds, props.inputActions).map(({ file }) =>
-                    captureSourceUploadIntents(file, props.sessionId).map(([id, intent]) => [id, intent.operationId, intent.prepared?.size, intent.prepared?.type]))]); };
+            const fingerprint = () => {
+                try {
+                    const input = live();
+                    return JSON.stringify([input.draftRev, input.phase, input.attachmentIds, pendingNow().map(value => value.requestId),
+                        bridge.captureFiles(props.sessionId, input.attachmentIds, props.inputActions).map(({ file }) =>
+                            captureSourceUploadIntents(file, props.sessionId).map(([id, intent]) => [id, intent.operationId, intent.prepared?.size, intent.prepared?.type]))]);
+                } catch {
+                    return '';
+                }
+            };
             const persist = async () => {
                 if (!ready.current || blocked.current || restoring.current) return;
                 const input = live();
@@ -283,7 +292,7 @@ export function installComposerAttachmentRecovery(ctx: Context, bridge: SourceCo
                 const url = URL.createObjectURL(file.blob), anchor = document.createElement('a'); anchor.href = url; anchor.download = file.name; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 30_000);
             };
             detailView.value = !error && !review && !backup?.previous?.length && backup?.mode !== 'pending' ? null : <div className="hapi-attachment-recovery">
-                {error && <p role="alert">{error}</p>}
+                {error && <p role="alert">{userErrorText(error, owner.locale.getSnapshot().active)}</p>}
                 {error && <button type="button" disabled={loading} onClick={() => {
                     setLoading(true); void writes.current.then(() => attachmentStore.read(identity)).then(entry => {
                         storedRevision.current = entry?.revision ?? null; saved.current = latest.current = queued.current = entry?.value ?? null; ready.current = true;
@@ -305,11 +314,11 @@ export function installComposerAttachmentRecovery(ctx: Context, bridge: SourceCo
                 {!!backup?.previous?.length && <details><summary>{tr('Saved attachments', '已保存的附件')} · {backup.previous.length}</summary>
                     {backup.previous.map((copy, index) => <div key={index}><pre>{copy.text}</pre>{copy.files.map((file, fileIndex) => <button type="button" key={fileIndex} onClick={() => download(file)}>{tr('Save original', '保存原件')} · {file.name}</button>)}</div>)}
                     <button type="button" disabled={loading} onClick={() => {
-                        if (!window.confirm(tr('Discard earlier saved attachment copies? Check source history first. Current draft attachments are kept.', '丢弃较早保存的附件副本？请先核对源历史，当前草稿附件会保留。'))) return;
+                        if (!window.confirm(tr('Discard earlier saved attachment copies? Check the conversation history first. Current draft attachments are kept.', '丢弃较早保存的附件副本？请先查看会话记录，当前草稿附件会保留。'))) return;
                         setLoading(true); void writes.current.then(async () => {
                             const value = latest.current ? { ...latest.current, previous: [] } : null;
                             const entry = await attachmentStore.write(identity, storedRevision.current, value);
-                            storedRevision.current = entry.revision; saved.current = latest.current = queued.current = value; setBackup(value);
+                            storedRevision.current = entry.revision; saved.current = latest.current = queued.current = value; persistenceError.current = null; setBackup(value); setError(null);
                         }).catch(reason => setError(message(reason))).finally(() => setLoading(false));
                     }}>{tr('Discard earlier saved copies', '丢弃较早的保存副本')}</button>
                 </details>}

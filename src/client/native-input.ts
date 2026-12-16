@@ -73,7 +73,7 @@ export function questionAnswered(question: NativeQuestion, answer: NativeQuestio
 /** The native URL challenge requires its exact advertised confirmation option. */
 export function nativeUrlConfirmed(parsed: NativeQuestions, values: Record<string, NativeQuestionAnswer>): boolean {
     return Boolean(parsed.url && parsed.questions.some(question => question.id === '__mcp_url_confirmation'
-        && question.options.some(option => values[question.id]?.selected.includes(option.label) && option.description === parsed.url)))
+        && question.options.some(option => (Object.hasOwn(values, question.id) ? values[question.id] : undefined)?.selected.includes(option.label) && option.description === parsed.url)))
 }
 
 /** Synchronous popup creation remains inside the operator's submit gesture. */
@@ -88,11 +88,11 @@ export function openNativeInputUrl(url: string, open: typeof window.open = windo
 export function formatNativeAnswers(questions: NativeQuestion[], values: Record<string, NativeQuestionAnswer>): Record<string, { answers: string[] }> {
     const answers: Record<string, { answers: string[] }> = {}
     for (const question of questions) {
-        const value = values[question.id] ?? { selected: [], userNote: question.prefill ?? '' }
+        const value = Object.hasOwn(values, question.id) && values[question.id] ? values[question.id]! : { selected: [], userNote: question.prefill ?? '' }
         const valuesOut = [...value.selected]
         const note = question.inputType === 'editor' ? value.userNote : value.userNote.trim()
         if (note || question.inputType === 'editor') valuesOut.push(`user_note: ${note}`)
-        answers[question.id] = { answers: valuesOut }
+        Object.defineProperty(answers, question.id, { value: { answers: valuesOut }, enumerable: true, configurable: true, writable: true })
     }
     return answers
 }

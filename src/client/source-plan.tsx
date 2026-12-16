@@ -1,11 +1,13 @@
+import { userErrorText } from './error-policy.ts'
 /** Plan prose stays in official Conversation; execution uses the shared account-scoped native owner. */
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { CodexCallResult } from '../remote/codex-access.ts'
 import type { SourceSession } from '../remote/protocol.ts'
 import type { RemoteSourceSession } from './remote-sessions.ts'
+import { supportsNativePlanMode } from './remote-structured-input.ts'
 import { projectNativeAction, type NativeActionRecord } from './remote-operation-contracts.ts'
 import { sourceIsOffline } from '../shared/source-connectivity.ts'
 import { randomId } from './random-id.ts'
@@ -30,15 +32,27 @@ export class SourcePlanOperation {
       await owner.restore(); assertCurrent()
       const previous = this.read()
       if (previous && previous.phase !== 'rejected') return this.check()
-      if (metadata.id !== this.session.sessionId || !metadata.codex?.model || sourceIsOffline(metadata) || metadata.status !== 'idle') throw new Error('The original source must be idle and report its model before this plan can start.')
-      const capabilities = await this.session.sourceDirectory()?.capabilities(); assertCurrent()
+      const activeModel = metadata.codex?.model ?? metadata.agent?.model ?? null
+      const activeEffort = metadata.codex?.reasoningEffort ?? metadata.agent?.reasoningEffort ?? null
+      if (metadata.id !== this.session.sessionId || !activeModel || sourceIsOffline(metadata) || metadata.status !== 'idle') throw new Error('The original source must be idle and report its model before this plan can start.')
+      const directory = this.session.sourceDirectory()
+      const capabilities = await directory?.capabilities(); assertCurrent()
       if (capabilities?.methods['turn/start'] !== 'write') throw new Error(capabilities?.unavailable['turn/start'] ?? 'This source does not support starting this plan.')
+      if (mode === 'plan') {
+        const collaborationModes = !metadata.codex && directory && capabilities?.methods['collaborationMode/list'] === 'read' && typeof directory.list === 'function'
+          ? await directory.list('collaborationMode/list').catch(() => undefined)
+          : undefined
+        assertCurrent()
+        if (!supportsNativePlanMode(metadata, capabilities, collaborationModes)) {
+          throw new Error('This conversation does not support plan mode.')
+        }
+      }
       const operationId = randomId()
       const record = await owner.submit({ sessionId: metadata.id, intent: this.intent, kind: 'plan', newAttempt: previous?.phase === 'rejected', request: {
         sourceId: metadata.sourceId, method: 'turn/start', operationId, params: {
           threadId: metadata.nativeId, clientUserMessageId: operationId,
           input: [{ type: 'text', text: `${mode === 'default' ? 'Implement this plan.' : 'Continue planning; do not implement yet.'}\n\n${text}`, text_elements: [] }],
-          collaborationMode: { mode, settings: { model: metadata.codex.model, reasoning_effort: metadata.codex.reasoningEffort ?? null, developer_instructions: null } },
+          collaborationMode: { mode, settings: { model: activeModel, reasoning_effort: activeEffort, developer_instructions: null } },
         },
       } })
       assertCurrent()
@@ -71,17 +85,33 @@ export function SourcePlanActions({ ctx, sessionId, planId, text, session: suppl
   const records = useSyncExternalStore(actions.subscribe, actions.getSnapshot)
   const { pending, applied, resumable, errorMessage } = projectNativeAction(records, `plan:${planId}`)
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [reason, setReason] = useState<string | null>(null)
+  const [planModeSupported, setPlanModeSupported] = useState(() => Boolean(metadata?.codex))
   const generation = useRef(0)
   useEffect(() => {
     ++generation.current
     const current = generation.current
-    setBusy(false); setError(''); setReason(null)
+    setBusy(false); setError(''); setReason(null); setPlanModeSupported(Boolean(metadata?.codex))
     void session?.nativeActions?.restore().catch(cause => { if (current === generation.current) setError(String(cause)) })
-    void session?.sourceDirectory()?.capabilities().then(capabilities => {
-      if (current === generation.current) setReason(capabilities.methods['turn/start'] === 'write' ? null : capabilities.unavailable['turn/start'] ?? 'The source does not provide this plan action.')
-    }, cause => { if (current === generation.current) setReason(cause instanceof Error ? cause.message : String(cause)) })
+    const directory = session?.sourceDirectory()
+    void directory?.capabilities().then(async capabilities => {
+      if (current !== generation.current) return
+      const canStart = capabilities.methods['turn/start'] === 'write'
+      setReason(canStart ? null : capabilities.unavailable['turn/start'] ?? 'This conversation does not support this plan action.')
+      if (!canStart) { setPlanModeSupported(false); return }
+      const collaborationModes = !metadata?.codex && capabilities.methods['collaborationMode/list'] === 'read' && typeof directory.list === 'function'
+        ? await directory.list('collaborationMode/list').catch(() => undefined)
+        : undefined
+      if (current === generation.current) {
+        setPlanModeSupported(supportsNativePlanMode(metadata, capabilities, collaborationModes))
+      }
+    }, cause => {
+      if (current === generation.current) {
+        setReason(cause instanceof Error ? cause.message : String(cause))
+        setPlanModeSupported(false)
+      }
+    })
     return () => { ++generation.current }
-  }, [session, planId])
+  }, [session, planId, metadata?.connection?.state, metadata?.engine, metadata?.codex])
   const zh = useSyncExternalStore(listener => ctx.locale.subscribe?.(listener) ?? (() => {}), () => ctx.locale.getSnapshot().active).startsWith('zh')
   const run = async (mode?: 'default' | 'plan') => {
     if (!metadata || !operation || busy) return
@@ -91,12 +121,14 @@ export function SourcePlanActions({ ctx, sessionId, planId, text, session: suppl
     catch (failure) { if (current === generation.current) setError(failure instanceof Error ? failure.message : String(failure)) }
     finally { if (current === generation.current) setBusy(false) }
   }
-  const disabled = busy || !session?.nativeActions || !metadata?.codex?.model || metadata.status !== 'idle' || sourceIsOffline(metadata) || reason !== null
+  const activeModel = metadata?.codex?.model ?? metadata?.agent?.model ?? null
+  const disabled = busy || !session?.nativeActions || !activeModel || !metadata || metadata.status !== 'idle' || sourceIsOffline(metadata) || reason !== null
     || Boolean(pending || applied)
+  const continuePlanningDisabled = disabled || !planModeSupported
   return <section className="hhpi-plan-actions" aria-label={zh ? '计划操作' : 'Plan actions'}>
     <div><Button size="sm" variant="primary" type="button" disabled={disabled} onClick={() => { void run('default') }}>{zh ? '实施计划' : 'Implement plan'}</Button>
-      <Button size="sm" variant="outline" type="button" disabled={disabled} onClick={() => { void run('plan') }}>{zh ? '继续规划' : 'Continue planning'}</Button></div>
-    {pending && <div><Button size="sm" variant="ghost" type="button" disabled={busy} onClick={() => { void run() }}>{resumable ? zh ? '继续原请求' : 'Continue original request' : zh ? '检查原请求结果' : 'Check original request'}</Button></div>}
-    {(error || errorMessage || reason) && <p role="alert">{error || errorMessage || reason}</p>}
+      <Button size="sm" variant="outline" type="button" disabled={continuePlanningDisabled} onClick={() => { void run('plan') }}>{zh ? '继续规划' : 'Continue planning'}</Button></div>
+    {pending && <div><Button size="sm" variant="ghost" type="button" disabled={busy} onClick={() => { void run() }}>{resumable ? zh ? '继续未完成的操作' : 'Continue pending action' : zh ? '刷新状态' : 'Refresh status'}</Button></div>}
+    {(error || errorMessage || reason) && <p role="alert">{userErrorText(error || errorMessage || reason, zh ? 'zh' : 'en')}</p>}
   </section>
 }

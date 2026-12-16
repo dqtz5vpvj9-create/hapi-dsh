@@ -6,6 +6,7 @@ import type {} from './source-sessions-provider.ts'
 import { waitForCatalogSession } from './catalog-readiness.ts'
 import { NATIVE_QUESTION_CONSUMER, NATIVE_QUESTION_REALM } from './native-question-provider.ts'
 import { COMMAND_DIRECTORY_CONSUMER, COMMAND_DIRECTORY_REALM } from './command-directory-provider.ts'
+import { FILE_REFERENCE_CONSUMER, FILE_REFERENCE_REALM, SESSION_REFERENCE_REALM } from './file-reference-provider.ts'
 
 /** Named realms belong to each Loader instance, so separate Host graphs share
  * this configuration label without sharing a service or Context symbol. */
@@ -34,8 +35,14 @@ export const SOURCE_SESSION_CONSUMERS = [
   '@deepseek-ai/dsh-client-ui-schedule',
   '@deepseek-ai/dsh-client-ui-skill',
   '@deepseek-ai/dsh-client-ui-subagent',
+  '@deepseek-ai/dsh-client-ui-tool',
   '@deepseek-ai/dsh-client-ui-trajectory',
   '@deepseek-ai/dsh-client-ui-user-questions',
+  '@deepseek-ai/dsh-experimental-client-ui-agent-team',
+  '@deepseek-ai/dsh-experimental-client-ui-forge',
+  '@deepseek-ai/dsh-experimental-client-ui-stats',
+  '@deepseek-ai/dsh-experimental-session-inspector',
+  '@deepseek-ai/dsh-message-quotes',
 ] as const
 
 const consumers = new Set<string>(SOURCE_SESSION_CONSUMERS)
@@ -52,7 +59,9 @@ export function sourceSessionsLoader(OfficialLoader: typeof Loader, sourceFacade
         ? { ...options, isolate: { ...options.isolate, 'remote.commands': COMMAND_DIRECTORY_REALM } }
         : sourceFacade && options.name === NATIVE_QUESTION_CONSUMER
           ? { ...options, isolate: { ...options.isolate, 'remote.userQuestions': NATIVE_QUESTION_REALM } }
-          : options
+          : sourceFacade && options.name === FILE_REFERENCE_CONSUMER
+            ? { ...options, isolate: { ...options.isolate, 'remote.fileReferences': FILE_REFERENCE_REALM, 'remote.sessionReferenceResolver': SESSION_REFERENCE_REALM } }
+            : options
       const managed = selected.name === '@deepseek-ai/dsh-client-ui-workspace'
         ? { ...selected, config: { ...selected.config, restoreSelection: false } }
         : selected
@@ -85,13 +94,35 @@ export async function sourceSessionsContext(ctx: Context): Promise<Context> {
   return ctx.isolate('sessions', symbol)
 }
 
-/** Navigation and the Workspace consumer wait for the same source facade;
- * the root sessions service remains the original official owner. */
-export function sourceInitialNavigation(ctx: Context, sessionId: SessionId, signal: AbortSignal, ready: () => void, sourceFacade = true): Fiber {
+export interface ForegroundSourceDemand {
+  current(): SessionId | undefined
+  subscribe(listener: () => void): () => void
+}
+
+/** Select the workspace's foreground source before allowing the official graph to restore its default. */
+export function sourceInitialNavigation(ctx: Context, target: SessionId | ForegroundSourceDemand, signal: AbortSignal, ready: () => void, sourceFacade = true): Fiber {
+  let initialized = false
   return ctx.inject(['uiWorkspace', sourceFacade ? 'hapiSourceSessions' : 'sessions'], async owner => {
-    await waitForCatalogSession(sourceFacade ? owner.hapiSourceSessions : owner.sessions, sessionId, signal)
-    owner.uiWorkspace.openSession(sessionId)
-    ready()
+    if (initialized) return
+    const sessions = sourceFacade ? owner.hapiSourceSessions : owner.sessions
+    const demand = typeof target === 'string' ? undefined : target
+    const current = () => typeof target === 'string' ? target : target.current()
+    try {
+      for (let id = current(); id !== undefined; id = current()) {
+        const changed = new AbortController()
+        const unsubscribe = demand?.subscribe(() => { if (current() !== id) changed.abort() })
+        try {
+          await waitForCatalogSession(sessions, id, AbortSignal.any([signal, changed.signal]))
+          if (current() === id && !changed.signal.aborted) {
+            owner.uiWorkspace.openSession(id)
+            break
+          }
+        } catch (error) {
+          if (signal.aborted || !changed.signal.aborted) throw error
+        } finally { unsubscribe?.() }
+      }
+      initialized = true
+    } finally { ready() }
   })
 }
 
@@ -102,10 +133,7 @@ declare module '@deepseek-ai/dsh-api-session-controller/client' {
 /** Prepare an exact foreground source when its real provider becomes ready,
  * without holding the official whole-roster activation barrier. The eventual
  * Pane retains this same provider/binding before releasing the preparation. */
-export function prepareSourceSession(ctx: Context, demand: {
-  current(): SessionId | undefined
-  subscribe(listener: () => void): () => void
-}, signal: AbortSignal): { release(id: SessionId): void; dispose(): void } {
+export function prepareSourceSession(ctx: Context, demand: ForegroundSourceDemand, signal: AbortSignal): { release(id: SessionId): void; dispose(): void } {
   let disposed = false, desired: SessionId | undefined, handedOff: SessionId | undefined
   let request: AbortController | undefined
   let reference: import('@deepseek-ai/dsh-api-session-controller/client').SessionReference | undefined

@@ -94,6 +94,7 @@ export class SourceSessionReferences {
                 snapshot.messages.unshift(shortened)
                 // Escaped JSON may be larger than UTF-8 text. Never split a surrogate pair.
                 while (bytes(snapshot) > MAX_BYTES && shortened.text) shortened.text = truncateText(shortened.text, Math.floor(encoder.encode(shortened.text).length / 2))
+                if (!shortened.text.trim() || bytes(snapshot) > MAX_BYTES) snapshot.messages.shift()
             }
             break
         }

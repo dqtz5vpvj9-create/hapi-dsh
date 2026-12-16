@@ -14,23 +14,23 @@ export function SidebarScope({ mode, onModeChange, filter, counts, onFilter, eng
     onMarkAllRead?: () => void
     t: WorkspaceTranslate
 }) {
-    return <div className="hapi-sidebar-scope">
+    return <div className="hapi-sidebar-scope" data-agent-id="dsh.web.sidebar.scope">
         {mode && onModeChange && <div className="hapi-sidebar-mode-switch" role="group" aria-label={t('groupingMode')}>
-            {(['recent', 'folders'] as const).map(value => <button type="button" key={value} aria-pressed={mode === value}
+            {(['recent', 'folders'] as const).map(value => <button type="button" key={value} data-agent-id={`dsh.web.sidebar.mode.${value}`} aria-pressed={mode === value}
                 onClick={() => onModeChange(value)}>{t(value)}</button>)}
         </div>}
-        <select aria-label={t('statusFilter')} value={filter} onChange={event => onFilter(event.currentTarget.value as SidebarFilter)}>
+        <select data-agent-id="dsh.web.sidebar.filter.status" title={t(filter === 'all' ? 'allChats' : filter)} aria-label={t('statusFilter')} value={filter} onChange={event => onFilter(event.currentTarget.value as SidebarFilter)}>
             {(['all', 'running', 'attention', 'unread'] as const).map(key => <option key={key} value={key}>
                 {t(key === 'all' ? 'allChats' : key)}{key !== 'all' ? ` · ${counts[key]}` : ''}
             </option>)}
         </select>
-        <button type="button" aria-pressed={filter === 'unread'} onClick={() => onFilter(filter === 'unread' ? 'all' : 'unread')}>
+        <button type="button" data-agent-id="dsh.web.sidebar.filter.unread" aria-pressed={filter === 'unread'} onClick={() => onFilter(filter === 'unread' ? 'all' : 'unread')}>
             {counts.unread > 0 && <span className="hapi-unread-dot"/>}{counts.unread} {t('unread')}
         </button>
-        {counts.unread > 0 && onMarkAllRead && <button type="button" className="hapi-mark-all-read" onClick={onMarkAllRead} title={t('markAllRead')}>{t('markAllRead')}</button>}
+        {counts.unread > 0 && onMarkAllRead && <button type="button" className="hapi-mark-all-read" data-agent-id="dsh.web.sidebar.mark-all-read" onClick={onMarkAllRead} title={t('markAllRead')}>{t('markAllRead')}</button>}
         {engines && engines.length > 1 && <div className="hapi-engine-pills" role="group" aria-label={t('engine')}>
-            <button type="button" aria-pressed={selectedEngine === ''} onClick={() => onEngineChange?.('')}>{t('all')}</button>
-            {engines.map(eng => <button key={eng} type="button" aria-pressed={eng === selectedEngine} onClick={() => onEngineChange?.(eng === selectedEngine ? '' : eng)}>{readableEngine(eng)}</button>)}
+            <button type="button" data-agent-id="dsh.web.sidebar.filter.engine.all" aria-pressed={selectedEngine === ''} onClick={() => onEngineChange?.('')}>{t('all')}</button>
+            {engines.map(eng => <button key={eng} type="button" data-agent-id={`dsh.web.sidebar.filter.engine.${eng}`} aria-pressed={eng === selectedEngine} onClick={() => onEngineChange?.(eng === selectedEngine ? '' : eng)}>{readableEngine(eng)}</button>)}
         </div>}
     </div>
 }

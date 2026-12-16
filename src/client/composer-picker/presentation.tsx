@@ -22,11 +22,11 @@ export function effortLabel(choice: PickerChoice<string | null>, tr: Translate):
 }
 
 export function permissionLabel(value: string | null, tr: Translate): string {
-    if (value === 'default') return tr('Request approval', '请求批准')
+    if (value === 'default') return tr('Default permissions', '默认权限')
     if (value === 'read-only' || value === ':read-only') return tr('Read only', '只读')
-    if (value === ':workspace') return tr('Workspace access', '工作区访问')
-    if (value === 'yolo' || value === 'bypassPermissions' || value === ':danger-full-access') return tr('Full access', '完全访问')
-    return value ?? tr('Permissions not reported', '权限未报告')
+    if (value === ':workspace' || value === 'workspace-write') return tr('Workspace access', '工作区访问')
+    if (value === 'yolo' || value === 'bypassPermissions' || value === ':danger-full-access' || value === 'danger-full-access') return tr('Full access', '完全访问')
+    return value ?? tr('Default', '默认')
 }
 
 export function approvalPolicyLabel(value: string, tr: Translate): string {
@@ -40,8 +40,8 @@ export function approvalPolicyLabel(value: string, tr: Translate): string {
 export function compactPermissionLabel(value: string | null, tr: Translate): string {
     if (value === null) return tr('Permissions', '权限')
     if (value === 'default') return tr('Ask', '审批')
-    if (value === ':workspace') return tr('Workspace', '工作区')
-    if (value === 'yolo' || value === 'bypassPermissions' || value === ':danger-full-access') return tr('Full', '完全')
+    if (value === ':workspace' || value === 'workspace-write') return tr('Workspace', '工作区')
+    if (value === 'yolo' || value === 'bypassPermissions' || value === ':danger-full-access' || value === 'danger-full-access') return tr('Full', '完全')
     return permissionLabel(value, tr)
 }
 
@@ -56,50 +56,55 @@ export interface SourceControlSummary {
 }
 
 /** Source execution permission is separate from a temporary settings lock. */
-export function SourceControlRow({ summary, sessionId, open, panelId, pending, attention, refs = {}, onToggle, onTogglePlan, collaborationEditable = summary.collaborationEditable, tr, utilities }: {
+export function SourceControlRow({ summary, sessionId, open, panelId, pending, attention, refs = {}, locked = false, onToggle, onTogglePlan, collaborationEditable = summary.collaborationEditable, tr, modelActions, utilities }: {
     summary: SourceControlSummary; sessionId: string; open: PickerMode | null; panelId: string
-    pending: boolean; attention: boolean; refs?: Partial<Record<PickerMode, Ref<HTMLButtonElement>>>
-    onToggle(mode: PickerMode): void; tr: Translate; utilities?: ReactNode
+    pending: boolean; attention: boolean; locked?: boolean; refs?: Partial<Record<PickerMode, Ref<HTMLButtonElement>>>
+    onToggle(mode: PickerMode): void; tr: Translate; modelActions?: ReactNode; utilities?: ReactNode
     collaborationEditable?: boolean; onTogglePlan?: () => void
 }) {
     const effort = explicitEffort(summary.effort), tier = visibleServiceTier(summary.serviceTier)
     const model = summary.model && summary.model !== 'host-settings' ? summary.model : tr('Model', '模型')
     const effortText = effort ? effortLabel({ value: effort, label: effort }, tr) : null
     const tierText = tier === 'fast' ? '⚡' : tier
-    const shared = (mode: PickerMode) => ({ 'aria-haspopup': 'dialog' as const, 'aria-expanded': open === mode,
+    const shared = (mode: PickerMode) => ({ disabled: locked && mode !== 'actions', 'aria-haspopup': 'dialog' as const, 'aria-expanded': open === mode,
         'aria-controls': open === mode ? `${panelId}-${mode === 'actions' ? 'actions' : 'settings'}` : undefined })
     return <div className="hapi-source-controls" data-picker-session={sessionId}>
-        <span className="hapi-picker-anchor" data-hapi-composer-picker="model">
-            <button ref={refs.model} type="button" className="hapi-picker-capsule hapi-model-trigger" {...shared('model')}
-                data-pending={pending ? '' : undefined} title={[tr('Model and reasoning effort', '模型与推理强度'), model, effortText, tierText].filter(Boolean).join(' · ')}
-                onClick={() => onToggle('model')}>
-                <span data-picker-label>{model}</span>
-                {tierText && <span className="hapi-picker-badge" data-picker-service-tier title={tierText}>{tierText}</span>}
-                <Glyph kind="down"/>
+        <div className="hapi-model-group">
+            <span className="hapi-picker-anchor" data-hapi-composer-picker="model">
+                <button ref={refs.model} type="button" className="hapi-picker-capsule hapi-model-trigger" {...shared('model')}
+                    data-pending={pending ? '' : undefined} title={model}
+                    onClick={() => onToggle('model')}>
+                    <span data-picker-label>{model}</span>
+                    {tierText && <span className="hapi-picker-badge" data-picker-service-tier title={tierText}>{tierText}</span>}
+                    <Glyph kind="down"/>
+                </button>
+            </span>
+            {modelActions}
+            {effortText && <span className="hapi-picker-anchor" data-hapi-composer-picker="effort">
+                <button ref={refs.effort} type="button" className="hapi-picker-capsule hapi-effort-trigger" {...shared('effort')}
+                    aria-label={`${tr('Reasoning effort', '推理强度')} · ${effortText}`} onClick={() => onToggle('effort')}>
+                    <span data-picker-effort>{effortText}</span><Glyph kind="down"/>
+                </button>
+            </span>}
+        </div>
+        <div className="hapi-tool-group">
+            {summary.permissionAvailable ? <span className="hapi-picker-anchor" data-hapi-composer-picker="permission">
+                <button ref={refs.permission} type="button" className="hapi-picker-capsule hapi-permission-trigger" {...shared('permission')}
+                    aria-label={`${tr('Session permissions', '会话权限')} · ${permissionLabel(summary.permission, tr)}`}
+                    title={`${tr('Session permissions', '会话权限')} · ${permissionLabel(summary.permission, tr)}`} onClick={() => onToggle('permission')}>
+                    <Glyph kind="permission"/><span data-picker-label>{compactPermissionLabel(summary.permission, tr)}</span><Glyph kind="down"/>
+                </button>
+            </span> : summary.permission !== null && <span className="hapi-source-permission" data-hapi-source-permission>{permissionLabel(summary.permission, tr)}</span>}
+            {collaborationEditable ? <button type="button" className="hapi-picker-capsule hapi-plan-trigger"
+                data-hapi-source-collaboration={summary.collaboration ?? 'default'} aria-pressed={summary.collaboration === 'plan'}
+                disabled={pending} onClick={onTogglePlan}>{tr('Plan', '规划')}</button>
+                : summary.collaboration === 'plan' && <span className="hapi-source-collaboration" data-hapi-source-collaboration="plan">{tr('Plan', '规划')}</span>}
+            {utilities}
+            <button ref={refs.actions} type="button" className="hapi-picker-overflow hapi-overflow-trigger" data-hapi-composer-overflow="" {...shared('actions')}
+                aria-label={tr('More input controls', '更多输入控件')} title={tr('More input controls', '更多输入控件')} onClick={() => onToggle('actions')}>
+                <Glyph kind="more"/>{attention && <span className="hapi-picker-attention" aria-label={tr('Parked draft needs attention', '暂存草稿需要处理')}/>}
             </button>
-        </span>
-        {effortText && <span className="hapi-picker-anchor" data-hapi-composer-picker="effort">
-            <button ref={refs.effort} type="button" className="hapi-picker-capsule hapi-effort-trigger" {...shared('effort')}
-                aria-label={`${tr('Reasoning effort', '推理强度')} · ${effortText}`} onClick={() => onToggle('effort')}>
-                <span data-picker-effort>{effortText}</span><Glyph kind="down"/>
-            </button>
-        </span>}
-        {summary.permissionAvailable ? <span className="hapi-picker-anchor" data-hapi-composer-picker="permission">
-            <button ref={refs.permission} type="button" className="hapi-picker-capsule hapi-permission-trigger" {...shared('permission')}
-                aria-label={`${tr('Session permissions', '会话权限')} · ${permissionLabel(summary.permission, tr)}`}
-                title={`${tr('Session permissions', '会话权限')} · ${permissionLabel(summary.permission, tr)}`} onClick={() => onToggle('permission')}>
-                <Glyph kind="permission"/><span data-picker-label>{compactPermissionLabel(summary.permission, tr)}</span><Glyph kind="down"/>
-            </button>
-        </span> : summary.permission !== null && <span className="hapi-source-permission" data-hapi-source-permission>{permissionLabel(summary.permission, tr)}</span>}
-        {collaborationEditable ? <button type="button" className="hapi-picker-capsule hapi-plan-trigger"
-            data-hapi-source-collaboration={summary.collaboration ?? 'default'} aria-pressed={summary.collaboration === 'plan'}
-            disabled={pending} onClick={onTogglePlan}>{tr('Plan', '规划')}</button>
-            : summary.collaboration === 'plan' && <span className="hapi-source-collaboration" data-hapi-source-collaboration="plan">{tr('Plan', '规划')}</span>}
-        {utilities}
-        <button ref={refs.actions} type="button" className="hapi-picker-overflow hapi-overflow-trigger" data-hapi-composer-overflow="" {...shared('actions')}
-            aria-label={tr('More input controls', '更多输入控件')} title={tr('More input controls', '更多输入控件')} onClick={() => onToggle('actions')}>
-            <Glyph kind="more"/>{attention && <span className="hapi-picker-attention" aria-label={tr('Parked draft needs attention', '暂存草稿需要处理')}/>}
-        </button>
+        </div>
     </div>
 }
 
@@ -109,7 +114,7 @@ export function EffortChoices({ data, disabled, select, tr, name }: {
 }) {
     const [preview, setPreview] = useState<number | null>(null)
     const confirmed = data.efforts.findIndex(choice => choice.value === data.effort)
-    const index = Math.min(preview ?? Math.max(confirmed, 0), Math.max(data.efforts.length - 1, 0))
+    const index = Math.max(0, Math.min(preview !== null && Number.isFinite(preview) ? preview : Math.max(confirmed, 0), Math.max(data.efforts.length - 1, 0)))
     const current = data.efforts[index]
     const commit = (index: number): void => {
         setPreview(null)
@@ -129,7 +134,7 @@ export function EffortChoices({ data, disabled, select, tr, name }: {
             onBlur={event => { if (preview !== null) commit(Number(event.currentTarget.value)) }}/>
         <div className="hapi-picker-effort-stops">{data.efforts.map((choice, stop) => <button type="button" key={choice.value ?? 'default'}
             disabled={disabled} aria-pressed={choice.value === data.effort} onClick={() => commit(stop)}>{effortLabel(choice, tr)}</button>)}</div>
-        {!data.efforts.some(choice => choice.value === data.effort) && <p className="hapi-picker-note">{tr('Current source value', '源会话当前值')}: {data.effort ?? tr('Not reported', '未报告')}</p>}
+        {!data.efforts.some(choice => choice.value === data.effort) && <p className="hapi-picker-note">{tr('Current value', '当前值')}: {data.effort ?? tr('Default', '默认')}</p>}
     </fieldset>
 }
 

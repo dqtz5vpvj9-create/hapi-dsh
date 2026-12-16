@@ -13,9 +13,14 @@ export class SharedPluginEvents {
     private readonly rebuilt = new Map<string, Uint8Array>()
     private stopped = false
     private readonly encoder = new TextEncoder()
+    private readonly stopSignal: (() => void) | undefined
     constructor(private readonly fetch: typeof globalThis.fetch, private readonly url: string, signal?: AbortSignal) {
         if (signal?.aborted) this.stop(signal.reason)
-        else signal?.addEventListener('abort', () => { this.stop(signal.reason) }, { once: true })
+        else if (signal) {
+            const onAbort = (): void => { this.stop(signal.reason) }
+            signal.addEventListener('abort', onAbort, { once: true })
+            this.stopSignal = () => { signal.removeEventListener('abort', onAbort) }
+        }
     }
     private start(): EventConnection {
         if (this.connection) return this.connection
@@ -87,7 +92,14 @@ export class SharedPluginEvents {
     async response(signal?: AbortSignal | null): Promise<Response> {
         signal?.throwIfAborted(); this.lifetime.signal.throwIfAborted()
         const connection = this.start()
-        const source = await connection.opening
+        const source = signal ? await new Promise<Response>((resolve, reject) => {
+            const onAbort = (): void => { reject(signal.reason ?? new DOMException('Aborted', 'AbortError')) }
+            signal.addEventListener('abort', onAbort, { once: true })
+            connection.opening.then(
+                value => { signal.removeEventListener('abort', onAbort); resolve(value) },
+                error => { signal.removeEventListener('abort', onAbort); reject(error) },
+            )
+        }) : await connection.opening
         signal?.throwIfAborted(); this.lifetime.signal.throwIfAborted()
         if (connection.failure !== undefined) throw connection.failure
         let controller: ReadableStreamDefaultController<Uint8Array> | undefined
@@ -107,7 +119,7 @@ export class SharedPluginEvents {
     }
     stop(reason: unknown = new DOMException('Host disposed', 'AbortError')): void {
         if (this.stopped) return
-        this.stopped = true; this.lifetime.abort(reason)
+        this.stopped = true; this.stopSignal?.(); this.lifetime.abort(reason)
         if (this.connection) this.fail(reason, this.connection)
         this.graph = undefined; this.rebuilt.clear()
     }
@@ -117,7 +129,8 @@ export function isPluginEventsRequest(input: RequestInfo | URL, init?: RequestIn
     const method = init?.method ?? (input instanceof Request ? input.method : 'GET')
     if (method.toUpperCase() !== 'GET') return false
     const value = input instanceof Request ? input.url : String(input)
-    const url = new URL(value, `${origin}/`)
+    let url: URL
+    try { url = new URL(value, `${origin}/`) } catch { return false }
     if (url.origin !== origin || url.search || url.hash) return false
     const path = url.pathname
     return path === '/plugins/events' || path.endsWith('/plugins/events') && path.startsWith('/hapi-dsh/machine/')

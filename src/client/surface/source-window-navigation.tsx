@@ -1,6 +1,9 @@
-import { useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { sessionActivity } from '../../workspace/presentation.ts'
+import { userErrorText } from '../error-policy.ts'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { ConnectionHandle } from '@deepseek-ai/dsh-client-connection/client'
+import type { PropsLocale, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-chat/client'
 import type { SessionFace } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ConversationHistoryViewV1, HistoryViewSnapshotV1 } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -9,6 +12,7 @@ import type { SourceWindowProgress } from '../source-session-types.ts'
 import { useWorkspacePane } from './pane-context.tsx'
 import { findChatElement, messageNodeTarget } from '../reading-anchor.ts'
 import { resolveMountedChatForPane, subscribePaneMountedChat, type MountedChatControlV1 } from '../mounted-chat-control.ts'
+import { useDebouncedOffline } from '../lifecycle-resilience.ts'
 
 type WindowProgress = { readonly hasMoreAfter: boolean } & Partial<SourceWindowProgress>
 const emptySourceWindow: WindowProgress = Object.freeze({ hasMoreAfter: false, before: null })
@@ -33,13 +37,62 @@ export function installSourceWindowNavigation(ctx: Context): () => void {
         const reading = useSyncExternalStore<HistoryViewSnapshotV1 | undefined>(reader?.snapshot.subscribe ?? noReading.subscribe,
             reader?.snapshot.getSnapshot ?? noReading.getSnapshot, reader?.snapshot.getSnapshot ?? noReading.getSnapshot)
         const legacyBusy = useSession(value => value.loadingOlder)
-        const [retryError, setRetryError] = useState<string | undefined>()
+        const [retryError, setRetryError] = useState<string | undefined>(), retryingRef = useRef(false), mountedRef = useRef(true)
+        const [autoAttempts, setAutoAttempts] = useState(0); useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false } }, [])
         const dock = useRef<HTMLDivElement>(null)
         const [resumed, setResumed] = useState<{ session: object; seq: number }>()
         const opening = useRef({ session, intent: pane?.reading?.getSnapshot() })
         if (opening.current.session !== session) opening.current = { session, intent: pane?.reading?.getSnapshot() }
+        const connection = ((typeof ctx.get === 'function'
+            ? ctx.get('connection') : undefined)
+            ?? (ctx as unknown as { connection?: ConnectionHandle }).connection) as ConnectionHandle | undefined
+        const connectionState = useSyncExternalStore(
+            connection?.state?.subscribe ?? noSourceWindow.subscribe,
+            () => connection?.state?.getSnapshot() ?? 'connected',
+            () => connection?.state?.getSnapshot() ?? 'connected',
+        )
+        const paneVisible = useSyncExternalStore(
+            pane?.state?.subscribe ?? noSourceWindow.subscribe,
+            () => pane?.state?.getSnapshot().visible ?? true,
+            () => pane?.state?.getSnapshot().visible ?? true,
+        )
+        const readSourceOffline = () => {
+            const row = pane?.catalog?.getSnapshot()
+            return !!row && sessionActivity(row).kind === 'offline'
+        }
+        const sourceOffline = useSyncExternalStore(pane?.catalog?.subscribe ?? noSourceWindow.subscribe, readSourceOffline, readSourceOffline)
         const busy = reading?.busy ?? legacyBusy
         const failure = reading?.phase === 'error' || reading?.correction === 'failed' || sourceWindow.pagingError
+        const reconnecting = connectionState === 'disconnected' || connectionState === 'connecting'
+        useEffect(() => {
+            if (!failure) {
+                setAutoAttempts(0)
+                setRetryError(undefined)
+                return
+            }
+            if (!paneVisible || busy || reconnecting || !reader) return
+            if (autoAttempts >= 3) return
+            const delayMs = autoAttempts === 0 ? 1200 : autoAttempts === 1 ? 3000 : 6000
+            const timer = setTimeout(() => {
+                setAutoAttempts(n => n + 1)
+                void reader.refresh().catch(() => {})
+            }, delayMs)
+            return () => { clearTimeout(timer) }
+        }, [failure, paneVisible, busy, reconnecting, reader, autoAttempts])
+        useEffect(() => {
+            if (!failure || !paneVisible || !connection?.state) return
+            let prev = connection.state.getSnapshot()
+            return connection.state.subscribe(() => {
+                const next = connection.state.getSnapshot()
+                if (next === 'connected' && prev !== 'connected') {
+                    setAutoAttempts(0)
+                    setRetryError(undefined)
+                    const recovery = reader ? reader.refresh() : session?.loadOlder()
+                    void recovery?.catch(() => {})
+                }
+                prev = next
+            })
+        }, [failure, paneVisible, connection, reader, session])
         const detached = reading?.hasAfter ?? sourceWindow.hasMoreAfter
         const savedTarget = session?.resumeReadingTarget
         const resume = resumed?.session === session && resumed?.seq === savedTarget ? undefined : savedTarget
@@ -118,16 +171,25 @@ export function installSourceWindowNavigation(ctx: Context): () => void {
                 root.ownerDocument.removeEventListener('visibilitychange', schedule)
             }
         }, [ctx, pane, binding, session, reader, resume, failure])
-        if (!pane || (!detached && !failure && resume === undefined)) return null
-        if (failure) return <div className="hapi-source-latest hapi-history-page-error"
-            data-history-page-error role="status" aria-live="polite">
-            <span>{retryError ?? t('chat.loadError', { message: t('chat.loadOlder'), code: reading?.failure ?? 'history_page_failed' })}</span>
-            <button type="button" disabled={busy} onClick={() => {
-                setRetryError(undefined)
-                const recovery = reader ? reader.refresh() : session?.loadOlder()
-                void recovery?.catch((error: unknown) => { setRetryError(error instanceof Error ? error.message : String(error)) })
-            }}>{busy ? t('chat.loadingHistory') : t('chat.loadOlder')}</button>
-        </div>
+        const rawOffline = (reconnecting || sourceOffline) && !!reader
+        const offline = useDebouncedOffline(rawOffline)
+        if (!pane || (!detached && !failure && !offline && resume === undefined)) return null
+        if (failure || offline) {
+            const zh = ctx.locale.getSnapshot().active.startsWith('zh')
+            const defaultMsg = offline ? (zh ? '会话来源已断开连接。' : 'The conversation source is offline.')
+                : zh ? '暂时无法加载更早的消息，请稍后重试。' : 'Could not load earlier messages. Please try again.'
+            return <div className="hapi-source-latest hapi-history-page-error"
+                data-history-page-error role="status" aria-live="polite">
+                <span>{retryError ?? defaultMsg}</span>
+                <button type="button" disabled={busy} onClick={() => {
+                    if (retryingRef.current) return; retryingRef.current = true; setRetryError(undefined)
+                    try {
+                        const recovery = reader ? reader.refresh() : session?.loadOlder()
+                        if (!recovery) { retryingRef.current = false; return }
+                        void recovery.catch((error: unknown) => { if (mountedRef.current) setRetryError(userErrorText(error, zh ? 'zh' : 'en', defaultMsg, defaultMsg)) }).finally(() => { retryingRef.current = false })
+                    } catch (error: unknown) { retryingRef.current = false; if (mountedRef.current) setRetryError(userErrorText(error, zh ? 'zh' : 'en', defaultMsg, defaultMsg)) } }}>{busy ? t('chat.loadingHistory') : (zh ? offline ? '重试' : '重试加载' : 'Retry')}</button>
+            </div>
+        }
         return <div className="hapi-source-latest" ref={dock}>
             {resume !== undefined && <button type="button" disabled={busy} onClick={() => {
                 pane.locate({ kind: 'message', messageId: String(resume), origin: 'link' })

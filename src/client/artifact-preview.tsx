@@ -1,12 +1,13 @@
+import { userErrorText } from './error-policy.ts'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
-/** Source documents inside the official resource/tab/document lifecycle. */
+/** Documents inside the official resource/tab/document lifecycle. */
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import { CodeBlock, ImageLightbox, languageForPath } from '@deepseek-ai/dsh-client-ui-primitives'
+import { CodeBlock, ImageLightbox, languageForPath } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client'
-import type { PropsRenderSlots, PropsRuntime, SlotHookFactory, SlotMap } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRenderSlots, PropsRuntime, SlotHookFactory, SlotMap } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { UseSidebarRightTabInfo } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import { RemoteError } from '@deepseek-ai/dsh-typert-protocol'
 import { sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
@@ -18,8 +19,10 @@ import type { SourceFileClient } from './source-workspace-provider.ts'
 import { DocumentSelectionButton } from './document-selection.tsx'
 import { errorMessage } from './controller.ts'
 import { borrowArtifactBodies, DOCUMENT_PREFIX } from './artifact-bodies.ts'
+import { downloadSourceFile, formatDownloadProgress, type DownloadProgress } from './source-path-actions.tsx'
+import { extractVirtualLines, shouldUseLargeDocumentViewer, VirtualizedDocumentBody } from './source-large-document.tsx'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     interface ResourceProtocolMap { 'hhpi-document': WorkspaceResource }
     interface SlotMap { 'hapi.artifact.document': SlotMap['sidebar.right.tab.document'] }
 }
@@ -48,7 +51,7 @@ function ArtifactImage({ data, mimeType, name, language, visible }: { data: Uint
     useEffect(() => { if (!visible) setOpen(false) }, [visible])
     const zh = language.startsWith('zh')
     return url ? <div className="hapi-artifact-image"><button type="button" aria-label={zh ? '打开原始图片' : 'Open original image'} onClick={() => setOpen(true)}><img src={url} alt={name} draggable={false}/></button>
-        {open && visible && <ImageLightbox src={url} alt={name} onClose={close} labels={{ dialog: zh ? '源图片' : 'Source image', close: zh ? '关闭' : 'Close' }}/>}</div> : null
+        {open && visible && <ImageLightbox src={url} alt={name} onClose={close} labels={{ dialog: zh ? '图片' : 'Image', close: zh ? '关闭' : 'Close' }}/>}</div> : null
 }
 
 /** Metadata and bytes share the captured account/source authority of this tab occurrence. */
@@ -58,6 +61,7 @@ export function ArtifactContent(props: ArtifactBodyProps & { ctx: Context; clien
     const [revision, setRevision] = useState(0), [loaded, setLoaded] = useState<LoadedWorkspaceArtifact | null>(null)
     const [presentation, setPresentation] = useState<ArtifactPresentation | null>(null), [error, setError] = useState<string | null>(null)
     const [loading, setLoading] = useState(true), [downloading, setDownloading] = useState(false)
+    const [downloadProgress, setDownloadProgress] = useState<DownloadProgress | null>(null)
     const download = useRef<AbortController | null>(null), scrollport = useRef<HTMLElement | null>(null)
     const definitions = useSyncExternalStore(ctx.documentPreviews.subscribe, ctx.documentPreviews.getSnapshot)
     const choice = tab.navigation.params && 'viewer' in tab.navigation.params ? tab.navigation.params.viewer : undefined
@@ -68,7 +72,7 @@ export function ArtifactContent(props: ArtifactBodyProps & { ctx: Context; clien
     useEffect(() => tab.actions.bindCommands({ refresh }), [tab.actions, refresh])
     useEffect(() => {
         const controller = new AbortController(), signal = AbortSignal.any([controller.signal, tab.signal])
-        setLoading(true); setLoaded(null); setPresentation(null); setError(null); setDownloading(false)
+        setLoading(true); setLoaded(null); setPresentation(null); setError(null); setDownloading(false); setDownloadProgress(null)
         void loadWorkspaceArtifact(client, resource, signal).then(value => { if (!signal.aborted) setLoaded(value) }, failure => { if (!signal.aborted) { setError(errorMessage(failure)); setLoading(false) } })
         return () => { controller.abort(); download.current?.abort(); download.current = null }
     }, [address, revision, client, tab.signal])
@@ -96,16 +100,37 @@ export function ArtifactContent(props: ArtifactBodyProps & { ctx: Context; clien
     void definitions
     const downloadOriginal = async (): Promise<void> => {
         if (!loaded || download.current) return
-        const controller = new AbortController(); download.current = controller; setDownloading(true)
+        const controller = new AbortController(); download.current = controller; setDownloading(true); setError(null); setDownloadProgress({ loaded: 0, total: loaded.metadata.bytes, phase: 'connecting' })
         const signal = AbortSignal.any([controller.signal, tab.signal])
         try {
-            const bytes = await readWorkspaceArtifactBytes(loaded, signal)
-            signal.throwIfAborted()
-            const url = URL.createObjectURL(new Blob([bytes], { type: loaded.metadata.mimeType })), link = document.createElement('a')
-            link.href = url; link.download = loaded.metadata.fileName; link.click()
-            setTimeout(() => URL.revokeObjectURL(url), 30_000)
+            if (resource.document.kind === 'file') {
+                const result = await downloadSourceFile(client, props.sessionId, resource.document.path, signal, next => {
+                    if (!signal.aborted) setDownloadProgress(next)
+                })
+                signal.throwIfAborted()
+                const link = document.createElement('a')
+                if (result.nativeUrl) {
+                    link.href = result.nativeUrl; link.download = result.fileName; link.rel = 'noopener'; link.click()
+                } else if (result.blob) {
+                    const url = URL.createObjectURL(result.blob)
+                    link.href = url; link.download = loaded.metadata.fileName || result.fileName; link.click()
+                    setTimeout(() => URL.revokeObjectURL(url), 30_000)
+                }
+            } else {
+                const bytes = await readWorkspaceArtifactBytes(loaded, signal)
+                signal.throwIfAborted()
+                const url = URL.createObjectURL(new Blob([bytes], { type: loaded.metadata.mimeType })), link = document.createElement('a')
+                link.href = url; link.download = loaded.metadata.fileName; link.click()
+                setTimeout(() => URL.revokeObjectURL(url), 30_000)
+            }
         } catch (failure) { if (!signal.aborted) setError(errorMessage(failure)) }
-        finally { if (download.current === controller) { download.current = null; if (!signal.aborted) setDownloading(false) } }
+        finally { if (download.current === controller) { download.current = null; if (!signal.aborted) { setDownloading(false); setDownloadProgress(null) } } }
+    }
+    const cancelDownload = (): void => {
+        download.current?.abort()
+        download.current = null
+        setDownloading(false)
+        setDownloadProgress(null)
     }
     const choose = (next: { viewer?: ArtifactViewer; wrap?: boolean }): void => ctx.sidebarRight.tabDomain.navigate(props.sessionId, tab.id,
         { address, params: { ...(choice ? { viewer: choice } : {}), wrap, ...next } })
@@ -117,28 +142,36 @@ export function ArtifactContent(props: ArtifactBodyProps & { ctx: Context; clien
         if (presentation.viewer === 'markdown' && content.kind === 'text') return <div className="hapi-source-markdown" data-document-markdown><SourceMarkdown text={content.text} complete={content.eof}
             context={loaded.context} fileDrag={ctx.fileDrag.actions} {...(resource.document.kind === 'file' ? { documentPath: resource.document.path } : {})} language={language}
             openFile={(path, line) => tab.actions.openResource(sessionFileAddress(props.sessionId, path), line === undefined ? {} : { params: { line } })}/></div>
-        if (presentation.viewer === 'code' && content.kind === 'text') return <CodeBlock className="hapi-artifact-code" code={content.text} lang={languageForPath(loaded.metadata.fileName)} streaming={false}
-            lineNumbers wrap={wrap} copyLabel={labels.code.copyLabel} copiedLabel={labels.code.copiedLabel} toolbarLabels={labels.code.toolbarLabels}/>
+        if (presentation.viewer === 'code' && content.kind === 'text') {
+            const stats = extractVirtualLines(content)
+            const pathHint = resource.document.kind === 'file' ? resource.document.path : loaded.metadata.fileName
+            if (shouldUseLargeDocumentViewer({ charCount: stats.charCount, maxLineLength: stats.maxLineLength, lineCount: stats.lines.length }, pathHint, 'code')) {
+                return <VirtualizedDocumentBody stats={stats} wrap={wrap} language={language} mode="code"/>
+            }
+            return <CodeBlock className="hapi-artifact-code" code={content.text} lang={languageForPath(loaded.metadata.fileName)} streaming={false}
+                lineNumbers wrap={wrap} copyLabel={labels.code.copyLabel} copiedLabel={labels.code.copiedLabel} toolbarLabels={labels.code.toolbarLabels}/>
+        }
         if (presentation.viewer === 'image' && content.kind === 'bytes') return <ArtifactImage data={content.data} mimeType={loaded.metadata.mimeType} name={loaded.metadata.fileName} language={language} visible={tab.visible}/>
         return props.renderSlot('hapi.artifact.document', { content, resourceAddress: address, wrap,
             addResource: item => ctx.resources.pin(item, tab.signal), setResources: resources => { for (const item of resources) ctx.resources.pin(item, tab.signal) },
             scrollportRef: element => { scrollport.current = element },
         }, { entryKey: `${DOCUMENT_PREFIX}${presentation.viewer}`, hookContext: props.useTabInfo,
-            fallback: <p role="alert" className="hapi-artifact-status">{zh ? '此官方文档插件尚未加载；可以下载源文件。' : 'This official document plugin is unavailable. The original document can still be downloaded.'}</p>,
+            fallback: <p role="alert" className="hapi-artifact-status">{zh ? '文档暂时无法预览，可以下载原文件。' : 'The preview is unavailable. You can download the original document.'}</p>,
         })
     }
     return <section className="hapi-artifact" data-hhpi-document-source={resource.target.sessionId}>
         <header className="hapi-artifact-toolbar">{loaded && <DocumentSelectionButton ctx={ctx} sessionId={props.sessionId} owner={loaded.context.owner}
             path={resource.document.kind === 'file' ? resource.document.path : `${resource.document.kind}:${resource.document.id}`} version={loaded.metadata.version} zh={zh}/>}
-            <strong title={loaded?.metadata.fileName}>{loaded?.metadata.fileName ?? (zh ? '源文档' : 'Source document')}</strong>
+            <strong title={loaded?.metadata.fileName}>{loaded?.metadata.fileName ?? (zh ? '文档' : 'Document')}</strong>
             {choices.length > 1 && <select aria-label={zh ? '文档显示方式' : 'Document viewer'} value={viewer} onChange={event => choose({ viewer: event.currentTarget.value as ArtifactViewer })}>{choices.map(value => <option key={value} value={value}>{viewerName(value)}</option>)}</select>}
             {(viewer === 'code' || viewer === 'text') && <label><input type="checkbox" checked={wrap} onChange={event => choose({ wrap: event.currentTarget.checked })}/>{zh ? '换行' : 'Wrap'}</label>}
             <button type="button" onClick={refresh} disabled={loading}>{zh ? '重新读取' : 'Reload'}</button>
-            <button type="button" disabled={!loaded || downloading} onClick={() => { void downloadOriginal() }}>{downloading ? zh ? '正在下载…' : 'Downloading…' : zh ? '下载原件' : 'Download original'}</button>
+            <button type="button" disabled={!loaded || downloading} onClick={() => { void downloadOriginal() }}>{downloading ? (downloadProgress ? formatDownloadProgress(downloadProgress, zh) : (zh ? '正在下载…' : 'Downloading…')) : (zh ? '下载原件' : 'Download original')}</button>
+            {downloading && <button type="button" onClick={cancelDownload}>{zh ? '取消' : 'Cancel'}</button>}
         </header>
-        {viewer === 'html' && <div className="hapi-artifact-source">{zh ? '官方 HTML 静态预览。' : 'Official static HTML preview.'}</div>}
-        <div className="hapi-artifact-content">{error && <p role="alert" className="hapi-artifact-status">{error}</p>}
-            {loading ? <p role="status" className="hapi-artifact-status">{zh ? '正在读取源文档…' : 'Loading source document…'}</p> : !viewer && loaded ? <p className="hapi-artifact-status">{zh ? '此文件没有可用的文档预览器；可下载原始文件。' : 'No document preview is available for this file. Download the original file.'}</p> : body()}
+        {viewer === 'html' && <div className="hapi-artifact-source">{zh ? 'HTML 预览。' : 'HTML preview.'}</div>}
+        <div className="hapi-artifact-content">{error && <p role="alert" className="hapi-artifact-status">{userErrorText(error, language)}</p>}
+            {loading ? <p role="status" className="hapi-artifact-status">{zh ? '正在读取文档…' : 'Loading document…'}</p> : !viewer && loaded ? <p className="hapi-artifact-status">{zh ? '此文件没有可用的文档预览器；可下载原始文件。' : 'No document preview is available for this file. Download the original file.'}</p> : body()}
         </div>
     </section>
 }
@@ -155,12 +188,12 @@ export function installArtifactPreview(ctx: Context, client: SourceFileClient): 
         } }))
         disposers.push(child.sidebarRightTabs.register({ id: ARTIFACT_TAB_ID, kind: ARTIFACT_TAB_KIND, keepMounted: true,
             patterns: [`dsh-resource://${WORKSPACE_DOCUMENT_PROTOCOL}/[\\s\\S]+`], priority: 'fallback',
-            canOpen: address => parseWorkspaceDocumentAddress(address) !== null, title: () => child.locale.getSnapshot().active.startsWith('zh') ? '源文档' : 'Source document',
+            canOpen: address => parseWorkspaceDocumentAddress(address) !== null, title: () => child.locale.getSnapshot().active.startsWith('zh') ? '文档' : 'Document',
         }))
         const Body = (props: ArtifactBodyProps) => {
             const { tab } = props.useTabInfo(), state = props.useResource<'hhpi-document'>(tab.contentId), resource = state.value
             const language = useSyncExternalStore(listener => child.locale.subscribe(listener), () => child.locale.getSnapshot().active)
-            if (!resource) return <p className="hapi-artifact-status" role={state.status === 'failed' ? 'alert' : 'status'}>{state.failure?.message ?? (language.startsWith('zh') ? '正在解析源文档…' : 'Resolving source document…')}</p>
+            if (!resource) return <p className="hapi-artifact-status" role={state.status === 'failed' ? 'alert' : 'status'}>{state.failure ? userErrorText(state.failure, language, '无法打开文档，请重试。', 'Could not open the document. Try again.') : language.startsWith('zh') ? '正在打开文档…' : 'Opening document…'}</p>
             const hostId = child.get('sourceWorkspaceTransport')?.hostId ?? 'local'
             if (resource.target.sessionId !== props.sessionId || resource.target.hostId !== hostId) return <p role="alert" className="hapi-artifact-status">{language.startsWith('zh') ? '无法打开该文档：所属会话与当前窗格不一致。' : 'This document belongs to a different session. Open it in that session.'}</p>
             return <ArtifactContent key={tab.contentId} {...props} ctx={child} client={client} resource={resource} language={language}/>

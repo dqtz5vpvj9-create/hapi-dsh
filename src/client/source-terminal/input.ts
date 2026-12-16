@@ -90,6 +90,7 @@ export class TerminalInputControls {
         if (original.state.getSnapshot().render?.revision === revision) this.acknowledgedRevision = revision
         original.acknowledge(revision)
       }, resize: (cols, rows) => original.resize(cols, rows),
+      handBack: confirmed => original.handBack(confirmed),
       rename: title => original.rename(title), close: () => original.close(), dispose: () => original.dispose(),
       write: data => this.type(data),
     }
@@ -123,7 +124,10 @@ export class TerminalInputControls {
   paste(text: string): boolean {
     if (!this.writable || !text) return false
     const normalized = text.replace(/\r?\n/g, '\r')
-    const accepted = this.write(this.modes.bracketedPaste ? `\x1b[200~${normalized}\x1b[201~` : normalized)
+    const payload = this.modes.bracketedPaste
+      ? `\x1b[200~${normalized.replace(/\x1b\[20[01]~|\x9b20[01]~/g, '')}\x1b[201~`
+      : normalized
+    const accepted = this.write(payload)
     if (accepted) this.clear()
     return accepted
   }
@@ -146,7 +150,9 @@ export class TerminalInputControls {
   }
   private observe(state: TerminalViewState): void {
     const render = state.render
-    if (render && render.revision > this.outputRevision) {
+    const restarted = render?.frame.type === 'snapshot' && render.revision < this.outputRevision
+    if (render && (render.revision > this.outputRevision || restarted)) {
+      if (restarted) this.acknowledgedRevision = 0
       this.outputRevision = render.revision
       if (render.frame.type === 'snapshot') { this.modes.reset(); this.modes.feed(render.frame.screen) }
       else this.modes.feed(render.frame.data)

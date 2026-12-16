@@ -1,5 +1,5 @@
 /** Adapt the public TerminalBodyInjected theme hook; never the terminal engine. */
-import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { WorkspaceUiPreferences } from '../ui-preferences.ts'
 import { readAppearance } from './preferences.ts'

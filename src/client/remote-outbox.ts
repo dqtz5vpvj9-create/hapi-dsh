@@ -1,15 +1,17 @@
 /** Clicked text submissions belong to the account/Host, not to a mounted Pane. */
 import { RemoteOperationLedger, type OperationTransactions } from './remote-operation-ledger.ts'
+import { sweepOrphanedPaneLocalStorage } from './runtime-store.ts'
 import { operationSchema } from '../hhpi-api.ts'
 import type { SourceEntry, SourcePage, SourceOperation, SourceReceipt, SourceSession } from '../remote/protocol.ts'
 import { operationRefusal } from '../shared/source-operation-policy.ts'
 import { sourceIsOffline } from '../shared/source-connectivity.ts'
-import { onSourceStorageClear, type SourceStorage } from './remote-storage.ts'
+import { onSourceStorageClear, writeWithOptionalCacheReclaim, type SourceStorage } from './remote-storage.ts'
 import { SOURCE_IMAGE_BASE64_LIMIT, SOURCE_IMAGE_COUNT_LIMIT } from '../shared/source-image-limits.ts'
 
 export type DeliveryState = 'queued' | 'sending' | 'confirming' | 'accepted' | 'rejected' | 'owner-accepted'
 export interface SourceDelivery {
   readonly operation: Readonly<SourceOperation>
+  readonly volatile?: true
   readonly createdAt: number
   readonly state: DeliveryState
   readonly message: string
@@ -87,8 +89,6 @@ export class RemoteOutbox {
   private readonly entries = new Map<string, StoredDelivery>()
   private stopRevocation: (() => void) | undefined
   private readonly heads = new Map<string, SourceHead>()
-  private readonly anonymousUser = new Map<string, SourceHead>()
-  private readonly matched = new Set<string>()
   private readonly sessions = new Map<string, SourceSession>()
   private readonly sourceRevocations = new Map<string, number>()
   private readonly listeners = new Map<string, Set<() => void>>()
@@ -98,13 +98,15 @@ export class RemoteOutbox {
   private readonly ownerChecks = new Map<string, Promise<void>>()
   private readonly staged = new Set<string>()
   private readonly stopWake: () => void
+  private submissionScope = new AbortController()
   private generation = 0
   private ready = false
   private disposed = false
   private restoring: Promise<void> | undefined
   private restoreFailure: unknown
   private storageRevision = 0
-  private imageAdmissions: Promise<unknown> = Promise.resolve()
+  private ledgerScanFailed = false
+  private admissions: Promise<unknown> = Promise.resolve()
   private timer: ReturnType<typeof setTimeout> | undefined
 
   constructor(private readonly send: (operation: SourceOperation) => Promise<SourceReceipt>,
@@ -113,7 +115,7 @@ export class RemoteOutbox {
     private readonly createLedger: (access: SourceStorage) => OperationTransactions = access => new RemoteOperationLedger(access)) {
     const wake = (): void => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      if (this.restoreFailure) this.restoreStorage()
+      if (this.access && (this.restoreFailure || this.ledgerScanFailed)) this.restoreStorage()
       for (const [id, entry] of this.entries) if (entry.retryAt !== Infinity && (entry.state === 'confirming' || entry.state === 'queued' || entry.state === 'accepted')) this.entries.set(id, Object.freeze({ ...entry, retryAt: 0 }))
       this.publish(); this.kick()
     }
@@ -134,8 +136,11 @@ export class RemoteOutbox {
   }
 
   setStorage(access: SourceStorage | undefined): void {
+    if (this.disposed) return
     if (access?.scope === this.access?.scope && access?.storage === this.access?.storage) return
-    this.heads.clear(); this.anonymousUser.clear(); this.matched.clear()
+    this.heads.clear()
+    this.submissionScope.abort(); this.submissionScope = new AbortController()
+    this.admissions = Promise.resolve()
     ++this.generation; this.ready = false; this.sending.clear()
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined; this.entries.clear(); this.staged.clear(); this.sessions.clear(); this.access = access; this.ledger = access ? this.createLedger(access) : undefined
@@ -148,11 +153,9 @@ export class RemoteOutbox {
 
   private restoreStorage(initial = false): void {
     const access = this.access!, ledger = this.ledger!, generation = this.generation, revision = ++this.storageRevision
+    const revocations = new Map(this.sourceRevocations)
     const current = new Map<string, StoredDelivery>(), loads: Promise<void>[] = [], prefix = prefixOf(access.scope)
-    const mirror = (id: string, value: string | null): void => {
-      const key = `${prefix}${encodeURIComponent(id)}`
-      if (value === null) access.storage.removeItem(key); else access.storage.setItem(key, journalValue(value))
-    }
+    const mirror = (id: string, value: string | null) => this.mirror(access, id, value)
     const accept = (entry: StoredDelivery): void => {
       if (initial && entry.state === 'sending') entry = Object.freeze({ ...entry, state: 'confirming', retryAt: 0 })
       current.set(entry.operation.operationId, entry)
@@ -175,11 +178,23 @@ export class RemoteOutbox {
           }))
         }
       }
-    } catch (error) { this.restoreFailure = error; return }
+    } catch (error) {
+      if (!(error instanceof DOMException && error.name === 'SecurityError')) { this.restoreFailure = error; return }
+    }
+    // A committed operation may have no journal key, or an older mirror from before quota exhaustion.
+    const restoreUnmirrored = (values: readonly string[]) => {
+      for (const value of values) { const entry = decode(value); if (entry) accept(entry) }
+    }
+    const missing = ledger.unmirrored?.()
+    let scanFailed = false
+    if (missing instanceof Promise) loads.push(missing.then(restoreUnmirrored, () => { scanFailed = true }))
+    else if (missing) restoreUnmirrored(missing)
     const apply = (): void => {
       if (this.disposed || generation !== this.generation || revision !== this.storageRevision) return
-      for (const id of this.entries.keys()) if (!current.has(id)) { this.entries.delete(id); this.staged.delete(id) }
+      this.ledgerScanFailed = scanFailed
+      for (const id of this.entries.keys()) if (!scanFailed && !current.has(id) && !this.entries.get(id)?.volatile) { this.entries.delete(id); this.staged.delete(id) }
       for (const [id, entry] of current) {
+        if (revocations.get(entry.operation.sessionId) !== this.sourceRevocations.get(entry.operation.sessionId)) continue
         if (entry.operation.kind !== 'send' && entry.attempts === 0 && !this.entries.has(id)) this.staged.add(id)
         this.entries.set(id, entry)
       }
@@ -243,96 +258,141 @@ export class RemoteOutbox {
   }
 
   /** Must finish before the official input commits its draft. No network work occurs here. */
-  enqueue(operation: SourceOperation): SourceDelivery {
-    if (this.disposed || !this.access) throw new Error('This message could not be saved on this device. Your draft has been kept.')
-    if (this.restoring || this.restoreFailure) throw new Error('Saved image messages are still being restored. Your draft has been kept.')
+  enqueue(operation: SourceOperation): SourceDelivery | Promise<SourceDelivery> {
+    if (this.restoring) {
+      const generation = this.generation
+      return this.restoring.then(() => {
+        if (generation !== this.generation) throw new Error('The source account changed. Your draft has been kept.')
+        return this.enqueue(operation)
+      })
+    }
+    return this.tryEnqueue(operation) ?? this.admitTransactional(operation)
+  }
+  /** Synchronous composer acceptance requires a successful mirror. On quota the prompt awaits admit(). */
+  tryEnqueue(operation: SourceOperation): SourceDelivery | undefined {
+    if (this.disposed) throw new Error('This message could not be saved on this device. Your draft has been kept.')
+    if (this.restoreFailure) throw new Error('Saved image messages are still being restored. Your draft has been kept.')
     if (operation.images?.length) throw new Error('Image messages require transactional admission.')
     assertOperation(operation)
     if (['send', 'steer'].includes(operation.kind) && !operation.text?.trim() && !operation.files?.length) throw new Error('Add text or an attachment before sending. Your draft has been kept.')
+    if (this.restoring) return undefined
     const existing = this.entries.get(operation.operationId)
     if (existing) {
       if (fingerprint(existing.operation) !== fingerprint(operation)) throw new Error('An operation ID was reused with different arguments.')
       return existing
     }
-    const createdAt = Math.max(Date.now(), ...[...this.entries.values()].map(entry => entry.createdAt + 1))
-    const entry: StoredDelivery = Object.freeze({ version: 1, operation: Object.freeze({ ...operation }), baseline: this.heads.get(operation.sessionId), createdAt,
-      state: 'queued', message: 'Saved on this device. Waiting to send.', attempts: 0, retryAt: 0 })
-    const serialized = JSON.stringify(entry)
-    const active = [...this.entries.values()].filter(value => value.state !== 'owner-accepted')
-    const bytes = active.reduce((size, value) => size + (value.operation.images?.length ? imageReference(value) : JSON.stringify(value)).length * 2, serialized.length * 2)
-    if (active.length >= MAX_ENTRIES || bytes > MAX_BYTES) throw new Error('The saved-message queue is full. Your draft has been kept.')
-    try { this.persist(operation.operationId, serialized) }
-    catch { throw new Error('This message could not be saved on this device. Your draft has been kept.') }
+    let entry = this.newEntry(operation)
+    if (this.access) {
+      try { this.persist(operation.operationId, JSON.stringify(entry)) }
+      catch { if (this.ledger) return undefined; entry = this.volatileAdmission(entry) }
+    } else entry = this.volatileAdmission(entry)
     this.entries.set(operation.operationId, entry); this.staged.add(operation.operationId); this.publish()
     return entry
   }
 
+  private newEntry(operation: SourceOperation): StoredDelivery {
+    const createdAt = Math.max(Date.now(), ...[...this.entries.values()].map(entry => entry.createdAt + 1))
+    const entry: StoredDelivery = Object.freeze({ version: 1, operation: Object.freeze({ ...operation }), baseline: this.heads.get(operation.sessionId), createdAt,
+      state: 'queued', message: 'Saved on this device. Waiting to send.', attempts: 0, retryAt: 0 })
+    const active = [...this.entries.values()].filter(value => value.state !== 'owner-accepted')
+    const journalBytes = (value: StoredDelivery) => 2 * (value.operation.images?.length ? imageReference(value) : JSON.stringify(value)).length
+    const bytes = active.reduce((size, value) => size + journalBytes(value), journalBytes(entry))
+    if (active.length >= MAX_ENTRIES || bytes > MAX_BYTES) throw new Error('The saved-message queue is full. Your draft has been kept.')
+    return entry
+  }
+  private canDispatchImmediately(operation: SourceOperation): boolean {
+    const session = this.sessions.get(operation.sessionId)
+    const hasPendingInSession = this.snapshots.get(operation.sessionId)?.some(value => value.state !== 'rejected' && value.state !== 'owner-accepted') ?? false
+    return !this.disposed && this.ready && !hasPendingInSession && !!session && !sourceIsOffline(session)
+      && (typeof navigator === 'undefined' || navigator.onLine !== false) && !operationRefusal(session, operation)
+  }
+  private volatileAdmission(entry: StoredDelivery): StoredDelivery {
+    if (!this.canDispatchImmediately(entry.operation)) throw new Error('This message could not be saved while offline. Your draft has been kept.')
+    return Object.freeze({ ...entry, volatile: true, message: 'Waiting to send.' })
+  }
+
   /** Image serialization is already asynchronous in the official composer.
-   * Finish the existing IndexedDB transaction before accepting its draft. */
+   * Wait for the account ledger commit before accepting a draft with no durable mirror. */
   async admit(operation: SourceOperation): Promise<SourceDelivery> {
-    if (!operation.images?.length) return this.enqueue(operation)
+    return operation.images?.length ? this.admitTransactional(operation) : this.enqueue(operation)
+  }
+  private async admitTransactional(operation: SourceOperation): Promise<SourceDelivery> {
     const generation = this.generation, access = this.access, ledger = this.ledger
     const sourceRevocation = this.sourceRevocations.get(operation.sessionId)
-    const work = this.imageAdmissions.then(async () => {
+    const work = this.admissions.then(async () => {
       await this.restoring
-      if (this.disposed || !access || !ledger || generation !== this.generation || sourceRevocation !== this.sourceRevocations.get(operation.sessionId) || this.restoreFailure) throw new Error('The image message could not be saved on this device. Your draft has been kept.')
+      if (this.disposed || !access || !ledger || generation !== this.generation || sourceRevocation !== this.sourceRevocations.get(operation.sessionId) || this.restoreFailure) throw new Error('This message could not be saved on this device. Your draft has been kept.')
       assertOperation(operation)
       const existing = this.entries.get(operation.operationId)
       if (existing) {
         if (fingerprint(existing.operation) !== fingerprint(operation)) throw new Error('An operation ID was reused with different arguments.')
         return existing
       }
-      const key = this.key(operation.operationId)
-      let entry: StoredDelivery
+      let entry = this.newEntry(operation)
+      let invalid: unknown
       const saved = await ledger.transition(operation.operationId, (value, terminal) => {
-        if (this.disposed || generation !== this.generation || sourceRevocation !== this.sourceRevocations.get(operation.sessionId)) throw new Error('The source was released before this image was saved. Your draft has been kept.')
-        if (terminal) throw new Error('This image submission has already been retired.')
-        const canonical = decode(value)
-        if (canonical) {
-          if (fingerprint(canonical.operation) !== fingerprint(operation)) throw new Error('An operation ID was reused with different arguments.')
-          entry = canonical
-        } else entry = Object.freeze({ version: 1, operation: Object.freeze({ ...operation }), baseline: this.heads.get(operation.sessionId),
-          createdAt: Math.max(Date.now(), ...[...this.entries.values()].map(value => value.createdAt + 1)),
-          state: 'queued', message: 'Saved on this device. Waiting to send.', attempts: 0, retryAt: 0 })
-        const active = [...this.entries.values()].filter(value => value.state !== 'owner-accepted')
-        const bytes = active.reduce((size, value) => size + (value.operation.images?.length ? imageReference(value) : JSON.stringify(value)).length * 2, imageReference(entry).length * 2)
-        if (active.length >= MAX_ENTRIES || bytes > MAX_BYTES) throw new Error('The saved-message queue is full. Your draft has been kept.')
+        try {
+          if (this.disposed || generation !== this.generation || sourceRevocation !== this.sourceRevocations.get(operation.sessionId)) throw new Error('The source was released before this message was saved. Your draft has been kept.')
+          if (terminal) throw new Error('This submission has already been retired.')
+          const canonical = decode(value)
+          if (canonical) {
+            if (fingerprint(canonical.operation) !== fingerprint(operation)) throw new Error('An operation ID was reused with different arguments.')
+            entry = canonical
+          }
+          return JSON.stringify(entry)
+        } catch (error) { invalid = error; throw error }
+      }, value => this.mirror(access, operation.operationId, value)).catch(error => {
+        if (invalid || operation.images?.length || entry.attempts !== 0 || this.disposed || generation !== this.generation
+          || sourceRevocation !== this.sourceRevocations.get(operation.sessionId)) throw error
+        entry = this.volatileAdmission(entry)
         return JSON.stringify(entry)
-      }, value => { if (value === null) access.storage.removeItem(key); else this.persistImageJournal(access, key, value) })
+      })
       // A concurrent storage event may have read its snapshot before admission.
       // Apply that snapshot first, then publish this newly committed operation.
       await this.restoring
       if (this.disposed || generation !== this.generation || sourceRevocation !== this.sourceRevocations.get(operation.sessionId)) {
-        await ledger.transition(operation.operationId, () => null, () => access.storage.removeItem(key))
-        throw new Error('The source account changed before this image was accepted. Your draft has been kept.')
+        await ledger.transition(operation.operationId, () => null, value => this.mirror(access, operation.operationId, value))
+        throw new Error('The source account changed before this message was accepted. Your draft has been kept.')
       }
       if (!saved) throw new Error('The image message could not be saved. Your draft has been kept.')
-      this.entries.set(operation.operationId, entry!); this.staged.add(operation.operationId); this.publish()
-      return entry!
+      this.entries.set(operation.operationId, entry); this.staged.add(operation.operationId); this.publish()
+      return entry
     })
-    this.imageAdmissions = work.catch(() => {})
+    this.admissions = work.catch(() => {})
     return work
   }
   /** Explicit operations share the same durable evidence as queued text. */
   async submit(operation: SourceOperation): Promise<SourceReceipt> {
-    await this.admit(operation)
-    const saved = this.get(operation.operationId)
-    if (saved?.receipt && saved.receipt.status !== 'indeterminate' && saved.receipt.retryable !== true) return Promise.resolve(saved.receipt)
-    return new Promise((resolve, reject) => {
-      const view = this.view(operation.sessionId)
-      const check = (): void => {
-        const entry = this.get(operation.operationId)
-        if (entry && fingerprint(entry.operation) !== fingerprint(operation)) { stop(); reject(new Error('The original operation identity already belongs to different arguments.')); return }
-        if (entry?.receipt) { stop(); resolve(entry.receipt) }
-        else if (!entry) { stop(); reject(new Error('The saved operation is no longer available.')) }
-        else if (entry.state === 'confirming' || entry.operation.kind !== 'send' && entry.state === 'queued' && this.staged.has(entry.operation.operationId)) {
-          stop(); resolve({ operationId: operation.operationId, sessionId: operation.sessionId,
-            status: 'indeterminate', message: entry.message })
+    const signal = this.submissionScope.signal
+    signal.throwIfAborted()
+    let unsubscribe: (() => void) | undefined
+    const closed = Promise.withResolvers<never>()
+    const abort = () => closed.reject(signal.reason)
+    signal.addEventListener('abort', abort, { once: true })
+    try {
+      await Promise.race([this.admit(operation), closed.promise])
+      signal.throwIfAborted()
+      const saved = this.get(operation.operationId)
+      if (saved?.receipt && saved.receipt.status !== 'indeterminate' && saved.receipt.retryable !== true) return Promise.resolve(saved.receipt)
+      const receipt = new Promise<SourceReceipt>((resolve, reject) => {
+        const view = this.view(operation.sessionId)
+        const check = (): void => {
+          const entry = this.get(operation.operationId)
+          if (entry && fingerprint(entry.operation) !== fingerprint(operation)) { reject(new Error('The original operation identity already belongs to different arguments.')); return }
+          if (entry?.receipt) { resolve(entry.receipt) }
+          else if (!entry) { reject(new Error('The saved operation is no longer available.')) }
+          else if (entry.state === 'confirming' || entry.operation.kind !== 'send' && entry.state === 'queued' && this.staged.has(entry.operation.operationId)) {
+            resolve({ operationId: operation.operationId, sessionId: operation.sessionId,
+              status: 'indeterminate', message: entry.message })
+          }
         }
-      }
-      const stop = view.subscribe(check)
-      this.start(operation.operationId); check()
-    })
+        unsubscribe = view.subscribe(check)
+        this.start(operation.operationId); check()
+      })
+      return await Promise.race([receipt, closed.promise])
+    } finally {
+      unsubscribe?.(); signal.removeEventListener('abort', abort)
+    }
   }
   start(operationId: string): void {
     if (!this.entries.has(operationId)) throw new Error('The saved submission is no longer available.')
@@ -349,10 +409,12 @@ export class RemoteOutbox {
   }
   /** Explicitly abandoning preparation may only remove work that has never left this device. */
   abandon(operationId: string): void {
+    if (this.disposed) return
     const entry = this.entries.get(operationId)
-    if (entry?.state === 'queued' && entry.attempts === 0) this.retireConditional(entry, value => value.attempts === 0)
+    if (entry?.state === 'queued' && entry.attempts === 0) void this.retireConditional(entry, value => value.attempts === 0)
   }
   async discard(operationId: string, forResend = false): Promise<boolean> {
+    if (this.disposed) return false
     const entry = this.entries.get(operationId)
     if (!entry) return false
     const eligible = (value: StoredDelivery): boolean => value.state === 'confirming' || value.state === 'rejected'
@@ -360,66 +422,45 @@ export class RemoteOutbox {
         || value.state === 'queued' && value.operation.kind !== 'send' && value.attempts === 0)
     return eligible(entry) && this.retireConditional(entry, eligible)
   }
-  /** Only accepted source history is evidence that the transcript owns this echo. */
+  /** Only deterministic operation receipts or exact source.rpcId echoes retire pending deliveries. */
   observe(owner: string | SourceSession, entries: readonly SourceEntry[], epoch?: string, head?: number | null): void {
     const sessionId = typeof owner === 'string' ? owner : owner.id
-    const session = typeof owner === 'string' ? this.sessions.get(owner) : owner
     const baseline = this.heads.get(sessionId)
     let highest = head === null ? -1 : head ?? (baseline?.epoch === epoch ? baseline?.seq : undefined)
-    const anonymousTranscript = session && !session.codex && session.engine !== 'codex'
-    let newestEventTime = -Infinity
     for (const { event } of entries) {
-      if (event.time > newestEventTime) newestEventTime = event.time
       if (highest !== undefined) highest = Math.max(highest, event.seq)
       if (event.type !== 'user/message') continue
       const source = event.data.source as { rpcId?: string }
       if (typeof source?.rpcId === 'string') {
         const entry = this.entries.get(source.rpcId)
         if (entry?.operation.sessionId === sessionId) this.remove(source.rpcId, true)
-        continue
       }
-      if (!anonymousTranscript) continue
-      const prior = this.anonymousUser.get(sessionId)
-      if (prior && prior.epoch === (epoch ?? '') && prior.seq >= event.seq) continue
-      const candidates = [...this.entries.values()].filter(entry => entry.operation.sessionId === sessionId
-        && entry.attempts > 0 && entry.state !== 'rejected' && ['send', 'steer'].includes(entry.operation.kind)
-        && !this.matched.has(entry.operation.operationId)
-        && (entry.baseline && entry.baseline.epoch === epoch ? event.seq > entry.baseline.seq : event.time >= entry.createdAt))
-      const text = event.data.content.flatMap(part => part.type === 'text' ? [part.text] : []).join('\n')
-      const matching = candidates.find(entry => entry.operation.text === text) ?? candidates.find(entry => entry.state === 'accepted' || entry.state === 'owner-accepted')
-      if (!matching) continue
-      this.anonymousUser.set(sessionId, { epoch: epoch ?? '', seq: event.seq })
-      this.matched.add(matching.operation.operationId)
-      this.retireAnonymous(matching.operation.operationId)
     }
     if (epoch && highest !== undefined) this.heads.set(sessionId, { epoch, seq: highest })
-    if (anonymousTranscript && highest !== undefined && highest >= 0) {
-      const cutoff = Date.now() - 15 * 60_000
-      for (const entry of this.entries.values()) {
-        const { sessionId: target, operationId } = entry.operation
-        if (target !== sessionId || entry.state !== 'confirming' || entry.receipt?.status !== 'indeterminate'
-          || entry.createdAt >= cutoff || this.matched.has(operationId)) continue
-        const superseded = entry.baseline && entry.baseline.epoch === epoch
-          ? highest > entry.baseline.seq : newestEventTime > entry.createdAt + 60_000
-        if (superseded) this.remove(operationId, false)
-      }
-    }
+    this.settleAcceptedHistory(sessionId)
     this.kick()
   }
-  private retireAnonymous(operationId: string): void {
-    const entry = this.entries.get(operationId)
-    if (entry && this.matched.has(operationId) && ['accepted', 'owner-accepted', 'confirming'].includes(entry.state))
-      this.remove(operationId, true, false, true)
+  private settleAcceptedHistory(sessionId: string): void {
+    const head = this.heads.get(sessionId)
+    for (const entry of [...this.entries.values()]) {
+      if (entry.operation.sessionId !== sessionId) continue
+      const observed = entry.receipt?.status === 'accepted' ? entry.receipt.observed : undefined
+      if (observed && head && observed.epoch === head.epoch && head.seq >= observed.seq) {
+        if (entry.state === 'accepted' || entry.state === 'confirming'
+          || entry.state === 'owner-accepted' && entry.receipt?.ownerAdmission?.state === 'consumed') {
+          this.remove(entry.operation.operationId, true, false, true)
+        }
+      }
+    }
   }
   revokeSession(sessionId: string): void {
     this.sourceRevocations.set(sessionId, (this.sourceRevocations.get(sessionId) ?? 0) + 1)
-    this.heads.delete(sessionId); this.anonymousUser.delete(sessionId); this.sessions.delete(sessionId)
+    this.heads.delete(sessionId); this.sessions.delete(sessionId)
     for (const entry of this.entries.values()) if (entry.operation.sessionId === sessionId) this.remove(entry.operation.operationId, false, true)
     this.retireIndexed(sessionId)
-    if (this.restoring) this.restoreStorage()
   }
   clear(): void {
-    this.heads.clear(); this.anonymousUser.clear(); this.matched.clear()
+    this.heads.clear()
     ++this.generation; this.ready = false; this.sending.clear()
     for (const id of [...this.entries.keys()]) this.remove(id, false, true)
     this.retireIndexed()
@@ -429,6 +470,8 @@ export class RemoteOutbox {
   dispose(): void {
     this.disposed = true; ++this.generation
     if (this.timer !== undefined) clearTimeout(this.timer)
+    this.submissionScope.abort()
+    this.entries.clear(); this.staged.clear()
     this.listeners.clear(); this.retireListeners.clear(); this.sending.clear(); this.stopRevocation?.(); this.stopWake()
   }
   private key(id: string): string { return `${prefixOf(this.access!.scope)}${encodeURIComponent(id)}` }
@@ -436,7 +479,14 @@ export class RemoteOutbox {
   private retireIndexed(sessionId?: string): void {
     const access = this.access, ledger = this.ledger
     if (!access || !ledger) return
-    const keys = Array.from({ length: access.storage.length }, (_, index) => access.storage.key(index))
+    const missing = ledger.unmirrored?.()
+    if (missing) void Promise.resolve(missing).then(values => Promise.all(values.map(value => {
+      const entry = decode(value)
+      if (!entry || sessionId !== undefined && entry.operation.sessionId !== sessionId) return
+      return ledger.transition(entry.operation.operationId, () => null, value => this.mirror(access, entry.operation.operationId, value))
+    }))).catch(() => { console.error('HHPI could not retire a saved operation.') })
+    let keys: (string | null)[]
+    try { keys = Array.from({ length: access.storage.length }, (_, index) => access.storage.key(index)) } catch { return }
     for (const key of keys) {
       if (!key?.startsWith(prefixOf(access.scope))) continue
       const raw = access.storage.getItem(key), entry = decode(raw), pointer = reference(raw)
@@ -447,25 +497,31 @@ export class RemoteOutbox {
     }
   }
   private remove(id: string, observed: boolean, revoked = false, anonymous = false): void {
-    if (!this.entries.has(id)) return
-    try { this.access?.storage.removeItem(this.key(id)) } catch { if (!revoked) return }
+    const entry = this.entries.get(id)
+    if (!entry) return
+    if (!entry.volatile) try { this.access?.storage.removeItem(this.key(id)) } catch { if (!revoked) return }
     const access = this.access, key = access ? this.key(id) : undefined
-    void this.ledger?.transition(id, () => null, () => { if (access && key) access.storage.removeItem(key) }).catch(() => {})
-    this.matched.delete(id); this.entries.delete(id); this.staged.delete(id); this.publish()
+    if (!entry.volatile) void this.ledger?.transition(id, () => null, () => { if (access && key) access.storage.removeItem(key) }).catch(() => {})
+    this.entries.delete(id); this.staged.delete(id); this.publish()
     for (const listener of this.retireListeners) listener(id, observed, anonymous)
   }
   private retireConditional(entry: StoredDelivery, eligible: (value: StoredDelivery) => boolean): Promise<boolean> {
-    const generation = this.generation, access = this.access!, key = this.key(entry.operation.operationId)
+    if (entry.volatile && !this.disposed) {
+      this.remove(entry.operation.operationId, false)
+      return Promise.resolve(true)
+    }
+    if (this.disposed || !this.access || !this.ledger) return Promise.resolve(false)
+    const generation = this.generation, access = this.access
     let retired = false
-    return this.ledger!.transition(entry.operation.operationId, (value, terminal) => {
+    return this.ledger.transition(entry.operation.operationId, (value, terminal) => {
       if (terminal) return null
       const current = decode(value) ?? entry
       retired = eligible(current)
       return retired ? null : JSON.stringify(current)
-    }, value => { if (value === null) access.storage.removeItem(key); else this.persistImageJournal(access, key, value) }).then(value => {
+    }, value => this.mirror(access, entry.operation.operationId, value)).then(value => {
       if (generation !== this.generation || this.disposed) return false
       if (value === null) {
-        this.entries.delete(entry.operation.operationId); this.matched.delete(entry.operation.operationId); this.staged.delete(entry.operation.operationId)
+        this.entries.delete(entry.operation.operationId); this.staged.delete(entry.operation.operationId)
         for (const listener of this.retireListeners) listener(entry.operation.operationId, false)
       } else this.entries.set(entry.operation.operationId, decode(value)!)
       this.publish()
@@ -482,22 +538,37 @@ export class RemoteOutbox {
     }
   }
   private write(entry: StoredDelivery): boolean {
-    try { this.persist(entry.operation.operationId, JSON.stringify(entry)) }
+    try { if (!entry.volatile) this.persist(entry.operation.operationId, JSON.stringify(entry)) }
     catch { return false }
     this.entries.set(entry.operation.operationId, Object.freeze(entry)); this.publish(); return true
   }
-  private persist(id: string, value: string): void {
+  private persist(id: string, value: string, access = this.access!): void {
     const journal = journalValue(value)
-    try { this.access!.storage.setItem(this.key(id), journal); return } catch { /* Reclaim only data whose original owner has accepted durable responsibility. */ }
-    for (const receipt of [...this.entries.values()].filter(entry => entry.state === 'owner-accepted').sort((a, b) => a.createdAt - b.createdAt)) this.remove(receipt.operation.operationId, true)
-    this.access!.storage.setItem(this.key(id), journal)
+    const key = prefixOf(access.scope) + encodeURIComponent(id)
+    const storage = access.storage
+    const write = () => {
+      if ('setDurableItem' in storage && typeof storage.setDurableItem === 'function') storage.setDurableItem(key, journal)
+      else storage.setItem(key, journal)
+    }
+    try { write(); return } catch { /* Reclaim only data whose original owner has accepted durable responsibility or optional reading caches. */ }
+    if ('sweepPaneStorage' in storage && typeof storage.sweepPaneStorage === 'function') storage.sweepPaneStorage()
+    else sweepOrphanedPaneLocalStorage(storage)
+    try { write(); return } catch {}
+    if (access === this.access) for (const receipt of [...this.entries.values()].filter(entry => entry.operation.operationId !== id && entry.state === 'owner-accepted').sort((a, b) => a.createdAt - b.createdAt)) this.remove(receipt.operation.operationId, true)
+    writeWithOptionalCacheReclaim(storage, write)
   }
-  private persistImageJournal(access: SourceStorage, key: string, value: string): void { access.storage.setItem(key, journalValue(value)) }
+  private mirror(access: SourceStorage, id: string, value: string | null): boolean {
+    try {
+      if (value === null) access.storage.removeItem(prefixOf(access.scope) + encodeURIComponent(id))
+      else this.persist(id, value, access)
+      return true
+    } catch { return false }
+  }
   private handoff(entry: StoredDelivery, receipt: SourceReceipt): boolean {
     const current = this.entries.get(entry.operation.operationId)
     if (!current || current.createdAt !== entry.createdAt || fingerprint(current.operation) !== fingerprint(entry.operation)
       || receipt.ownerAdmission?.localId !== entry.operation.operationId || receipt.status !== 'accepted') return false
-    if (!this.write({ ...entry, state: 'owner-accepted', receipt, message: 'The original execution owner has saved this message. Native execution is reported separately.', retryAt: 0 })) return false
+    this.entries.set(entry.operation.operationId, Object.freeze({ ...entry, state: 'owner-accepted', receipt, message: 'Message sent.', retryAt: 0 })); this.publish()
     for (const listener of this.retireListeners) listener(entry.operation.operationId, true)
     // These are viewable receipts for messages owned by the source, not pending
     // local writes. Their independent bounded retention can never evict work
@@ -516,10 +587,13 @@ export class RemoteOutbox {
   }
   private maySend(entry: StoredDelivery): boolean {
     const current = this.sessions.get(entry.operation.sessionId)
+    // A restored pre-migration intent may still reconcile its receipt. Only the
+    // tab queue can admit a new prompt once this session advertises client ownership.
+    if (current?.capabilities.queueOwner === 'client' && ['send', 'steer'].includes(entry.operation.kind)) return false
     return this.ready && operationRefusal(current, entry.operation) === undefined
   }
   private kick(): void {
-    if (!this.ready || !this.access || this.disposed || this.restoring || this.restoreFailure || typeof navigator !== 'undefined' && navigator.onLine === false) return
+    if (!this.ready || this.disposed || this.restoring || this.restoreFailure || typeof navigator !== 'undefined' && navigator.onLine === false) return
     if (this.timer !== undefined) clearTimeout(this.timer)
     this.timer = undefined
     const now = Date.now()
@@ -532,7 +606,7 @@ export class RemoteOutbox {
       const ready = rows.filter(value => {
         if (this.staged.has(value.operation.operationId) || (offline && value.attempts === 0)) return false
         if (value.state === 'queued' && value.attempts === 0 && !this.maySend(value)) {
-          this.write({ ...value, state: 'rejected', message: 'This source no longer permits sending. The saved message is retained.' })
+          this.write({ ...value, state: 'rejected', message: 'This conversation does not allow sending this message. Your draft was kept.' })
           return false
         }
         if (value.state === 'rejected' || value.state === 'owner-accepted') return false
@@ -558,20 +632,23 @@ export class RemoteOutbox {
     if (Number.isFinite(next)) this.timer = setTimeout(() => { this.timer = undefined; this.kick() }, Math.max(50, next - Date.now()))
   }
   private async dispatch(entry: StoredDelivery, generation: number): Promise<void> {
-    const ledger = this.ledger!, access = this.access!, key = this.key(entry.operation.operationId)
+    const access = this.access!
+    const transition: OperationTransactions['transition'] = entry.volatile
+      ? async (id, update) => update(JSON.stringify(this.entries.get(id)), !this.entries.has(id))
+      : this.ledger!.transition.bind(this.ledger)
     let attempt = entry.attempts + 1, firstDispatch = false, conflicting = false
     let claimed = entry
     try {
       // Import the synchronous admission journal and claim dispatch in one
       // transaction. Other tabs may only reconcile an existing attempt.
-      const saved = await ledger.transition(entry.operation.operationId, (value, terminal) => {
+      const saved = await transition(entry.operation.operationId, (value, terminal) => {
         if (terminal) return null
         const current = decode(value) ?? entry
         if (fingerprint(current.operation) !== fingerprint(entry.operation)) { conflicting = true; return JSON.stringify(current) }
         firstDispatch = current.attempts === 0; claimed = current; attempt = current.attempts + 1
         return JSON.stringify({ ...current, state: ['accepted', 'owner-accepted', 'rejected'].includes(current.state) ? current.state : firstDispatch ? 'sending' : 'confirming',
           attempts: attempt, message: ['accepted', 'owner-accepted', 'rejected'].includes(current.state) ? current.message : firstDispatch ? 'Sending the saved operation.' : 'Confirming the saved operation.' })
-      }, value => { if (value === null) access.storage.removeItem(key); else this.persistImageJournal(access, key, value) })
+      }, value => this.mirror(access, entry.operation.operationId, value))
       if (generation !== this.generation || this.disposed || !this.entries.has(entry.operation.operationId)) return
       if (!saved) { this.entries.delete(entry.operation.operationId); this.publish(); return }
       entry = claimed
@@ -604,9 +681,12 @@ export class RemoteOutbox {
         state = receipt.status === 'indeterminate' || receipt.retryable === true ? 'confirming' : receipt.status
         message = receipt.message
         if (receipt.status === 'accepted' && receipt.ownerAdmission?.localId === entry.operation.operationId) {
-          const acknowledged: StoredDelivery = { ...entry, attempts: attempt, receipt, state: 'owner-accepted', retryAt: 0 }
-          const durable = await ledger.transition(entry.operation.operationId, (_, terminal) => terminal ? null : JSON.stringify(acknowledged), value => { if (value === null) access.storage.removeItem(key); else this.handoff(acknowledged, receipt!) })
-          if (durable && this.owns(entry, generation)) this.retireAnonymous(entry.operation.operationId)
+          const acknowledged: StoredDelivery = { ...entry, attempts: attempt, receipt, state: 'owner-accepted', message: 'Message sent.', retryAt: 0 }
+          const durable = await transition(entry.operation.operationId, (_, terminal) => terminal ? null : JSON.stringify(acknowledged), value => this.mirror(access, entry.operation.operationId, value))
+          if (durable && this.owns(entry, generation)) {
+            this.handoff(acknowledged, receipt)
+            this.settleAcceptedHistory(entry.operation.sessionId)
+          }
           return
         }
         if (receipt.status === 'accepted' && ['send', 'steer'].includes(entry.operation.kind) && this.readAccepted) {
@@ -636,19 +716,17 @@ export class RemoteOutbox {
     // If storage filled after dispatch, keep the original durable uncertainty
     // marker. A later retry/reload reconciles it; no new identity is invented.
     try {
-      const saved = await ledger.transition(entry.operation.operationId, (value, terminal) => {
+      const saved = await transition(entry.operation.operationId, (value, terminal) => {
         if (terminal) return null
         const prior = decode(value)
         if (prior && (prior.state === 'owner-accepted' || prior.receipt?.status === 'accepted' && receipt?.status !== 'accepted')) return JSON.stringify(prior)
         return JSON.stringify({ ...entry, attempts: Math.max(attempt, prior?.attempts ?? 0), state, message, retryAt, ...(receipt ? { receipt } : {}) })
-      }, value => {
-        if (value === null) access.storage.removeItem(key); else this.persistImageJournal(access, key, value)
-      })
+      }, value => this.mirror(access, entry.operation.operationId, value))
       if (!this.owns(entry, generation)) return
       if (saved) this.entries.set(entry.operation.operationId, decode(saved)!)
       else this.entries.delete(entry.operation.operationId)
       this.publish()
-      this.retireAnonymous(entry.operation.operationId)
+      this.settleAcceptedHistory(entry.operation.sessionId)
     } catch {
       if (this.owns(entry, generation)) {
         this.entries.set(entry.operation.operationId, Object.freeze({ ...entry, attempts: attempt, state: 'confirming',

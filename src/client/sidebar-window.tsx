@@ -41,7 +41,12 @@ export function SidebarWindow<T extends { id: string }>({ items, scrollElement, 
 }) {
     const listRef = useRef<HTMLDivElement>(null)
     const restoration = useContext(SidebarViewRestoration)
-    const [observer] = useState(() => createProgrammaticScrollObserver(observeRecentOffset, observeRecentRect))
+    const [viewportHeight, setViewportHeight] = useState(680)
+    const [observer] = useState(() => createProgrammaticScrollObserver(observeRecentOffset, (instance, callback) =>
+        observeRecentRect(instance, rect => {
+            setViewportHeight(rect.height)
+            callback(rect)
+        })))
     useImperativeHandle(scrollObserverRef, () => ({ observeScroll: observer.observeLanding }), [observer])
     const [focused, setFocused] = useState<string | null>(null), [pressed, setPressed] = useState<string | null>(null), [dragged, setDragged] = useState<string | null>(null)
     const [openMenus, setOpenMenus] = useState<ReadonlySet<string>>(() => new Set())
@@ -58,13 +63,26 @@ export function SidebarWindow<T extends { id: string }>({ items, scrollElement, 
         return next
     }, [pinKey])
     const estimate = narrow ? 68 : 57
-    const overscan = Math.ceil((scrollElement?.clientHeight || 680) * 2 / estimate)
+    const overscan = Math.min(8, Math.max(4, Math.ceil(viewportHeight * 0.5 / estimate)))
     const getItemKey = useCallback((index: number) => items[index]!.id, [items])
-    const virtualizer = useVirtualizer({
+    const estimateRowSize = useCallback((index: number) => estimateSize?.(items[index]!, estimate) ?? estimate, [estimateSize, items, estimate])
+    const measureElement = useCallback((element: Element, entry: ResizeObserverEntry | undefined, instance: { indexFromElement(el: Element): number; itemSizeCache: Map<string | number | bigint, number>; options: { getItemKey(i: number): string | number | bigint; estimateSize(i: number): number } }) => {
+        const blockSize = entry?.borderBoxSize?.[0]?.blockSize
+        if (blockSize && blockSize > 0) return blockSize
+        // Ref callbacks run during React's commit. The resize observer delivers
+        // the actual height after layout, including when a hidden row reappears.
+        if (!element.ownerDocument.defaultView?.ResizeObserver) {
+            const height = element.getBoundingClientRect().height
+            if (height > 0) return height
+        }
+        const index = instance.indexFromElement(element)
+        return instance.itemSizeCache.get(instance.options.getItemKey(index)) ?? instance.options.estimateSize(index)
+    }, [])
+    const virtualizer = useVirtualizer<HTMLDivElement, HTMLDivElement>({
         count: items.length,
         getScrollElement: () => scrollElement,
         getItemKey,
-        estimateSize: index => estimateSize?.(items[index]!, estimate) ?? estimate,
+        estimateSize: estimateRowSize,
         initialRect: { width: 320, height: 680 },
         observeElementRect: observer.observeRect,
         observeElementOffset: observer.observeOffset,
@@ -74,13 +92,7 @@ export function SidebarWindow<T extends { id: string }>({ items, scrollElement, 
         anchorTo: 'start',
         followOnAppend: false,
         scrollToFn: () => {},
-        measureElement: (element, entry, instance) => {
-            if (element.getClientRects().length === 0) {
-                const index = instance.indexFromElement(element)
-                return instance.itemSizeCache.get(instance.options.getItemKey(index)) ?? instance.options.estimateSize(index)
-            }
-            return entry?.borderBoxSize?.[0]?.blockSize ?? element.getBoundingClientRect().height
-        },
+        measureElement,
     })
     virtualizer.shouldAdjustScrollPositionOnItemSizeChange = () => false
     const measureMargin = useCallback(() => {
@@ -129,7 +141,7 @@ export function SidebarWindow<T extends { id: string }>({ items, scrollElement, 
             return row.key === next.key && row.start === next.start && row.size === next.size
         }))
         restoration.onLayout(stable)
-    })
+    }, [restoration, rows, virtualizer])
     const renderedRows = useMemo(() => rows.map((row, index) => {
         const previous = rows[index - 1], space = previous ? row.start - previous.end : row.start - scrollMargin
         const item = items[row.index]!

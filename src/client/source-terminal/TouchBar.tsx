@@ -44,7 +44,8 @@ export function TouchBar(props: {
     settings?: ToolbarSettings
 }) {
     const { t } = props
-    const [collapsed, setCollapsed] = useState(false)
+    const [collapsed, setCollapsed] = useState(() =>
+        window.matchMedia?.('(hover: hover) and (pointer: fine) and (any-pointer: coarse)').matches ?? false)
     const [menuOpen, setMenuOpen] = useState(false)
     const menuAction = (action: () => void) => {
         setMenuOpen(false)

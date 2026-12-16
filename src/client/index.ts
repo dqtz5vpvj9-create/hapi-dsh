@@ -1,3 +1,4 @@
+import { sweepOrphanedPaneLocalStorage } from './runtime-store.ts'
 import { installSourceConversation } from './source-conversation.ts'
 import { createSourceReadHead } from './source-reading-head.ts'
 import { installWorkspaceReadSync } from './source-reading-sync.ts'
@@ -14,7 +15,8 @@ import { isSourceSessionId } from '../remote/protocol.ts'
 /** Workspace composition loaded by the official DSH plugin runtime. */
 import { taggedRemote } from '../client-api.ts'
 import type { Context } from '@deepseek-ai/cordis'
-import { createElement } from 'react'
+import { createElement, useLayoutEffect } from 'react'
+import { bindPaneDocument } from './remote-pane.tsx'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -47,11 +49,14 @@ import { installSourceNotifications } from './source-notifications/index.tsx'
 import type {} from './remote-sessions.ts'
 import { createWorkspaceNotifications } from '../workspace/notifications.ts'
 import { installShareInbox } from './share-inbox.tsx'
-import { installDraftHandoff } from './draft-handoff-dialog.tsx'
 import { installSourceAppearance } from './appearance/index.tsx'
 import { installWorkspaceLinkSettings } from './workspace-links.tsx'
+import { installAppDownloadSettings } from './app-download-settings.tsx'
 import { installDeferredPlugins, workspaceDeferredDemand } from './deferred-plugins.ts'
 import { COMPACT_WORKSPACE_QUERY, workspaceViewportPolicy } from '../shared/workspace-presentation.ts'
+import { installCausalTraceRuntime, installDiagnostics } from './diagnostics/index.ts'
+import { installConnectionLifecycleGuard } from './lifecycle-resilience.ts'
+import { installWebAgentFunctions } from './agent-functions.ts'
 
 export { WorkspaceController, sessionResourceId, parseSessionResourceId } from './controller.ts'
 export type { WorkspaceHost, WorkspaceOptions, WorkspaceSnapshot, WorkspacePersistence } from './controller.ts'
@@ -71,6 +76,7 @@ export const inject = ['slots', 'sessions', 'hapiSourceSessions', 'hhpiSessions'
 
 /** Consume the namespace installed by the source-session provider. */
 export async function apply(ctx: Context): Promise<() => Promise<void>> {
+    try { sweepOrphanedPaneLocalStorage(window.localStorage) } catch {}
     // Composition opt-in for ext 0004 (programmatic live-edge following). The
     // patched upstream ui-chat defaults to the stock behavior; only a shell that
     // marks its document root with the generic attribute enables the extra path.
@@ -87,7 +93,7 @@ export async function apply(ctx: Context): Promise<() => Promise<void>> {
     const unprovideUi = ctx.reflect.provide('hapiWorkspaceUi', workspaceUi.root)
     let child: ReturnType<Context['inject']> | undefined
     try {
-        child = ctx.inject(['remote.hapi', 'remote.hhpi', 'remote.session', 'remote.appServices', 'remote.sourceNavigation', 'remote.sourceAliases', 'sessions', 'hhpiSessions', 'sourceFiles', 'hapiWorkspaceUi'], owner => installWorkspace(owner, workspaceUi))
+        child = ctx.inject(['remote.hapi', 'remote.hhpi', 'remote.nativeContinuity', 'remote.session', 'remote.appServices', 'remote.sourceNavigation', 'remote.sourceAliases', 'remote.sourceWorkspace', 'sessions', 'hhpiSessions', 'sourceFiles', 'hapiWorkspaceUi'], owner => installWorkspace(owner, workspaceUi))
         await child
         return async () => { try { await child?.dispose() } finally { unprovideUi(); await workspaceUi.dispose() } }
     } catch (error) {
@@ -107,6 +113,12 @@ async function installWorkspace(ctx: Context, workspaceUi: ReturnType<typeof cre
     let stage = 'consume native API'
     try {
     const api = taggedRemote(ctx.remote.hapi)
+    disposers.push(installDiagnostics())
+    const causalRuntime = installCausalTraceRuntime({
+        remote: ctx.remote as unknown as Record<string, unknown>,
+        sendTraces: batch => ctx.remote.hapi.recordTraces(batch),
+    })
+    disposers.push(() => causalRuntime.dispose())
     let storage: Storage | undefined
     try { storage = globalThis.localStorage } catch { /* The controller still works when browser persistence is unavailable. */ }
     stage = 'create workspace controller'
@@ -131,9 +143,14 @@ async function installWorkspace(ctx: Context, workspaceUi: ReturnType<typeof cre
             ...(sourceQuery.has('hapiRequest') ? { sourceRequestQuery: sourceQuery.get('hapiRequest')! } : {}),
             ...(sourceQuery.has('hapiHub') ? { sourceHubQuery: sourceQuery.get('hapiHub')! } : {}) } : {}),
         beforeRemove: resources => !resources.some(hasDirtyNativeDocument) || window.confirm(ctx.locale.bind('hapiWorkspace')('closeUnsavedDocument')),
+        getLocale: () => ctx.locale.getSnapshot().active,
     })
     ctx.reflect.provide('hapiWorkspace', controller)
     disposers.push(() => { controller.dispose() })
+    disposers.push(installWebAgentFunctions(ctx, controller))
+    disposers.push(installConnectionLifecycleGuard(ctx, () => {
+        void controller.refresh().catch(() => {})
+    }))
     const onPreference = (event: StorageEvent): void => {
         if (!event.storageArea || event.storageArea === storage) controller.sidebar.receiveOriginalPreference(event.key, event.newValue)
     }
@@ -195,6 +212,7 @@ async function installWorkspace(ctx: Context, workspaceUi: ReturnType<typeof cre
         hostId: 'local', workspace: controller, navigate: (target, signal) => navigateSourceTarget(target, undefined, signal),
     }))
     disposers.push(installWorkspaceLinkSettings(ctx))
+    disposers.push(installAppDownloadSettings(ctx))
     disposers.push(installSourceTerminalActions(ctx))
     disposers.push(installSourceVoice(ctx, ctx.locale.getSnapshot().active))
     disposers.push(installNativeComposerAdmission(ctx.sessions, ctx.conversation.blocks, {
@@ -209,7 +227,10 @@ async function installWorkspace(ctx: Context, workspaceUi: ReturnType<typeof cre
         if (['loading', 'creating', 'inserting'].includes(ui.shareInbox.getSnapshot().phase)) throw new Error(tr('Wait for the incoming share to finish preparing.', '请等待正在接收的分享完成准备。'))
         await ui.updates.checkpoint()
     }
-    const Root = (props: Omit<WorkspaceRootProps, 'controller' | 'language' | 'preferences' | 'prepareNavigation'>) => createElement(WorkspaceRoot, { ...props, controller, language: ctx.locale.getSnapshot().active, preferences: ctx.get('hapiWorkspaceUi')?.preferences, prepareNavigation: prepareWorkspaceDeparture })
+    const Root = (props: Omit<WorkspaceRootProps, 'controller' | 'language' | 'preferences' | 'prepareNavigation'>) => {
+        useLayoutEffect(() => bindPaneDocument(controller, props), [props.useDocumentPortal, props.useDocumentViewport])
+        return createElement(WorkspaceRoot, { ...props, controller, language: ctx.locale.getSnapshot().active, preferences: ctx.get('hapiWorkspaceUi')?.preferences, prepareNavigation: prepareWorkspaceDeparture })
+    }
     const Sidebar = (props: Omit<SessionSidebarProps, 'controller'>) => createElement(SessionSidebar, { ...props, controller })
     stage = 'register workspace slots'
     // Shadow one existing main cell while preserving official shell, plugin
@@ -248,7 +269,6 @@ async function installWorkspace(ctx: Context, workspaceUi: ReturnType<typeof cre
     })
     disposers.push(installDeferredPlugins(ctx, undefined, workspaceDeferredDemand(controller)))
     disposers.push(installShareInbox(ctx, controller))
-    disposers.push(installDraftHandoff(ctx, controller))
     const notifications = createWorkspaceNotifications(controller, createAppTargetNavigation(controller))
     disposers.push(() => { notifications.dispose() })
     disposers.push(installWorkspaceReadSync(controller, ctx.remote.appServices, ctx.hapiWorkspaceUi, notifications.readStatus, (ctx.get('connection') as ConnectionHandle).state))

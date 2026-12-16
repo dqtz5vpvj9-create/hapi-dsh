@@ -1,6 +1,6 @@
 /** Native DSH controls for the two Host-addressed creation forms. */
 import { useEffect, useId, useState } from 'react'
-import { Button, IconChevronDownOutlineRegular, Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button, IconChevronDownOutlineRegular, Menu, type MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives/client'
 
 export function CreationChoice({ label, value, options, disabled = false, placeholder, onChange }: {
     label: string; value: string; options: readonly { id: string; label: string; disabled?: boolean }[]

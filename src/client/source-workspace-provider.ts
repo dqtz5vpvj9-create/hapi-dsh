@@ -6,9 +6,9 @@ import { isSourceSessionId, parseSourceSessionId } from '../remote/protocol.ts';
 import type { SourceWorkspaceApi } from '../workspace/source-api.ts';
 import type { WorkspaceAccess, WorkspaceServices } from '../workspace/service-types.ts';
 import type { SourceFileOwner } from './source-file-mutation-journal.ts';
-import type {} from './source-workspace-client.ts';
+import type { SourceWorkspaceTransport } from './source-workspace-client.ts';
 
-export interface SourceFileContext { readonly owner: SourceFileOwner; readonly services: WorkspaceServices }
+export interface SourceFileContext { readonly owner: SourceFileOwner; readonly services: WorkspaceServices; readonly transport?: SourceWorkspaceTransport }
 /** Bound to one actual Host graph by the application, using its authenticated storage scope. */
 export interface SourceFileClient {
     resolve(sessionId: string, signal: AbortSignal): Promise<SourceFileContext>;
@@ -38,11 +38,16 @@ export function sourceWorkspaceFilesRemote(ordinary: FilesRemote, source: Source
         }
     };
     const guarded: FilesRemote = {
-        read: (id, path, range, signal) => call(id, signal, (ctx, access) => ctx.services.files.read(path, range, access)),
+        read: (id, path, range, signal) => call(id, signal, (ctx, access) => ctx.services.files.read(
+            path,
+            range?.limit === undefined ? { ...range, limit: 500 } : range,
+            access,
+        )),
         readBytes: (id, path, options, signal) => call(id, signal, async (ctx, access) => {
             const value = await ctx.services.files.readBytes(path, options, access); return { ...value, data: new Uint8Array(value.data) };
         }),
         stat: (id, path, signal) => call(id, signal, (ctx, access) => ctx.services.files.stat(path, access)),
+        search: (id, request, signal) => call(id, signal, (ctx, access) => ctx.services.files.search(request, access)),
         list: (id, path, signal) => call(id, signal, (ctx, access) => ctx.services.files.list(path, access)),
         changes(id, path, signal) {
             const lifetime = new AbortController(), active = signal ? AbortSignal.any([signal, lifetime.signal]) : lifetime.signal;
@@ -54,11 +59,16 @@ export function sourceWorkspaceFilesRemote(ordinary: FilesRemote, source: Source
             }, send() { throw new Error('A read-only source file watch has no input.'); }, end() {}, dispose() { lifetime.abort(); } };
         },
     };
-    const route = (sessionId: string): FilesRemote => {
+    const route = (sessionId: string): Omit<FilesRemote, 'search'> => {
         if (!isSourceSessionId(sessionId)) return ordinary;
         parseSourceSessionId(sessionId); return client ? guarded : source;
     };
     return {
+        search(id, request, signal) {
+            if (!isSourceSessionId(id)) return ordinary.search(id, request, signal);
+            parseSourceSessionId(id);
+            return client ? guarded.search(id, request, signal) : source.searchFiles(id, request, signal);
+        },
         read: (id, path, range, signal) => route(id).read(id, path, range, signal),
         readBytes: (id, path, options, signal) => route(id).readBytes(id, path, options, signal),
         stat: (id, path, signal) => route(id).stat(id, path, signal),

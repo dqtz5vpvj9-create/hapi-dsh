@@ -7,7 +7,7 @@ export function MachineHealthStats({ health, platform, online, language }: {
 }) {
     const presentation = machineHealthPresentation(health, platform), zh = language.startsWith('zh')
     const tr = (en: string, cn: string) => zh ? cn : en
-    if (!presentation) return <p>{tr('The Runner has not reported a health sample.', 'Runner 尚未上报健康数据。')}</p>
+    if (!presentation) return <p>{tr('This device has not reported its status.', '设备暂未上报状态数据。')}</p>
     const statuses = { ok: tr('Normal', '正常'), warn: tr('Elevated load', '负载较高'), critical: tr('High load', '高负载'), unknown: tr('Not reported', '未上报') }
     return <div className="hapi-machine-health" data-health-tone={presentation.tone} style={{ fontSize: '12px', padding: '6px 0', overflowWrap: 'anywhere' }}>
         <p style={{ margin: '0 0 5px' }}>{online ? statuses[presentation.tone] : tr('Offline · last reported sample', '离线 · 最后上报的数据')}</p>

@@ -6,10 +6,11 @@ export class HostBootQueue {
     private disposed = false
     private timer: ReturnType<typeof setTimeout> | undefined
     constructor(private readonly preferred: () => string | undefined,
-        private readonly foregroundPending: () => boolean = () => false) {}
+        private readonly foregroundPending: () => boolean = () => false,
+        private readonly maxDeferMs = 6000) {}
     add(id: string, start: () => Promise<void>): void {
         if (this.disposed) return
-        this.pending.set(id, { start, deadline: this.pending.get(id)?.deadline ?? Date.now() + 6000 })
+        this.pending.set(id, { start, deadline: this.pending.get(id)?.deadline ?? Date.now() + this.maxDeferMs })
         this.schedule()
     }
     remove(id: string): void { this.pending.delete(id) }
@@ -24,19 +25,22 @@ export class HostBootQueue {
     }
     private async pump(): Promise<void> {
         const preferred = this.preferred()
-        const oldest = this.pending.entries().next().value
+        let oldest: [string, { start: () => Promise<void>; deadline: number }] | undefined
+        for (const entry of this.pending) {
+            if (!this.active.has(entry[0])) { oldest = entry; break }
+        }
         if (!oldest) return
         const overdue = Date.now() >= oldest[1].deadline
-        const preferredPending = preferred !== undefined && this.pending.has(preferred)
+        const preferredPending = preferred !== undefined && this.pending.has(preferred) && !this.active.has(preferred)
         if (!overdue && !preferredPending && (this.foregroundPending() || this.active.size)) {
             this.schedule(50); return
         }
-        const id = preferredPending && !overdue ? preferred : oldest[0]
+        const id = preferredPending ? preferred : oldest[0]
         if (this.disposed) return
         const task = this.pending.get(id)!
         this.pending.delete(id); this.active.add(id)
         this.schedule()
-        try { await task.start() } finally { this.active.delete(id); this.schedule() }
+        try { await task.start() } catch { /* Other queued hosts can still boot. */ } finally { this.active.delete(id); this.schedule() }
     }
     dispose(): void { this.disposed = true; this.pending.clear(); clearTimeout(this.timer) }
 }

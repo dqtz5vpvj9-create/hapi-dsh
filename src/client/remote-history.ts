@@ -53,6 +53,30 @@ function waitFor<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
     promise.then(value => { signal.removeEventListener('abort', abort); resolve(value) }, error => { signal.removeEventListener('abort', abort); reject(error) })
   })
 }
+function sanitizeSourceEntry(entry: SourceEntry): SourceEntry {
+  const ev = entry.event as unknown as Record<string, unknown>
+  if (!ev || ev.type !== 'turn/end') return entry
+  const data = ev.data as Record<string, unknown> | undefined
+  if (!data || typeof data !== 'object') return entry
+  const rawReason = data.reason
+  if (!rawReason || typeof rawReason !== 'object' || Array.isArray(rawReason)) {
+    return { ...entry, event: { ...entry.event, data: { ...data, reason: { kind: 'completed' } } } as SourceEntry['event'] }
+  }
+  const r = rawReason as Record<string, unknown>
+  if (r.kind === 'aborted') {
+    const inner = r.reason
+    if (!inner || typeof inner !== 'object' || Array.isArray(inner) || typeof (inner as Record<string, unknown>).kind !== 'string') {
+      return { ...entry, event: { ...entry.event, data: { ...data, reason: { kind: 'aborted', reason: { kind: 'user' } } } } as SourceEntry['event'] }
+    }
+  } else if (r.kind === 'error') {
+    const err = r.error
+    if (!err || typeof err !== 'object' || Array.isArray(err) || typeof (err as Record<string, unknown>).message !== 'string') {
+      return { ...entry, event: { ...entry.event, data: { ...data, reason: { kind: 'error', error: { code: 'TURN_ERROR', message: 'Turn ended with an error.' } } } } as SourceEntry['event'] }
+    }
+  }
+  return entry
+}
+
 function entriesBySeq(entries: readonly SessionEventLikeEntry[]): SessionEventLikeEntry[] {
   for (let i = 1; i < entries.length; i++) {
     if (entries[i - 1]!.event.seq < entries[i]!.event.seq) continue
@@ -95,7 +119,7 @@ type OpeningPage = SourcePage & { openedFromOfflineFallback?: boolean }
 interface CachedPage { readonly page: Omit<SourcePage, 'entries'>; readonly seqs: readonly number[]; used: number }
 interface CachedEntry { entry: SourceEntry; body: boolean; version: number; used: number }
 interface PendingRead { promise: Promise<HistorySnapshotV1>; abort: AbortController; users: number; settled: boolean }
-interface PendingPage { promise: Promise<SourcePage>; abort: AbortController; users: number; settled: boolean }
+interface PendingPage { promise: Promise<SourcePage>; abort: AbortController; users: number; settled: boolean; baseline: boolean }
 interface WindowMetadata { epoch: string; navigation: number; context: readonly number[]; budget: Budget }
 export type RemoteReadingIntent = { kind: 'latest' } | { kind: 'around'; seq: number }
 export interface AcceptedReadingPosition { epoch: string; seq: number; at: number }
@@ -125,6 +149,7 @@ export class RemoteSourceHistory {
   private connectionError: unknown
   private lastSession: SourceSession | undefined
   private restoredMetadata = false
+  private liveHydrated = false
   private cachedOpening: SourcePage | undefined
   /** Only an opening read in this lifetime can establish the current tail. */
   private preparedOpening: SourcePage | undefined
@@ -144,12 +169,15 @@ export class RemoteSourceHistory {
   private restoreCache(saved: SourceReadingCheckpoint): void {
     this.restoredMetadata = true
     this.epoch = saved.epoch; this.version = saved.version; this.lastSession = saved.session; this.metadataVersion = saved.version
-    this.cachedOpening = saved.head
-    for (const window of saved.windows) this.cachedWindows.set(window.viewId, window.page)
-    for (const page of [saved.head, ...saved.windows.map(window => window.page)]) {
+    const sanitizedHead = { ...saved.head, entries: saved.head.entries.map(sanitizeSourceEntry) }
+    this.cachedOpening = sanitizedHead
+    const sanitizedWindows = saved.windows.map(window => ({ ...window, page: { ...window.page, entries: window.page.entries.map(sanitizeSourceEntry) } }))
+    for (const window of sanitizedWindows) this.cachedWindows.set(window.viewId, window.page)
+    for (const page of [sanitizedHead, ...sanitizedWindows.map(window => window.page)]) {
       this.turnDirectory.accept(page)
       const context = new Set(page.context)
-      for (const entry of page.entries) {
+      for (const rawEntry of page.entries) {
+        const entry = sanitizeSourceEntry(rawEntry)
         const prior = this.entries.get(entry.event.seq)
         const body = Boolean(prior?.body) || !context.has(entry.event.seq)
         if (!prior || prior.version <= page.version) this.entries.set(entry.event.seq, { entry, body, version: page.version, used: ++this.clock })
@@ -234,16 +262,53 @@ export class RemoteSourceHistory {
     const existing = this.windows.get(viewId)
     if (existing) return existing
     if (this.releaseTimer !== undefined) { clearTimeout(this.releaseTimer); this.releaseTimer = undefined }
-    const baseline = intent.kind === 'latest' && this.preparedOpening
-      ? this.materializePage(this.preparedOpening) : await this.initialize(intent, signal)
+    const warmHead = intent.kind === 'latest' && !this.preparedOpening && this.liveHydrated
+      && !this.cacheRevoked && !this.connectionError
+      && this.cachedOpening !== undefined && this.cachedOpening.epoch === this.epoch && !this.cachedOpening.hasAfter
+      ? this.materializePage(this.cachedOpening)
+      : undefined
+    const baseline = warmHead ?? (intent.kind === 'latest' && this.preparedOpening
+      ? this.materializePage(this.preparedOpening) : await this.initialize(intent, signal))
     this.preparedOpening = undefined
     this.lifetime.signal.throwIfAborted(); signal?.throwIfAborted()
     const current = this.windows.get(viewId)
     if (current) return current
-    const window = new RemoteHistoryWindow(this, viewId, baseline, budget, cacheId)
+    const admittedOpening = this.admitOpeningPage(baseline)
+    const window = new RemoteHistoryWindow(this, viewId, admittedOpening, budget, cacheId)
     this.cachedWindows.delete(cacheId)
     this.windows.set(viewId, window); this.startFollow(); this.persist()
     return window
+  }
+  private admitOpeningPage(baseline: OpeningPage): OpeningPage {
+    const baseContext = new Set(baseline.context)
+    let admitted: SessionEventLikeEntry[]
+    let admittedContext: Set<number>
+    try {
+      const res = this.admitWindow(
+        undefined, baseline.entries, baseContext, baseline.entries, 'newer', baseContext,
+      )
+      admitted = res.entries
+      admittedContext = res.context
+    } catch (error) {
+      this.trimCache()
+      throw error
+    }
+    if (admitted.length === baseline.entries.length) return baseline
+    const body = (entry: SessionEventLikeEntry) => !admittedContext.has(entry.event.seq)
+    const first = admitted.find(body), last = admitted.findLast(body)
+    const origFirst = baseline.entries.find(body), origLast = baseline.entries.findLast(body)
+    let before = baseline.before, after = baseline.after, hasBefore = baseline.hasBefore, hasAfter = baseline.hasAfter
+    if (first !== origFirst) { before = first?.event.seq ?? origFirst?.event.seq ?? before; hasBefore = true }
+    if (last !== origLast) { after = last?.event.seq ?? origLast?.event.seq ?? after; hasAfter = true }
+    return {
+      ...baseline,
+      entries: admitted as SourceEntry[],
+      context: [...admittedContext],
+      before,
+      after,
+      hasBefore,
+      hasAfter,
+    }
   }
   private async initialize(intent: RemoteReadingIntent, signal: AbortSignal = this.lifetime.signal): Promise<OpeningPage> {
     this.lifetime.signal.throwIfAborted()
@@ -267,13 +332,20 @@ export class RemoteSourceHistory {
       return { ...saved, hasAfter: true, openedFromOfflineFallback: intent.kind === 'latest' }
     }
   }
+  residentHead(): SourcePage | undefined {
+    const head = this.cachedOpening
+    if (!this.liveHydrated || this.cacheRevoked || this.connectionError || !head || head.hasAfter ||
+        head.epoch !== this.epoch || head.version !== this.version ||
+        !head.entries.every(entry => this.entries.has(entry.event.seq))) return undefined
+    return this.materializePage(head)
+  }
   async page(request: Omit<SourceReadRequest, 'sessionId'>, signal: AbortSignal, fresh = false): Promise<SourcePage> {
     this.lifetime.signal.throwIfAborted(); signal.throwIfAborted()
     if (this.connectionError) { this.connectionError = undefined; this.startFollow() }
     const result = await this.fetchPage({ ...request, sessionId: this.sessionId, epoch: this.sourceEpoch, limit: request.limit ?? PAGE_EVENTS }, false, fresh, signal)
     if (result.epoch !== this.epoch) throw new RemoteHistoryError('STALE_VERSION', 'The history changed while this page was loading.')
     if (request.before !== undefined || request.after !== undefined) await this.waitVersion(result.version, signal)
-    return this.materializePage(result)
+    return this.materializePage(result, request)
   }
   /** A replay gap revalidates the retained range using authoritative source pages, not stale resident tails. */
   async reconcilePage(request: Omit<SourceReadRequest, 'sessionId'>, signal: AbortSignal): Promise<SourcePage> {
@@ -302,9 +374,14 @@ export class RemoteSourceHistory {
       throw error
     })
   }
-  private sharePage(pending: PendingPage, signal: AbortSignal): Promise<SourcePage> {
+  private sharePage(key: string, pending: PendingPage, signal: AbortSignal): Promise<SourcePage> {
     ++pending.users
-    return waitFor(pending.promise, signal).finally(() => { if (--pending.users === 0 && !pending.settled) pending.abort.abort() })
+    return waitFor(pending.promise, signal).finally(() => {
+      if (--pending.users === 0 && !pending.settled) {
+        if (this.reads.get(key) === pending) this.reads.delete(key)
+        pending.abort.abort()
+      }
+    })
   }
   private fetchPage(request: SourceReadRequest, baseline = false, fresh = false, signal: AbortSignal = this.lifetime.signal, once = false): Promise<SourcePage> {
     signal.throwIfAborted()
@@ -317,7 +394,7 @@ export class RemoteSourceHistory {
       return Promise.resolve({ ...cached.page, entries: cached.seqs.map(seq => this.entries.get(seq)!.entry) })
     }
     const pending = this.reads.get(key)
-    if (pending && !pending.abort.signal.aborted) return this.sharePage(pending, signal)
+    if (pending && !pending.abort.signal.aborted && (!baseline || pending.baseline)) return this.sharePage(key, pending, signal)
     const expectedEpoch = this.epoch, generation = this.generation
     const abort = new AbortController()
     const lifetime = AbortSignal.any([this.lifetime.signal, abort.signal]), releaseSnapshot = this.beginSnapshot()
@@ -347,7 +424,8 @@ export class RemoteSourceHistory {
       }
       this.turnDirectory.accept(received)
       const context = new Set(page.context)
-      for (const entry of page.entries) {
+      for (const rawEntry of page.entries) {
+        const entry = sanitizeSourceEntry(rawEntry)
         if ((this.removed.get(entry.event.seq) ?? -1) >= page.version) continue
         const previous = this.entries.get(entry.event.seq)
         if (!previous || previous.version <= page.version) this.entries.set(entry.event.seq, {
@@ -364,6 +442,7 @@ export class RemoteSourceHistory {
         seqs: page.entries.filter(entry => this.entries.has(entry.event.seq)).map(entry => entry.event.seq), used: ++this.clock })
       if (request.before === undefined && request.after === undefined && request.around === undefined) {
         this.cachedOpening = this.materializePage(page)
+        this.liveHydrated = true
         if (!page.hasAfter) for (const observer of this.headObservers) observer(this.cachedOpening)
       }
       this.persist()
@@ -374,18 +453,25 @@ export class RemoteSourceHistory {
       if (this.reads.get(key) === held) this.reads.delete(key)
       if (this.reads.size === 0) this.removed.clear()
     })
-    const held: PendingPage = { promise: read, abort, users: 0, settled: false }
+    const held: PendingPage = { promise: read, abort, users: 0, settled: false, baseline }
     this.reads.set(key, held)
-    return this.sharePage(held, signal)
+    return this.sharePage(key, held, signal)
   }
-  private materializePage(page: SourcePage): SourcePage {
+  private materializePage(page: SourcePage, request?: Omit<SourceReadRequest, 'sessionId'>): SourcePage {
     if (page.epoch !== this.epoch) throw new RemoteHistoryError('STALE_VERSION', 'The history baseline was replaced.')
     const version = Math.max(page.version, this.version)
     const entries = page.entries.flatMap(entry => {
       const accepted = this.entries.get(entry.event.seq)
       return accepted ? [accepted.version <= version ? accepted.entry : entry] : []
     })
-    const appended = page.hasAfter ? [] : this.entriesAfter(page.after ?? -1)
+    const isLatestRequest = request === undefined
+      || (request.before === undefined && request.after === undefined && request.around === undefined)
+    const tailFloor = page.after !== null
+      ? page.after
+      : (typeof request?.after === 'number' ? request.after : (isLatestRequest ? -1 : null))
+    // Only entries accepted strictly AFTER this page's version can extend an authoritative tail;
+    // stale cached rows at version <= page.version (e.g., from before a same-epoch truncation) must never be resurrected.
+    const appended = page.hasAfter || tailFloor === null ? [] : this.entriesAfter(tailFloor, page.version)
     return { ...page, version: Math.max(page.version, this.version), session: this.lastSession ?? page.session,
       entries: entriesBySeq([...entries, ...appended]) as SourceEntry[],
       after: appended.length ? Math.max(page.after ?? 0, ...appended.map(entry => entry.event.seq)) : page.after }
@@ -413,8 +499,9 @@ export class RemoteSourceHistory {
                 this.epoch = change.epoch; this.version = change.version; this.metadataVersion = -1
                 this.turnDirectory.reset()
                 if (replaced) this.entries.clear()
-                this.pages.clear(); this.removed.clear(); this.cachedOpening = undefined; this.cachedWindows.clear()
-                for (const entry of change.upserts) {
+                this.pages.clear(); this.removed.clear(); this.liveHydrated = false; this.cachedOpening = undefined; this.cachedWindows.clear()
+                for (const rawEntry of change.upserts) {
+                  const entry = sanitizeSourceEntry(rawEntry)
                   const resident = this.entries.get(entry.event.seq)
                   if (resident) this.entries.set(entry.event.seq, { ...resident, entry, version: change.version, used: ++this.clock })
                 }
@@ -431,7 +518,8 @@ export class RemoteSourceHistory {
                 if ((this.entries.get(seq)?.version ?? -1) <= change.version) this.entries.delete(seq)
                 this.removed.set(seq, change.version)
               }
-              const acceptedUpserts = change.upserts.map(entry => {
+              const acceptedUpserts = change.upserts.map(rawEntry => {
+                const entry = sanitizeSourceEntry(rawEntry)
                 this.removed.delete(entry.event.seq)
                 const resident = this.entries.get(entry.event.seq), previous = resident?.entry
                 if (resident && resident.version > change.version) return entry
@@ -443,7 +531,7 @@ export class RemoteSourceHistory {
               })
               this.accepted.record(change)
               this.version = change.version; this.acceptSession(change.session, change.version)
-              if (change.removed.length || acceptedUpserts.length) this.turnDirectory.invalidate()
+              if (change.removed.length || acceptedUpserts.length) this.turnDirectory.noteChanges(change.version, acceptedUpserts, change.removed)
               this.notifyEntries(acceptedUpserts)
               if (this.cachedOpening?.epoch === change.epoch && this.cachedOpening.version <= change.version) {
                 const head = this.cachedOpening, seqs = head.entries.map(entry => entry.event.seq)
@@ -537,7 +625,7 @@ export class RemoteSourceHistory {
   }
   /** Explicit source/account revocation cannot be undone by a delayed Pane release. */
   revokeCachedReading(): void {
-    this.cacheRevoked = true; this.cache?.remove(this.sessionId); this.cachedOpening = undefined; this.cachedWindows.clear()
+    this.cacheRevoked = true; this.liveHydrated = false; this.cache?.remove(this.sessionId); this.cachedOpening = undefined; this.cachedWindows.clear()
   }
   discardReconciledEntries(previous: readonly number[], page: SourcePage): void {
     const present = new Set<number>(page.entries.map(entry => entry.event.seq))
@@ -547,19 +635,24 @@ export class RemoteSourceHistory {
   currentEntries(seqs: readonly number[]): SessionEventLikeEntry[] {
     return seqs.flatMap(seq => { const value = this.entries.get(seq); if (!value) return []; value.used = ++this.clock; return [value.entry] })
   }
-  entriesAfter(seq: number): SourceEntry[] { return [...this.entries.values()].filter(value => value.version <= this.version).map(value => value.entry).filter(entry => entry.event.seq > seq).sort((a, b) => a.event.seq - b.event.seq) }
+  entriesAfter(seq: number, afterVersion = -1): SourceEntry[] { return [...this.entries.values()].filter(value => value.version > afterVersion && value.version <= this.version).map(value => value.entry).filter(entry => entry.event.seq > seq).sort((a, b) => a.event.seq - b.event.seq) }
   /** Pressure is source-wide; page admission remains a separate contract. */
-  admitWindow(window: RemoteHistoryWindow, entries: readonly SessionEventLikeEntry[], context: ReadonlySet<number>,
-    requested: readonly SessionEventLikeEntry[], direction: 'older' | 'newer'): SessionEventLikeEntry[] {
+  admitWindow(window: RemoteHistoryWindow | undefined, entries: readonly SessionEventLikeEntry[], context: ReadonlySet<number>,
+    requested: readonly SessionEventLikeEntry[], direction: 'older' | 'newer',
+    requiredContext: ReadonlySet<number> = context): { entries: SessionEventLikeEntry[]; context: Set<number> } {
     const other = new Set([...this.windows.values()].filter(value => value !== window).flatMap(value => value.sequences()))
     const present = new Set(entries.map(entry => entry.event.seq))
     const outside = [...other].filter(seq => !present.has(seq))
     const events = this.limits.events - outside.length
     const outsideBytes = outside.reduce((total, seq) => total + (this.entries.has(seq) ? size(this.entries.get(seq)!.entry) : 0), 0)
     const availableBytes = this.limits.bytes - outsideBytes
-    if (entries.length <= events && windowBytes(entries) <= availableBytes) return [...entries]
-    const headers = entries.filter(entry => context.has(entry.event.seq))
-    const body = entries.filter(entry => !context.has(entry.event.seq))
+    if (entries.length <= events && windowBytes(entries) <= availableBytes) return { entries: [...entries], context: new Set(context) }
+    // Reserve the incoming page's required dependency closure first so a dependency
+    // promoted to body by an earlier page (e.g., turn/start) is demoted back to
+    // context instead of being evicted and falsely triggering CAPACITY_EXCEEDED.
+    const protectedHeaders = new Set([...context, ...requiredContext])
+    const headers = entries.filter(entry => protectedHeaders.has(entry.event.seq))
+    const body = entries.filter(entry => !protectedHeaders.has(entry.event.seq))
     const plan = sourceRetentionPlan(body, [], direction, { events: events - headers.length, bytes: availableBytes - windowBytes(headers), size })
     let first = plan.first, last = plan.last
     // Other panes own their rows independently, including ones this pane trims.
@@ -575,12 +668,22 @@ export class RemoteSourceHistory {
       if (direction === 'older') last = group.start
       else first = group.end
     }
-    const retained = entriesBySeq([...headers, ...body.slice(first, last)])
+    const survivingBody = body.slice(first, last)
+    const retained = entriesBySeq([...headers, ...survivingBody])
     const retainedSeqs = new Set<number>(retained.map(entry => entry.event.seq))
     if (count > this.limits.events || used > this.limits.bytes || requested.some(entry => !retainedSeqs.has(entry.event.seq))) {
       throw new RemoteHistoryError('CAPACITY_EXCEEDED', 'The requested history and protected readers exceed this source cache budget. Existing history is unchanged.')
     }
-    return retained
+    const effectiveContext = new Set(context)
+    const minBodySeq = survivingBody[0]?.event.seq
+    const maxBodySeq = survivingBody.at(-1)?.event.seq
+    for (const seq of requiredContext) {
+      if (effectiveContext.has(seq)) continue
+      if (minBodySeq === undefined || maxBodySeq === undefined || seq < minBodySeq || seq > maxBodySeq) {
+        effectiveContext.add(seq)
+      }
+    }
+    return { entries: retained, context: effectiveContext }
   }
   trimCache(): void {
     let used = this.retainedBytes
@@ -619,7 +722,7 @@ export class RemoteSourceHistory {
     if (this.releaseTimer !== undefined) clearTimeout(this.releaseTimer)
     ++this.generation; this.lifetime.abort(); this.connection?.abort(); this.connection = undefined
     for (const window of [...this.windows.values()]) window.release()
-    this.entries.clear(); this.turnDirectory.reset(); this.pages.clear(); this.removed.clear(); this.observers.clear(); this.entryObservers.clear(); this.notifyVersion()
+    this.entries.clear(); this.liveHydrated = false; this.turnDirectory.reset(); this.pages.clear(); this.removed.clear(); this.observers.clear(); this.entryObservers.clear(); this.headObservers.clear(); this.notifyVersion()
   }
 }
 
@@ -731,7 +834,7 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
     if (this.recovery) return waitFor(this.recovery, signal).then(() => this.read(request, budget, signal, fresh))
     const key = JSON.stringify([request, fresh])
     let pending = this.pending.get(key)
-    if (!pending) {
+    if (!pending || pending.abort.signal.aborted) {
       const navigation = request.kind === 'latest' || request.kind === 'around' ? ++this.navigation : this.navigation
       const target = this.owner.recoveryTarget
       const abort = new AbortController(), lifetime = AbortSignal.any([abort.signal, this.abort.signal])
@@ -748,16 +851,33 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
       void work.finally(() => { current.settled = true; if (this.pending.get(key) === current) this.pending.delete(key) }).catch(() => {})
     }
     const current = pending; ++current.users
-    return waitFor(current.promise, signal).finally(() => { if (--current.users === 0 && !current.settled) current.abort.abort() })
+    return waitFor(current.promise, signal).finally(() => {
+      if (--current.users === 0 && !current.settled) {
+        if (this.pending.get(key) === current) this.pending.delete(key)
+        current.abort.abort()
+      }
+    })
   }
   private async performRead(request: HistoryReadV1, budget: Budget, signal: AbortSignal, navigation: number, fresh: boolean, resumeOffline = false): Promise<HistorySnapshotV1> {
     const epoch = this.owner.sourceEpoch
+    const matchesCurrentEdge = (expectedEdge: number | null): boolean => {
+      if (request.kind === 'before') {
+        return expectedEdge !== null && this.state.before !== null && parseCursor(this.state.before, epoch) === expectedEdge
+      }
+      if (request.kind === 'after') {
+        return expectedEdge !== null && this.state.after !== null && parseCursor(this.state.after, epoch) === expectedEdge
+      }
+      return true
+    }
     let input: Omit<SourceReadRequest, 'sessionId'>
+    let resident: SourcePage | undefined
+    let expectedEdge: number | null = null
     switch (request.kind) {
-      case 'before': input = { before: parseCursor(request.cursor, epoch) }; break
-      case 'after': input = { after: parseCursor(request.cursor, epoch) }; break
+      case 'before': expectedEdge = parseCursor(request.cursor, epoch); input = { before: expectedEdge }; break
+      case 'after': expectedEdge = parseCursor(request.cursor, epoch); input = { after: expectedEdge }; break
       case 'around': input = { around: Number(request.target.seq) }; break
       case 'latest': {
+        if (!fresh && this.state.hasAfter && !this.error && this.stateEpoch === epoch) resident = this.owner.residentHead()
         fresh ||= this.state.hasAfter || this.error !== undefined
         if (!fresh && this.seqs.length > 0 && this.stateEpoch === epoch && this.sourceVersion === this.owner.sourceVersion) {
           // Navigation changed even when all requested content is resident.
@@ -768,9 +888,15 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
         input = {}; break
       }
     }
-    const page = await this.owner.page(input, signal, fresh)
+    if ((request.kind === 'before' || request.kind === 'after') && !matchesCurrentEdge(expectedEdge)) {
+      return this.state
+    }
+    const page = resident ?? await this.owner.page(input, signal, fresh)
     signal.throwIfAborted()
     if (navigation !== this.navigation || epoch !== this.owner.sourceEpoch) throw new RemoteHistoryError('STALE_VERSION', 'A newer navigation superseded this page.')
+    if ((request.kind === 'before' || request.kind === 'after') && !matchesCurrentEdge(expectedEdge)) {
+      return this.state
+    }
     if (resumeOffline && (!this.openedFromOfflineFallback || this.pending.size)) return this.state
     const extending = request.kind === 'before' || request.kind === 'after'
     // The budget admits one source page. Previously accepted history belongs to
@@ -779,27 +905,45 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
       throw new RemoteHistoryError('CAPACITY_EXCEEDED', 'This source page and its dependencies exceed the reading admission budget.')
     }
     let entries = entriesBySeq(extending ? [...this.state.entries, ...page.entries] : page.entries)
-    const nextContext = extending ? mergedContext([{ entries: this.state.entries, context: this.context }, page]) : new Set(page.context)
+    let nextContext = extending ? mergedContext([{ entries: this.state.entries, context: this.context }, page]) : new Set(page.context)
+    const priorBefore = this.state.before ? parseCursor(this.state.before, epoch) : null
+    const priorAfter = this.state.after ? parseCursor(this.state.after, epoch) : null
     let hasBefore = request.kind === 'after' ? this.state.hasBefore : page.hasBefore
     let hasAfter = request.kind === 'before' ? this.state.hasAfter : page.hasAfter
-    let before = request.kind === 'after' && this.state.before ? parseCursor(this.state.before, epoch) : page.before
-    let after = request.kind === 'before' && this.state.after ? parseCursor(this.state.after, epoch) : page.after
-    if (extending && this.state.before) {
-      const prior = parseCursor(this.state.before, epoch)
-      if (before === null || prior <= before) { before = prior; hasBefore = this.state.hasBefore }
+    let before = request.kind === 'after' && priorBefore !== null ? priorBefore : page.before
+    let after = request.kind === 'before' && priorAfter !== null ? priorAfter : page.after
+    if (request.kind === 'before' && priorBefore !== null) {
+      if (before === null) {
+        // Authoritative empty extension closes the older edge while preserving the accepted body cursor.
+        before = priorBefore
+      } else if (priorBefore < before) {
+        before = priorBefore; hasBefore = this.state.hasBefore
+      }
     }
-    if (extending && this.state.after) {
-      const prior = parseCursor(this.state.after, epoch)
-      if (after === null || prior >= after) { after = prior; hasAfter = this.state.hasAfter }
+    if (request.kind === 'after' && priorAfter !== null) {
+      if (after === null) {
+        // Authoritative empty extension closes the newer edge while preserving the accepted body cursor.
+        after = priorAfter
+      } else if (priorAfter > after) {
+        after = priorAfter; hasAfter = this.state.hasAfter
+      }
     }
     let admitted: SessionEventLikeEntry[]
-    try { admitted = this.owner.admitWindow(this, entries, nextContext, page.entries, request.kind === 'before' ? 'older' : 'newer') }
-    catch (error) { this.owner.trimCache(); throw error }
+    try {
+      const result = this.owner.admitWindow(
+        this, entries, nextContext, page.entries,
+        request.kind === 'before' ? 'older' : 'newer',
+        new Set(page.context),
+      )
+      admitted = result.entries
+      nextContext = result.context
+    } catch (error) { this.owner.trimCache(); throw error }
     if (admitted.length !== entries.length) {
       const body = (entry: SessionEventLikeEntry) => !nextContext.has(entry.event.seq)
       const first = admitted.find(body), last = admitted.findLast(body)
-      if (first !== entries.find(body)) { before = first?.event.seq ?? null; hasBefore = true }
-      if (last !== entries.findLast(body)) { after = last?.event.seq ?? null; hasAfter = true }
+      const origFirst = entries.find(body), origLast = entries.findLast(body)
+      if (first !== origFirst) { before = first?.event.seq ?? origFirst?.event.seq ?? before; hasBefore = true }
+      if (last !== origLast) { after = last?.event.seq ?? origLast?.event.seq ?? after; hasAfter = true }
       entries = admitted
     }
     const base = this.state.version
@@ -822,11 +966,18 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
     if (updates.length > this.budget.events || windowBytes(updates) > this.budget.bytes) {
       this.fail(new RemoteHistoryError('CAPACITY_EXCEEDED', 'This source revision exceeds the reading admission budget.')); return
     }
-    let entries = entriesBySeq([...previous.entries.filter(entry => !removed.has(entry.event.seq)), ...updates])
-    try { entries = this.owner.admitWindow(this, entries, this.context, updates, 'newer') }
+    const merged = entriesBySeq([...previous.entries.filter(entry => !removed.has(entry.event.seq)), ...updates])
+    let entries: SessionEventLikeEntry[]
+    try {
+      const admitted = this.owner.admitWindow(this, merged, this.context, updates, 'newer', this.context)
+      entries = admitted.entries
+    }
     catch (error) { this.fail(error); return }
     const isBody = (entry: SessionEventLikeEntry) => !this.context.has(entry.event.seq)
-    const trimmedBefore = entries.find(isBody)?.event.seq !== previous.entries.find(isBody)?.event.seq
+    const mergedHeadSeq = merged.find(isBody)?.event.seq
+    const nextHeadSeq = entries.find(isBody)?.event.seq
+    const prevHeadSeq = previous.entries.find(isBody)?.event.seq
+    const trimmedBefore = mergedHeadSeq !== undefined && nextHeadSeq !== mergedHeadSeq
     const hasAfter = previous.hasAfter || deferredTail
     const changed = entries.length !== previous.entries.length || entries.some((entry, index) => entry !== previous.entries[index])
     if (!changed && !headChanged) {
@@ -837,7 +988,8 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
     }
     this.seqs = entries.map(entry => entry.event.seq)
     const appended = updates.some(entry => entry.event.seq > tail)
-    const before = trimmedBefore ? entries.find(entry => !this.context.has(entry.event.seq))?.event.seq ?? null : previous.before ? parseCursor(previous.before, this.stateEpoch) : null
+    const before = trimmedBefore || previous.before === null || nextHeadSeq !== prevHeadSeq
+      ? nextHeadSeq ?? null : parseCursor(previous.before, this.stateEpoch)
     const after = !previous.hasAfter && appended ? entries.filter(entry => !this.context.has(entry.event.seq)).at(-1)?.event.seq ?? null : previous.after ? parseCursor(previous.after, this.stateEpoch) : null
     this.state = this.snapshot(entries, before, after, previous.hasBefore || trimmedBefore, hasAfter); this.stage()
     let changes: SessionEventChange[] = []
@@ -929,7 +1081,9 @@ class RemoteHistoryWindow implements HistoryFeedV1 {
       }
     }
     if (!page) {
-      const fallback = await this.owner.reconcilePage(live || first === undefined ? {} : { around: first }, signal)
+      // Never reuse a sequence number from a superseded epoch as an `around` target:
+      // on epoch replacement, open the new epoch's authoritative latest window.
+      const fallback = await this.owner.reconcilePage(live || !sameEpoch || first === undefined ? {} : { around: first }, signal)
       page = admit([fallback])
     }
     signal.throwIfAborted()

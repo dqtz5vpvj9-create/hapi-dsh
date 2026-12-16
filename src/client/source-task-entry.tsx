@@ -1,8 +1,9 @@
 /** The exact rendered SessionBinding owns native queue and Goal operations. */
 import type { Context } from '@deepseek-ai/cordis';
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client';
 import { useSyncExternalStore } from 'react';
 import { isSourceSessionId } from '../remote/protocol.ts';
+import { isAcpSourceEngine } from './remote-structured-input.ts';
 import type { RemoteSourceSession } from './remote-sessions.ts';
 import { RemoteTaskEntry, remoteNativeTaskStyles } from './remote-native-tasks.tsx';
 import { useWorkspacePane } from './surface/pane-context.tsx';
@@ -16,7 +17,7 @@ export function installSourceTaskEntry(ctx: Context): () => void {
         const supported = useSyncExternalStore(listener => session?.metadata?.subscribe(listener) ?? (() => {}),
             () => {
                 const meta = session?.metadata?.getSnapshot();
-                return Boolean(meta?.codex || meta?.engine === 'antigravity' || meta?.engine === 'claude');
+                return Boolean(meta?.codex || isAcpSourceEngine(meta?.engine));
             });
         if (!visible || !supported || !session || !isSourceSessionId(props.sessionId)) return null;
         return <RemoteTaskEntry session={session} api={ctx.remote.hhpi} language={language}/>;

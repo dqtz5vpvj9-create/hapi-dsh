@@ -183,7 +183,7 @@ export function KeyEditor(props: { t: TerminalTranslate; error?: string | null; 
                     <Button variant="secondary" onClick={() => { setJsonText(exportLayout(props.keys)); setJsonOpen(value => !value); setJsonError('') }}>{t('terminal.keys.json')}</Button>
                     {jsonOpen ? <div className="space-y-2"><textarea aria-label={t('terminal.keys.json')} className={`${FIELD_CLASS} h-48 font-mono text-xs`} value={jsonText} onChange={event => setJsonText(event.target.value)}/><Button onClick={() => {
                         try { props.onChange([...importLayout(jsonText), ...props.keys.filter(key => key.row === 0)]); setJsonError('') } catch (error) { setJsonError(error instanceof Error ? error.message : String(error)) }
-                    }}>{t('terminal.keys.applyJson')}</Button>{jsonError ? <p role="alert" className="text-sm text-[var(--app-badge-error-text)]">{jsonError}</p> : null}</div> : null}
+                    }}>{t('terminal.keys.applyJson')}</Button>{jsonError ? <p role="alert" className="text-sm text-[var(--app-badge-error-text)]">{t('terminal.keys.invalidLayout')}</p> : null}</div> : null}
                 </div>
         </TerminalDialog>
     )

@@ -1,9 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
+import { forgeAddress } from './source-forge.ts'
+import { PaneFilesState } from './pane-files-state.tsx'
+import { userErrorText } from './error-policy.ts'
+import { Component, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
-import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives'
-import { filterSessions, sessionLocation, type WorkspaceController } from './controller.ts'
+import { Button, Input } from '@deepseek-ai/dsh-client-ui-primitives/client'
+import { MIN_PANE_WIDTH, filterSessions, sessionLocation, type WorkspaceController } from './controller.ts'
 import { isSourceSessionId } from '../remote/protocol.ts'
-import { isInternalIdentifier, readableEngine, readableHost, stableLabel } from './locales.ts'
+import { browserWorkspaceLanguage, isInternalIdentifier, readableEngine, readableHost, stableLabel } from './locales.ts'
 import type { WorkspaceKey, WorkspaceTranslate } from './locales.ts'
 import { paneRectangles, panes, splitBoundaries, type PaneNode, type SplitBoundary, type WorkspaceWindow } from './model.ts'
 import { PrefixKeys, runWorkspaceCommand, WORKSPACE_PREFIX_TIMEOUT_MS } from './shortcuts.ts'
@@ -26,9 +29,12 @@ import { WorkspaceSourceExportPanel } from './source-export.tsx'
 import { MachineHealthRow } from './machine-health-view.tsx'
 import { useWorkspacePaneDrop, dropOnWorkspaceWindow } from './workspace-drag.tsx'
 import { useWorkspaceLinks, WorkspaceLinkNotice } from './workspace-links.tsx'
+import { useDebouncedOffline } from './lifecycle-resilience.ts'
 import { acceptsWorkspaceDrag, writeWorkspaceDrag } from '../workspace/drag.ts'
 import { SidebarScrollAnchor } from './sidebar-scroll.tsx'
 import { SidebarWindow, type SidebarScrollObserver } from './sidebar-window.tsx'
+const estimateRecentRowSize = (item: { heading?: string | null | undefined; followingDay?: boolean | undefined }, base: number): number =>
+    base + (item.heading ? item.followingDay ? 37 : 26 : 0)
 import { SidebarScope } from './sidebar-scope.tsx'
 import { SidebarSearchControls } from './sidebar-search-controls.tsx'
 import { ReadStateIndicator, SessionRowState, SessionTime } from './sidebar-row-state.tsx'
@@ -51,7 +57,7 @@ function ActivityDot({ kind, pending, compacting, latest, t }: { kind: ActivityK
     </span>
 }
 
-export function WorkspaceIcon({ kind, size = 16 }: { kind: 'horizontal' | 'vertical' | 'add' | 'close' | 'zoom' | 'grid' | 'restore' | 'more' | 'search' | 'refresh' | 'sidebar' | 'help' | 'folder' | 'back' | 'pin' | 'unpin' | 'archive' | 'unarchive'; size?: number }) {
+export function WorkspaceIcon({ kind, size = 16 }: { kind: 'horizontal' | 'vertical' | 'add' | 'close' | 'zoom' | 'grid' | 'restore' | 'more' | 'search' | 'refresh' | 'sidebar' | 'help' | 'folder' | 'git' | 'back' | 'pin' | 'unpin' | 'archive' | 'unarchive'; size?: number }) {
     const paths = {
         horizontal: 'M3 3h18v18H3zM12 3v18', vertical: 'M3 3h18v18H3zM3 12h18',
         add: 'M12 5v14M5 12h14', close: 'm6 6 12 12M6 18 18 6', zoom: 'M8 3H3v5M16 3h5v5M21 16v5h-5M8 21H3v-5',
@@ -61,23 +67,38 @@ export function WorkspaceIcon({ kind, size = 16 }: { kind: 'horizontal' | 'verti
         sidebar: 'M3 3h18v18H3zM9 3v18', help: 'M9 9a3 3 0 0 1 6 0c0 2-3 2-3 5M12 18h.01M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0',
         pin: 'M8 3h8l-1 7 3 3v2H6v-2l3-3zM12 15v6', unpin: 'm3 3 18 18M9 3h7l-1 7M7 12l-1 1v2h9M12 15v6',
         archive: 'M3 4h18v4H3zM5 8v12h14V8M9 12h6', unarchive: 'M3 4h18v4H3zM5 8v12h14V8M12 17v-6m-3 3 3-3 3 3',
+        git: 'M6 3v13m0 0a3 3 0 1 0 0 6 3 3 0 1 0 0-6M18 2a3 3 0 1 0 0 6 3 3 0 1 0 0-6M18 8c0 6-12 2-12 8',
         folder: 'M3 7V4h6l2 3h10v13H3zM3 10h18', back: 'm15 18-6-6 6-6',
     }
     return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={paths[kind]}/></svg>
 }
 
-function IconButton({ label, icon, onClick, disabled = false, pressed }: {
-    label: string; icon: Parameters<typeof WorkspaceIcon>[0]['kind']; onClick: () => void; disabled?: boolean; pressed?: boolean
+function IconButton({ label, icon, onClick, disabled = false, pressed, agentId }: {
+    label: string; icon: Parameters<typeof WorkspaceIcon>[0]['kind']; onClick: () => void; disabled?: boolean; pressed?: boolean; agentId?: string
 }) {
-    return <button type="button" className="hapi-icon-button" title={label} aria-label={label} onClick={onClick} disabled={disabled} aria-pressed={pressed}><WorkspaceIcon kind={icon}/></button>
+    return <button type="button" className="hapi-icon-button" title={label} aria-label={label} onClick={onClick} disabled={disabled} aria-pressed={pressed} data-agent-id={agentId}><WorkspaceIcon kind={icon}/></button>
+}
+
+function WindowTabCloseButton({ label, onClose }: { label: string; onClose: () => void }) {
+    return <button type="button" className="hapi-window-tab-close" title={label} aria-label={label} tabIndex={-1}
+        onPointerDown={event => { event.stopPropagation() }}
+        onClick={event => { event.stopPropagation(); onClose() }}><WorkspaceIcon kind="close"/></button>
 }
 
 export function Dialog({ title, children, close, t }: { title: string; children: ReactNode; close: () => void; t: WorkspaceTranslate }) {
     const ref = useRef<HTMLDialogElement>(null)
+    const closeRef = useRef(close)
+    closeRef.current = close
     useEffect(() => {
         const dialog = ref.current
-        dialog?.showModal()
-        return () => { dialog?.close() }
+        if (dialog && !dialog.open) dialog.showModal()
+        const onKeyDown = (event: KeyboardEvent): void => {
+            if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+            if (!dialog?.open) return
+            event.preventDefault(); event.stopPropagation(); closeRef.current()
+        }
+        document.addEventListener('keydown', onKeyDown)
+        return () => { document.removeEventListener('keydown', onKeyDown); if (dialog?.open) dialog.close() }
     }, [])
     return <dialog ref={ref} className="hapi-dialog" aria-label={title} onCancel={event => { event.preventDefault(); close() }}>
         <header><h2>{title}</h2><IconButton label={t('dismiss')} icon="close" onClick={close}/></header>
@@ -90,15 +111,15 @@ function RenameDialog({ title, initial, save, close, t }: {
 }) {
     const [value, setValue] = useState(initial)
     const [pending, setPending] = useState(false)
-    const [error, setError] = useState<string | null>(null)
+    const [error, setError] = useState<string | null>(null), alive = useRef(true); useEffect(() => { alive.current = true; return () => { alive.current = false } }, [])
     return <Dialog title={title} close={close} t={t}><form onSubmit={event => {
         event.preventDefault()
         if (pending || !value.trim()) return
-        setPending(true)
-        void Promise.resolve().then(() => save(value)).then(close, error => setError(error instanceof Error ? error.message : String(error))).finally(() => setPending(false))
+        setPending(true); setError(null)
+        void Promise.resolve().then(() => save(value)).then(() => { if (alive.current) close() }, error => { if (alive.current) setError(error instanceof Error ? error.message : String(error)) }).finally(() => { if (alive.current) setPending(false) })
     }}>
-        <label>{t('name')}<Input autoFocus maxLength={200} value={value} onChange={event => setValue(event.currentTarget.value)} disabled={pending}/></label>
-        {error && <p className="hapi-error" role="alert" title={error}>{error}</p>}
+        <label>{t('name')}<Input autoFocus maxLength={200} value={value} onChange={(event: import("react").ChangeEvent<HTMLInputElement>) => { setValue(event.currentTarget.value); if (error) setError(null) }} disabled={pending}/></label>
+        {error && <p className="hapi-error" role="alert">{userErrorText(error, document.documentElement.lang || browserWorkspaceLanguage())}</p>}
         <div className="hapi-button-row"><Button variant="outline" size="sm" type="button" onClick={close}>{t('cancel')}</Button><Button variant="primary" size="sm" type="submit" disabled={pending || !value.trim()}>{t('save')}</Button></div>
     </form></Dialog>
 }
@@ -112,11 +133,15 @@ function ResizeHandle({ boundary, controller, stage, t }: { boundary: SplitBound
     const style: CSSProperties = horizontal
         ? { left: `${position}%`, top: `${boundary.crossStart}%`, height: `${boundary.crossSize}%` }
         : { top: `${position}%`, left: `${boundary.crossStart}%`, width: `${boundary.crossSize}%` }
+    const clampRatio = (value: number, pixels: number): number => {
+        const minimum = horizontal && pixels > 0 ? Math.min(0.5, Math.max(0.08, MIN_PANE_WIDTH / pixels)) : 0.08
+        return Math.max(minimum, Math.min(1 - minimum, value))
+    }
     const pointerRatio = (event: ReactPointerEvent<HTMLDivElement>): number | null => {
         const current = drag.current
         if (!current || current.pointerId !== event.pointerId) return null
         const delta = ((horizontal ? event.clientX : event.clientY) - current.coordinate) / current.pixels
-        return Math.max(0.08, Math.min(0.92, current.left / (current.left + current.right) + delta))
+        return clampRatio(current.left / (current.left + current.right) + delta, current.pixels)
     }
     return <div className={`hapi-resize ${horizontal ? 'hapi-resize-horizontal' : 'hapi-resize-vertical'}`} style={style}
         role="separator" tabIndex={0} aria-label={t('resize')} aria-orientation={horizontal ? 'vertical' : 'horizontal'}
@@ -148,10 +173,27 @@ function ResizeHandle({ boundary, controller, stage, t }: { boundary: SplitBound
             if (!increase && !decrease) return
             event.preventDefault()
             const delta = (increase ? 1 : -1) * (event.shiftKey ? 0.1 : 0.02)
-            const value = Math.max(0.08, Math.min(0.92, ratio + delta))
+            const value = clampRatio(ratio + delta, (stage?.clientWidth ?? 0) * boundary.pairSize / 100)
             const total = boundary.leftWeight + boundary.rightWeight
             controller.store.resize(boundary.splitId, boundary.boundary, total * value, total * (1 - value))
         }}/>
+}
+
+class PaneContentBoundary extends Component<{ resetKey: string; sessionId: string; language: string; t: WorkspaceTranslate; close: () => void; children: ReactNode }, { error?: unknown }> {
+    override state: { error?: unknown } = {}
+    private readonly clearError = (): void => { this.setState({ error: undefined }) }
+    static getDerivedStateFromError(error: unknown): { error: unknown } { return { error } }
+    override componentDidUpdate(prev: { resetKey: string }): void {
+        if (prev.resetKey !== this.props.resetKey && this.state.error !== undefined) this.setState({ error: undefined })
+    }
+    override render(): ReactNode {
+        if (this.state.error !== undefined) {
+            return <PaneOpenError
+                lease={{ hostId: 'local', sessionId: this.props.sessionId, status: 'failed', error: userErrorText(this.state.error, this.props.language), retryable: true }}
+                language={this.props.language} t={this.props.t} retry={this.clearError} close={this.props.close}/>
+        }
+        return this.props.children
+    }
 }
 
 function WorkspacePane({ pane, window, focused, hidden, mobile, style, controller, bind, create, language, t }: {
@@ -185,13 +227,32 @@ function WorkspacePane({ pane, window, focused, hidden, mobile, style, controlle
     }, [hidden])
     const title = !summary && lease?.sourceResolution && !snapshot.sourcePaneTitles[pane.id] ? t('originalConversation')
         : paneTitle(pane, snapshot.catalog.byId, t('newPane'), snapshot.sourcePaneTitles)
+    const target = pane.resource.kind === 'view' ? pane.resource.target : undefined
+    const files = target && (target.type === 'tab' && target.kind === 'files' || 'address' in target && target.address === 'sidebar://files')
+    const close = () => controller.store.closePane(pane.id)
     const activity = sessionActivity(summary)
     const zoomed = snapshot.layout.zoomed[window.id] === true && focused
+    const rawPaneOffline = !hidden && pane.resource.kind === 'chat' && Boolean(summary) && activity.kind === 'offline' && (!lease || lease.status === 'opening')
+    const showPaneOffline = useDebouncedOffline(rawPaneOffline)
+    const promotePreviewOnInteract = () => {
+        if (!hidden && window.preview) controller.store.keepWindow(window.id)
+    }
     return <section ref={element} className={`hapi-pane${focused ? ' hapi-pane-focused' : ''}`} style={{ ...style, ...(hidden ? { display: 'none' } : {}) }}
-        data-pane-id={pane.id} data-session-id={pane.resource.kind === 'chat' ? pane.resource.sessionId : ''} aria-hidden={hidden}
+        data-agent-id="dsh.web.pane" data-pane-id={pane.id} data-session-id={pane.resource.kind === 'chat' ? pane.resource.sessionId : ''} aria-hidden={hidden}
         data-hapi-pane-state={pane.resource.kind === 'empty' ? 'empty' : hidden && !lease?.reference ? 'deferred' : lease?.status ?? 'opening'}
         data-hapi-pane-visible={!hidden} aria-label={`${t('pane')}: ${title}`} tabIndex={focused && !hidden ? 0 : -1} {...drop.handlers}
-        onFocusCapture={() => { if (!hidden) controller.store.focus(pane.id) }} onPointerDownCapture={() => { if (!hidden) controller.focusPane(pane.id) }}>
+        onFocusCapture={() => { if (!hidden) controller.store.focus(pane.id) }}
+        onPointerDownCapture={() => { if (!hidden) controller.focusPane(pane.id) }}
+        onInputCapture={promotePreviewOnInteract}
+        onPasteCapture={promotePreviewOnInteract}
+        onSubmitCapture={promotePreviewOnInteract}
+        onClickCapture={event => {
+            if (!window.preview || hidden) return
+            const targetEl = event.target instanceof Element ? event.target : null
+            if (targetEl?.closest('button[type="submit"], [data-agent-id*="send"], [data-agent-id*="submit"], [data-agent-id*="approve"], .hhpi-bg-tasks-dock button')) {
+                controller.store.keepWindow(window.id)
+            }
+        }}>
         <header className="hapi-pane-header" data-hapi-pane-header={pane.id}>
             <div className="hapi-pane-heading" data-hapi-pane-drag title={[title, location.machineName, summary?.cwd, t('paneDrag')].filter(Boolean).join('\n')} draggable={!hidden}
                 onDragStart={event => { event.stopPropagation(); writeWorkspaceDrag(event.dataTransfer, { kind: 'pane', paneId: pane.id }) }}>
@@ -199,22 +260,36 @@ function WorkspacePane({ pane, window, focused, hidden, mobile, style, controlle
                 <span>{readableTitle(title, t, 200)}</span>
             </div>
             <div className="hapi-pane-toolbar" role="group" aria-label={t('paneActions')}>
-                <IconButton label={t('newPane')} icon="add" onClick={() => { controller.store.focus(pane.id); controller.store.split('horizontal'); controller.requestSessionPicker() }}/>
-                <IconButton label={t(zoomed ? 'unzoom' : 'zoom')} icon="zoom" pressed={zoomed}
+                <IconButton label={t('newPane')} icon="add" agentId="dsh.web.pane.new" onClick={() => { controller.store.focus(pane.id); controller.splitForPicker('horizontal') }}/>
+                <IconButton label={t(zoomed ? 'unzoom' : 'zoom')} icon="zoom" pressed={zoomed} agentId="dsh.web.pane.zoom"
                     onClick={() => { controller.store.focus(pane.id); controller.store.toggleZoom() }}/>
-                <IconButton label={t('projectFiles')} icon="folder" disabled={pane.resource.kind === 'empty'} onClick={() => {
+                <IconButton label={t('projectFiles')} icon="folder" disabled={pane.resource.kind === 'empty'} agentId="dsh.web.pane.files" onClick={() => {
                     if (pane.resource.kind === 'empty') return
                     controller.store.focus(pane.id)
-                    controller.openTab('files', { sessionId: pane.resource.sessionId, beside: 'horizontal' })
+                    controller.openTab('files', { sessionId: pane.resource.sessionId, beside: 'horizontal' }); const focusedId = controller.store.focusedPane().id; if (controller.getSnapshot().leases.get(focusedId)?.status === 'failed') controller.retryPane(focusedId)
                 }}/>
-                <IconButton label={t('closePane')} icon="close" onClick={() => controller.store.closePane(pane.id)}/>
+                {pane.resource.kind==='chat' && (sourceProjection(summary) || (summary && isSourceSessionId(summary.sourceSessionId))) && <IconButton label={language.startsWith('zh')?'Git 改动与评审':'Git changes and reviews'} icon="git" agentId="dsh.web.pane.git" onClick={() => {
+                    if(pane.resource.kind!=='chat')return
+                    controller.store.focus(pane.id)
+                    controller.openResource(forgeAddress(summary!.sourceSessionId), { sessionId: pane.resource.sessionId, beside: 'horizontal' })
+                    controller.retryPane(controller.store.focusedPane().id)
+                }}/>}
+                <IconButton label={t('closePane')} icon="close" agentId="dsh.web.pane.close" onClick={() => controller.store.closePane(pane.id)}/>
                 <PaneMenu pane={pane} window={window} controller={controller} t={t}/>
             </div>
         </header>
         <div className="hapi-pane-body">
-            {pane.resource.kind === 'empty' ? <div className="hapi-empty"><WorkspaceIcon kind="grid" size={34}/><h2>{t('chooseSession')}</h2><p>{t('emptyHelp')}</p><button type="button" onClick={controller.requestSessionPicker}>{t('openConversation')}</button><button type="button" onClick={create}>{t('newSession')}</button>{!mobile && <kbd>Ctrl B → %</kbd>}</div>
-                : lease?.status === 'failed' ? <PaneOpenError lease={lease} language={language} t={t} retry={() => controller.retryPane(pane.id)}/>
-                : bind(pane, !hidden)}
+            {showPaneOffline &&
+                <div role="status" className="hapi-source-latest"><span>{t('sourceNotConnected')}</span>
+                    <button type="button" data-agent-id="dsh.web.pane.retry" onClick={() => { void controller.refresh().catch(controller.report) }}>{t('retry')}</button>
+                </div>}
+            {pane.resource.kind === 'empty' ? <div className="hapi-empty"><WorkspaceIcon kind="grid" size={34}/><h2>{t('chooseSession')}</h2><p>{t('emptyHelp')}</p><button type="button" data-agent-id="dsh.web.pane.open-conversation" onClick={controller.requestSessionPicker}>{t('openConversation')}</button><button type="button" data-agent-id="dsh.web.pane.new-session" onClick={create}>{t('newSession')}</button>{!mobile && <kbd>Ctrl B → %</kbd>}</div>
+                : lease?.status === 'failed' ? <PaneOpenError lease={lease} language={language} t={t} close={close} retry={() => controller.retryPane(pane.id)}/>
+                : <PaneContentBoundary resetKey={`${pane.id}:${pane.resource.sessionId}`} sessionId={pane.resource.sessionId} language={language} t={t} close={close}>
+                    {files && pane.resource.kind === 'view' ? <PaneFilesState key={pane.resource.viewId} visible={!hidden} chinese={language.startsWith('zh')} cwd={summary?.cwd} close={close}>
+                        {bind(pane, !hidden)}
+                    </PaneFilesState> : bind(pane, !hidden)}
+                </PaneContentBoundary>}
         </div>
         {drop.position && <div className="hapi-dock-indicator" data-hapi-drop={drop.position} aria-hidden="true"/>}
     </section>
@@ -222,26 +297,22 @@ function WorkspacePane({ pane, window, focused, hidden, mobile, style, controlle
 
 function PaneMenuItems({ pane, window, controller, t }: { pane: PaneNode; window: WorkspaceWindow; controller: WorkspaceController; t: WorkspaceTranslate }) {
     const layout = controller.getSnapshot().layout
+    const windowNumberById = new Map(layout.windows.map((w, i) => [w.id, i + 1]))
     const row = pane.resource.kind === 'empty' ? undefined : controller.getSnapshot().catalog.byId[pane.resource.sessionId]
-    const split = (axis: 'horizontal' | 'vertical'): void => { controller.store.focus(pane.id); controller.store.split(axis); controller.requestSessionPicker() }
+    const split = (axis: 'horizontal' | 'vertical'): void => { controller.store.focus(pane.id); controller.splitForPicker(axis) }
     return <>
         {pane.resource.kind !== 'empty' && <>
             <button type="button" onClick={() => { if (pane.resource.kind !== 'empty') { controller.store.focus(pane.id); controller.openTab('guide', { sessionId: pane.resource.sessionId, beside: 'horizontal' }) } }}>{t('pluginViewsBeside')}</button>
-            <button type="button" onClick={() => { if (pane.resource.kind !== 'empty') { controller.store.focus(pane.id); controller.openTab('files', { sessionId: pane.resource.sessionId, beside: 'horizontal' }) } }}>{t('projectFiles')}</button>
-            <button type="button" onClick={() => { if (pane.resource.kind !== 'empty') { controller.store.focus(pane.id); controller.openTab('terminal', { sessionId: pane.resource.sessionId, beside: 'horizontal' }) } }}>{t('terminal')}</button>
+            <button type="button" onClick={() => { if (pane.resource.kind !== 'empty') { controller.store.focus(pane.id); controller.openTab('files', { sessionId: pane.resource.sessionId, beside: 'horizontal' }); const id = controller.store.focusedPane().id; if (controller.getSnapshot().leases.get(id)?.status === 'failed') controller.retryPane(id) } }}>{t('projectFiles')}</button>
+            <button type="button" onClick={() => { if (pane.resource.kind !== 'empty') { controller.store.focus(pane.id); controller.openTab('terminal', { sessionId: pane.resource.sessionId, beside: 'vertical' }); const id = controller.store.focusedPane().id; if (controller.getSnapshot().leases.get(id)?.status === 'failed') controller.retryPane(id) } }}>{t('terminal')}</button>
         </>}
         <button type="button" onClick={() => { controller.store.focus(pane.id); controller.requestSessionPicker() }}>{t('openConversation')}</button>
         <button type="button" onClick={() => split('horizontal')}>{t('splitHorizontal')}</button>
         <button type="button" onClick={() => split('vertical')}>{t('splitVertical')}</button>
         <button type="button" onClick={() => { controller.store.focus(pane.id); controller.store.toggleZoom() }}>{t(layout.zoomed[window.id] ? 'unzoom' : 'zoom')}</button>
-        {layout.windows.filter(other => other.id !== window.id).map(other => <button type="button" key={other.id} onClick={() => controller.store.movePane(pane.id, other.id)}>{t('moveTo')} · {windowAlias(other, layout.windows.indexOf(other) + 1)}</button>)}
-        <button type="button" onClick={() => controller.store.movePaneToNewWindow(pane.id)}>{t('moveToNewWindow')}</button>
+        {layout.windows.filter(other => other.id !== window.id).map(other => <button type="button" key={other.id} onClick={() => controller.store.movePane(pane.id, other.id)}>{t('moveTo')} · {windowAlias(other, windowNumberById.get(other.id) ?? 1)}</button>)}
+        <button type="button" onClick={() => { try { controller.store.movePaneToNewWindow(pane.id) } catch (error) { controller.report(error) } }}>{t('moveToNewWindow')}</button>
         <button type="button" onClick={() => controller.store.closePane(pane.id)}>{t('closePane')}</button>
-        {controller.getSnapshot().conflict ? <>
-            <span className="hapi-layout-sync-help">{t('layoutConflict')}</span>
-            <button type="button" onClick={() => controller.resolveConflict('local')}>{t('keepLocal')}</button>
-            <button type="button" onClick={() => controller.resolveConflict('server')}>{t('useServer')}</button>
-        </> : controller.getSnapshot().persistence === 'failed' && <button type="button" onClick={controller.retryPersistence}>{t('retryLayoutSync')}</button>}
         {controller.getSnapshot().hasLayoutRecovery && <button type="button" onClick={controller.restoreLayoutRecovery}>{t('restoreBrowserLayout')}</button>}
     </>
 }
@@ -255,7 +326,7 @@ function PaneMenu({ pane, window, controller, t }: { pane: PaneNode; window: Wor
 
 export function WorkspaceRoot({ controller, language, t, preferences, prepareNavigation }: WorkspaceRootProps) {
     const workspaceRoot = useRef<HTMLDivElement>(null)
-    const links = useWorkspaceLinks(preferences, prepareNavigation)
+    const links = useWorkspaceLinks(preferences, prepareNavigation, controller.openPaneFile)
     const snapshot = useSyncExternalStore(controller.subscribe, controller.getSnapshot)
     const { layout } = snapshot
     const [stage, setStage] = useState<HTMLDivElement | null>(null)
@@ -275,16 +346,37 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
     const mobile = useNarrowViewport()
     const visibleHeight = useWorkspaceViewport(workspaceRoot, mobile)
     const windowTabs = useRef<HTMLDivElement>(null)
+    const windowTabsShell = useRef<HTMLDivElement>(null)
+    const windowTabsThumb = useRef<HTMLDivElement>(null)
     const paneTabs = useRef<HTMLDivElement>(null)
     const active = controller.store.active()
     const activePane = controller.store.focusedPane()
+    const activeTitle = activePane.resource.kind === 'empty' ? undefined : snapshot.catalog.byId[activePane.resource.sessionId]?.displayTitle
+    useEffect(() => {
+        const title = activeTitle ? `${activeTitle} · DeepSeek Harness` : 'DeepSeek Harness'
+        if (document.title !== title) document.title = title
+        const frame = requestAnimationFrame(() => {
+            if (document.title !== title) document.title = title
+        })
+        return () => cancelAnimationFrame(frame)
+    }, [activeTitle, layout.activeWindowId, activePane.id])
     useEffect(() => {
         if (!snapshot.pickingSession && !snapshot.creation) controller.store.pruneEmptyPanes()
     }, [controller, layout.revision, snapshot.pickingSession, snapshot.creation])
     useLayoutEffect(() => {
-        windowTabs.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-        paneTabs.current?.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    }, [layout.activeWindowId, layout.focused[active.id], mobile])
+        const scrollHorizontally = (container: HTMLElement | null): void => {
+            if (!container) return
+            const selected = container.querySelector<HTMLElement>('[aria-selected="true"]')
+            if (!selected) return
+            const tab = selected.closest<HTMLElement>('.hapi-window-tab') ?? selected
+            const box = container.getBoundingClientRect()
+            const rect = tab.getBoundingClientRect()
+            if (rect.left < box.left) container.scrollLeft += rect.left - box.left
+            else if (rect.right > box.right) container.scrollLeft += rect.right - box.right
+        }
+        scrollHorizontally(windowTabs.current)
+        scrollHorizontally(paneTabs.current)
+    }, [layout.activeWindowId, layout.focused[active.id], layout.windows.length, mobile])
     useEffect(() => () => windowPress.dispose(), [windowPress])
     useLayoutEffect(() => {
         const node = windowMenuRef.current
@@ -360,12 +452,46 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
     })
     useEffect(() => {
         const node = windowTabs.current
-        if (!node) return
+        const shell = windowTabsShell.current
+        const thumb = windowTabsThumb.current
+        if (!node || !shell) return
         let amount = 0, lastAt = 0
+        let hideTimer: ReturnType<typeof setTimeout> | undefined
+        const syncMetrics = (): void => {
+            const clientWidth = node.clientWidth
+            const scrollWidth = node.scrollWidth
+            const maxScroll = Math.max(0, scrollWidth - clientWidth)
+            const overflow = maxScroll > 1
+            shell.dataset.overflow = overflow ? 'true' : 'false'
+            shell.dataset.scrollLeft = overflow && node.scrollLeft > 1 ? 'true' : 'false'
+            shell.dataset.scrollRight = overflow && node.scrollLeft < maxScroll - 1 ? 'true' : 'false'
+            if (thumb) {
+                if (!overflow || clientWidth <= 0 || scrollWidth <= 0) {
+                    thumb.style.width = '0px'
+                    thumb.style.transform = 'translateX(0px)'
+                } else {
+                    const thumbWidth = Math.max(24, Math.min(clientWidth, Math.round((clientWidth / scrollWidth) * clientWidth)))
+                    const maxOffset = Math.max(0, clientWidth - thumbWidth)
+                    const offset = maxScroll > 0 ? Math.round((node.scrollLeft / maxScroll) * maxOffset) : 0
+                    thumb.style.width = `${thumbWidth}px`
+                    thumb.style.transform = `translateX(${offset}px)`
+                }
+            }
+        }
+        const wakeScrollbar = (): void => {
+            shell.dataset.scrolling = 'true'
+            if (hideTimer !== undefined) clearTimeout(hideTimer)
+            hideTimer = setTimeout(() => { delete shell.dataset.scrolling }, 800)
+        }
+        const onScroll = (): void => { syncMetrics(); wakeScrollbar() }
         const wheel = (event: WheelEvent): void => {
             if (event.ctrlKey || event.metaKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return
             if (node.scrollWidth > node.clientWidth + 1) {
-                event.preventDefault(); node.scrollLeft += event.deltaY; return
+                event.preventDefault()
+                node.scrollLeft += event.deltaY
+                syncMetrics()
+                wakeScrollbar()
+                return
             }
             const now = performance.now()
             if (now - lastAt > 350) amount = 0
@@ -375,9 +501,52 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
                 controller.cancelStartupFocus(); controller.store.cycleWindow(amount > 0 ? 1 : -1); lastAt = now; amount = 0
             }
         }
+        let drag: { pointerId: number; startX: number; startScrollLeft: number; ratio: number } | null = null
+        const onThumbDown = (event: PointerEvent): void => {
+            if (!thumb || event.button !== 0) return
+            const maxScroll = Math.max(0, node.scrollWidth - node.clientWidth)
+            const thumbWidth = thumb.getBoundingClientRect().width
+            const maxOffset = Math.max(1, node.clientWidth - thumbWidth)
+            if (maxScroll <= 1) return
+            event.preventDefault(); event.stopPropagation()
+            thumb.setPointerCapture(event.pointerId)
+            drag = { pointerId: event.pointerId, startX: event.clientX, startScrollLeft: node.scrollLeft, ratio: maxScroll / maxOffset }
+            shell.dataset.dragging = 'true'
+        }
+        const onThumbMove = (event: PointerEvent): void => {
+            if (!drag || event.pointerId !== drag.pointerId) return
+            node.scrollLeft = drag.startScrollLeft + (event.clientX - drag.startX) * drag.ratio
+            syncMetrics()
+        }
+        const onThumbEnd = (event: PointerEvent): void => {
+            if (!drag || event.pointerId !== drag.pointerId) return
+            drag = null
+            delete shell.dataset.dragging
+            wakeScrollbar()
+        }
+        syncMetrics()
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(syncMetrics) : null
+        observer?.observe(node)
+        const mutObserver = typeof MutationObserver === 'function' ? new MutationObserver(syncMetrics) : null
+        mutObserver?.observe(node, { childList: true, subtree: true, characterData: true })
         node.addEventListener('wheel', wheel, { passive: false })
-        return () => { node.removeEventListener('wheel', wheel) }
-    }, [controller])
+        node.addEventListener('scroll', onScroll, { passive: true })
+        thumb?.addEventListener('pointerdown', onThumbDown)
+        thumb?.addEventListener('pointermove', onThumbMove)
+        thumb?.addEventListener('pointerup', onThumbEnd)
+        thumb?.addEventListener('pointercancel', onThumbEnd)
+        return () => {
+            if (hideTimer !== undefined) clearTimeout(hideTimer)
+            observer?.disconnect()
+            mutObserver?.disconnect()
+            node.removeEventListener('wheel', wheel)
+            node.removeEventListener('scroll', onScroll)
+            thumb?.removeEventListener('pointerdown', onThumbDown)
+            thumb?.removeEventListener('pointermove', onThumbMove)
+            thumb?.removeEventListener('pointerup', onThumbEnd)
+            thumb?.removeEventListener('pointercancel', onThumbEnd)
+        }
+    }, [controller, layout.windows.length, layout.activeWindowId, mobile])
     useEffect(() => {
         const keys = new PrefixKeys()
         let timeout: ReturnType<typeof setTimeout> | undefined
@@ -394,7 +563,11 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
             if (result.armed) timeout = setTimeout(clear, WORKSPACE_PREFIX_TIMEOUT_MS)
             if (result.consumed) { event.preventDefault(); event.stopImmediatePropagation() }
             if (result.command) {
-                try { controller.cancelStartupFocus(); runWorkspaceCommand(controller.store, result.command, () => setHelp(true), () => setSwitcher(true), controller.requestSessionPicker) }
+                try {
+                    controller.cancelStartupFocus()
+                    if (result.command === 'splitHorizontal') controller.splitForPicker('horizontal')
+                    else runWorkspaceCommand(controller.store, result.command, () => setHelp(true), () => setSwitcher(true), controller.requestSessionPicker)
+                }
                 catch (error) { controller.report(error) }
             }
         }
@@ -422,8 +595,8 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
         ['%', 'splitHorizontal'], ['"', 'splitVertical'], ['c', 'newWindow'], ['n / p', 'nextWindow'],
         ['o', 'nextPane'], ['← ↑ → ↓ / h j k l', 'focusDirection'], ['w', 'windowList'], ['z', 'zoom'], ['x', 'closePane'], ['u', 'restoreWindow'], ['1…9', 'windowNumber'],
     ]
-    return <div ref={workspaceRoot} style={visibleHeight === undefined ? undefined : { maxHeight: visibleHeight }} className={`hapi-workspace${mobile ? ' hapi-workspace-mobile' : ''}`} data-hapi-workspace="" onClickCapture={links.capture}>
-        {snapshot.notice && <div className="hapi-notice" role="alert"><span title={snapshot.notice}>{snapshot.notice}</span>{snapshot.conflict ? <><button type="button" onClick={() => controller.resolveConflict('local')}>{t('keepLocal')}</button><button type="button" onClick={() => controller.resolveConflict('server')}>{t('useServer')}</button></> : snapshot.persistence === 'failed' && <button type="button" onClick={controller.retryPersistence}>{t('retry')}</button>}<IconButton label={t('dismiss')} icon="close" onClick={controller.clearNotice}/></div>}
+    return <div ref={workspaceRoot} style={visibleHeight === undefined ? undefined : { maxHeight: visibleHeight }} className={`hapi-workspace${mobile ? ' hapi-workspace-mobile' : ''}`} data-hapi-workspace="" data-agent-id="dsh.web.workspace" onClickCapture={links.capture}>
+        {snapshot.notice && <div className="hapi-notice" role="alert"><span>{userErrorText(snapshot.notice, language)}</span><IconButton label={t('dismiss')} icon="close" onClick={controller.clearNotice}/></div>}
         <WorkspaceLinkNotice links={links} language={language}/>
         <div className="hapi-workspace-stage" ref={setStage}>
             {layout.windows.map(window => {
@@ -445,7 +618,7 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
             })}
         </div>
         <footer className="hapi-statusbar">
-        {mobile && <button type="button" className="hapi-icon-button hapi-mobile-back" title={t('backToConversations')} aria-label={t('backToConversations')}
+        {mobile && <button type="button" className="hapi-icon-button hapi-mobile-back" data-agent-id="dsh.web.mobile.back" title={t('backToConversations')} aria-label={t('backToConversations')}
             onClick={controller.requestSessionPicker}><WorkspaceIcon kind="back"/></button>}
         {mobile && panes(active.root).length > 1 && <nav className="hapi-mobile-pane-bar" aria-label={t('pane')}>
             <div className="hapi-pane-tabs" role="tablist" aria-label={t('pane')} ref={paneTabs}>
@@ -455,65 +628,89 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
                         title={paneName}><span>P{index + 1}</span></button>
                 })}
             </div>
-            <button type="button" className="hapi-pane-add" aria-label={t('newPane')} onClick={() => { controller.store.split('horizontal'); controller.requestSessionPicker() }}>P+</button>
+            <button type="button" className="hapi-pane-add" aria-label={t('newPane')} onClick={() => { controller.splitForPicker('horizontal') }}>P+</button>
             <PaneMenu pane={activePane} window={active} controller={controller} t={t}/>
         </nav>}
-            <div role="tablist" aria-label={t('window')} className="hapi-window-tabs" ref={windowTabs}>
-                {layout.windows.map((window, index) => {
-                    const paneCount = panes(window.root).length
-                    const paneName = windowTitle(window, layout.focused[window.id], snapshot.catalog.byId, t('newPane'), snapshot.sourcePaneTitles)
-                    // Both identities stay visible: a renamed window leads, its focused
-                    // pane's session name remains the secondary label (and vice versa).
-                    const windowName = window.autoName === false ? readableTitle(windowAlias(window, index + 1), t, 32) : null
-                    const sessionName = readableTitle(paneName, t, 40)
-                    const label = windowName ?? sessionName
-                    return <button type="button" role="tab" key={window.id} aria-selected={window.id === active.id}
-                        className={window.id === active.id ? 'hapi-window-tab-active' : ''} {...windowHandlers(window, index)}
-                        onClick={event => { if (windowPress.suppressClick(event.detail)) return; controller.cancelStartupFocus(); controller.store.selectWindow(window.id) }}
-                        onDragOver={event => { if (acceptsWorkspaceDrag(event.dataTransfer)) { event.preventDefault(); event.stopPropagation() } }}
-                        onDrop={event => dropOnWorkspaceWindow(controller, window.id, event)}
-                        onDoubleClick={() => setRename(window)} title={[label, sessionName !== label ? sessionName : null, paneCount > 1 ? t('paneCount', { n: paneCount }) : null].filter(Boolean).join('\n')}>
-                        <ActivityDot kind={windowActivity(window, snapshot.catalog.byId)} t={t}/><span className="hapi-window-position">{index + 1}</span>
-                        <span className="hapi-window-label">{label}</span>
-                        {windowName && <span className="hapi-window-session">{sessionName}</span>}
-                        {paneCount > 1 && <span className="hapi-window-count" aria-label={t('paneCount', { n: paneCount })}>{paneCount}</span>}</button>
-                })}
-            </div>
-            <details className="hapi-menu hapi-pane-actions" data-hapi-pane-actions="">
-                <summary title={t('paneActions')} aria-label={t('paneActions')}><WorkspaceIcon kind="more"/></summary>
-                <div className="hapi-menu-content">
-                    {/* Stable targets also survive independent Conversation roots changing viewport. */}
-                    {layout.windows.flatMap(window => panes(window.root)).map(pane => <div key={pane.id}
-                        className="hapi-pane-status-slot" data-hapi-pane-mobile-status={pane.id}
-                        style={mobile && pane.id === activePane.id ? undefined : { display: 'none' }}/>) }
-                    <PaneMenuItems pane={activePane} window={active} controller={controller} t={t}/>
+            <div className="hapi-window-tabs-shell" ref={windowTabsShell} data-overflow="false" data-scroll-left="false" data-scroll-right="false">
+                <div role="tablist" aria-label={t('window')} className="hapi-window-tabs" ref={windowTabs}>
+                    {layout.windows.map((window, index) => {
+                        const paneCount = panes(window.root).length
+                        const paneName = windowTitle(window, layout.focused[window.id], snapshot.catalog.byId, t('newPane'), snapshot.sourcePaneTitles)
+                        // Both identities stay visible: a renamed window leads, its focused
+                        // pane's session name remains the secondary label (and vice versa).
+                        const windowName = window.autoName === false ? readableTitle(windowAlias(window, index + 1), t, 32) : null
+                        const sessionName = readableTitle(paneName, t, 40)
+                        const label = windowName ?? sessionName
+                        const isActive = window.id === active.id
+                        const isPreview = window.preview === true
+                        const tabClass = [isActive ? 'hapi-window-tab-active' : '', isPreview ? 'hapi-window-tab-preview' : ''].filter(Boolean).join(' ')
+                        const showClose = true
+                        return <div key={window.id}
+                            className={`hapi-window-tab${isActive ? ' hapi-window-tab-active' : ''}${isPreview ? ' hapi-window-tab-preview' : ''}${showClose ? ' hapi-window-tab-closable' : ''}`}
+                            data-window-preview={isPreview ? 'true' : undefined}
+                            onDragOver={event => { if (acceptsWorkspaceDrag(event.dataTransfer)) { event.preventDefault(); event.stopPropagation() } }}
+                            onDrop={event => dropOnWorkspaceWindow(controller, window.id, event)}>
+                            <button type="button" role="tab" aria-selected={isActive}
+                                data-window-preview={isPreview ? 'true' : undefined}
+                                className={tabClass} {...windowHandlers(window, index)}
+                                onClick={event => { if (windowPress.suppressClick(event.detail)) return; controller.cancelStartupFocus(); controller.store.selectWindow(window.id) }}
+                                onAuxClick={event => { if (event.button === 1) { event.preventDefault(); controller.store.closeWindow(window.id) } }}
+                                onDoubleClick={() => { if (isPreview) controller.store.keepWindow(window.id); else setRename(window) }}
+                                title={[label, sessionName !== label ? sessionName : null, isPreview ? t('previewTabHint') : null, paneCount > 1 ? t('paneCount', { n: paneCount }) : null].filter(Boolean).join('\n')}>
+                                <ActivityDot kind={windowActivity(window, snapshot.catalog.byId)} t={t}/><span className="hapi-window-position">{index + 1}</span>
+                                <span className="hapi-window-label">{label}</span>
+                                {windowName && <span className="hapi-window-session">{sessionName}</span>}
+                                {paneCount > 1 && <span className="hapi-window-count" aria-label={t('paneCount', { n: paneCount })}>{paneCount}</span>}
+                            </button>
+                            {showClose && <WindowTabCloseButton label={t('closeWindow')} onClose={() => controller.store.closeWindow(window.id)}/>}
+                        </div>
+                    })}
                 </div>
-            </details>
-            <IconButton label={t('newWindow')} icon="add" onClick={() => action(() => { controller.store.createWindow(); controller.requestSessionPicker() })}/>
+                <div className="hapi-tabs-scrollbar" aria-hidden="true">
+                    <div className="hapi-tabs-scrollbar-thumb" ref={windowTabsThumb}/>
+                </div>
+            </div>
+            <div className="hapi-statusbar-actions">
+                <IconButton label={t('newWindow')} icon="add" onClick={() => action(() => { controller.store.createWindow(); controller.requestSessionPicker() })}/>
+                <details className="hapi-menu hapi-pane-actions" data-hapi-pane-actions="">
+                    <summary title={t('paneActions')} aria-label={t('paneActions')}><WorkspaceIcon kind="more"/></summary>
+                    <div className="hapi-menu-content">
+                        {/* Stable targets also survive independent Conversation roots changing viewport. */}
+                        {layout.windows.flatMap(window => panes(window.root)).map(pane => <div key={pane.id}
+                            className="hapi-pane-status-slot" data-hapi-pane-mobile-status={pane.id}
+                            style={mobile && pane.id === activePane.id ? undefined : { display: 'none' }}/>) }
+                        <PaneMenuItems pane={activePane} window={active} controller={controller} t={t}/>
+                    </div>
+                </details>
+            </div>
             <button type="button" className={`hapi-prefix${prefix ? ' hapi-prefix-active' : ''}`} onClick={() => setHelp(true)}>{t(prefix ? 'prefixReady' : 'prefix')}</button>
             <span className={`hapi-persistence hapi-persistence-${snapshot.persistence}`} title={t(snapshot.persistence)} aria-label={t(snapshot.persistence)}>●</span>
         </footer>
         {windowMenu && createPortal(<div ref={windowMenuRef} role="menu" aria-label={t('windowActions')} className="hapi-menu-content hapi-window-context" style={windowMenuStyle}
             onClick={event => { if (event.target instanceof Element && event.target.closest('button:not(:disabled)')) setWindowMenu(null) }}
             onKeyDown={event => {
-                if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setWindowMenu(null); return }
+                if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); closeWindowMenu(true); return }
                 if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return
                 const items = [...(windowMenuRef.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])]
                 const index = items.indexOf(document.activeElement as HTMLElement)
-                const next = event.key === 'ArrowDown' ? (index + 1) % items.length : event.key === 'ArrowUp' ? (index - 1 + items.length) % items.length
+                const next = event.key === 'ArrowDown' ? (index + 1) % items.length : event.key === 'ArrowUp' ? (index <= 0 ? items.length - 1 : index - 1)
                     : event.key === 'Home' ? 0 : items.length - 1
                 if (items[next]) { event.preventDefault(); event.stopPropagation(); items[next]!.focus() }
             }}>
             <div className="hapi-session-menu-heading" role="presentation">{windowAlias(windowMenu.window, windowMenu.index + 1)} · {windowTitle(windowMenu.window, layout.focused[windowMenu.window.id], snapshot.catalog.byId, t('newPane'), snapshot.sourcePaneTitles)}</div>
+            {windowMenu.window.preview && <button role="menuitem" type="button" onClick={() => { closeWindowMenu(true); controller.store.keepWindow(windowMenu.window.id) }}>{t('keepOpen')}</button>}
             <button role="menuitem" type="button" onClick={() => { closeWindowMenu(true); setRename(windowMenu.window) }}>{t('renameWindow')}</button>
             <button role="menuitem" type="button" onClick={() => { closeWindowMenu(); action(() => { controller.store.createWindow(); controller.requestSessionPicker() }) }}>{t('newWindow')}</button>
             <button role="menuitem" type="button" onClick={() => { closeWindowMenu(); controller.store.closeWindow(windowMenu.window.id) }}>{t('closeWindow')}</button>
-            {controller.store.canRestoreWindow() && <button role="menuitem" type="button" onClick={() => { closeWindowMenu(); controller.store.restoreWindow() }}>{t('restoreWindow')}</button>}
+            {controller.store.canRestoreWindow() && <button role="menuitem" type="button" onClick={() => { closeWindowMenu(); action(() => controller.store.restoreWindow()) }}>{t('restoreWindow')}</button>}
             <button role="menuitem" type="button" onClick={() => { closeWindowMenu(true); setSwitcher(true) }}>{t('windowList')}</button>
             <hr role="separator"/>
-            {layout.windows.filter(other => other.id !== windowMenu.window.id).map(other => <button role="menuitem" type="button" key={other.id}
-                onClick={() => { const paneId = windowFocusedPaneId(windowMenu.window); closeWindowMenu(true); controller.store.movePane(paneId, other.id) }}>{t('moveTo')} · {windowAlias(other, layout.windows.indexOf(other) + 1)}</button>)}
-            <button role="menuitem" type="button" onClick={() => { const paneId = windowFocusedPaneId(windowMenu.window); closeWindowMenu(true); controller.store.movePaneToNewWindow(paneId) }}>{t('moveToNewWindow')}</button>
+            {(() => {
+                const windowNumberById = new Map(layout.windows.map((w, i) => [w.id, i + 1]))
+                return layout.windows.filter(other => other.id !== windowMenu.window.id).map(other => <button role="menuitem" type="button" key={other.id}
+                    onClick={() => { const paneId = windowFocusedPaneId(windowMenu.window); closeWindowMenu(true); controller.store.movePane(paneId, other.id) }}>{t('moveTo')} · {windowAlias(other, windowNumberById.get(other.id) ?? 1)}</button>)
+            })()}
+            <button role="menuitem" type="button" onClick={() => { const paneId = windowFocusedPaneId(windowMenu.window); closeWindowMenu(true); action(() => controller.store.movePaneToNewWindow(paneId)) }}>{t('moveToNewWindow')}</button>
         </div>, document.body)}
         {switcher && <Dialog title={t('windowList')} close={() => setSwitcher(false)} t={t}><div className="hapi-window-switcher">
             {layout.windows.map((window, index) => {
@@ -562,6 +759,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
     const snapshot = useSyncExternalStore(controller.subscribe, sidebarSnapshot)
     const sidebar = useSyncExternalStore(controller.sidebar.subscribe, controller.sidebar.getSnapshot)
     const { engine, machine, mode, filter, collapsed, expanded, folderOrder, pinInProgressSessions, showActiveSessionsOnly, sessionPreviewLimit } = sidebar.preferences
+    const collapsedSet = useMemo(() => new Set(collapsed), [collapsed])
     const workspaces = useWorkspaces(state => state)
     const mobile = useNarrowViewport()
     const showRows = wide || mobile && snapshot.pickingSession
@@ -580,10 +778,16 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
     const onScrollRestored = useCallback((offset: number) => { scrollObserver.current?.observeScroll(offset) }, [])
     const [rename, setRename] = useState<{ id: string; title: string } | null>(null)
     const [exportRow, setExportRow] = useState<WorkspaceCatalogRow | null>(null)
-    const language = document.documentElement.lang || 'en'
+    const [confirmDelete, setConfirmDelete] = useState<WorkspaceCatalogRow | null>(null)
+    const language = document.documentElement.lang || browserWorkspaceLanguage()
     const input = useRef<HTMLInputElement>(null)
     const pickerBack = useRef<HTMLButtonElement>(null)
-    const rows = useMemo(() => showRows ? snapshot.catalog.ids.map(id => snapshot.catalog.byId[id]).filter(row => row !== undefined) : [], [snapshot.catalog, showRows])
+    const rows = useMemo(() => {
+        if (!showRows) return []
+        const ids = new Set<string>(snapshot.catalog.ids)
+        if (archived) for (const row of Object.values(snapshot.catalog.byId)) if (row.archived) ids.add(row.id)
+        return [...ids].map(id => snapshot.catalog.byId[id]).filter(row => row !== undefined)
+    }, [snapshot.catalog, showRows, archived])
     const orderedIds = useMemo(() => (void reseedEpoch, showRows ? recency.reconcile(rows) : []), [rows, showRows, recency, reseedEpoch])
     const searchIndex = useMemo(() => buildSidebarSearchIndex(rows, query, sessionLocation), [rows, query])
     const activityDates = useMemo(() => new Set(showRows ? rows.map(row => localDayKey(row.updatedAt)) : []), [rows, showRows])
@@ -621,10 +825,6 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         }))
         return { matching: filtered, matchingTree }
     }, [rows, query, engine, machine, searchIndex, archived, archivedIds, timeRange, hasQuery, orderedIds, snapshot.catalog.byId, pinnedIds])
-    const markMatchingRead = () => {
-        controller.sidebar.markAllSeen(matching)
-        controller.sidebar.requestAllSeen(matching)
-    }
     const branchFacts = useMemo(() => sidebarBranchFacts(matchingTree, selectedId), [matchingTree, selectedId])
     const { counts, tree } = useMemo(() => {
         void sidebar
@@ -649,6 +849,12 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         }
         return { counts: { all: scoped.length, running, attention, unread }, tree: filtered }
     }, [matchingTree, branchFacts, showActiveSessionsOnly, filter, sidebar, controller])
+    const markMatchingRead = () => {
+        const unread = projectSidebarRows(tree, () => true).map(({ branch }) => branch.row)
+            .filter(row => controller.sidebar.isUnread(row.id, row.updatedAt) || (controller.sidebar.getSnapshot().readStatus[row.id] === 'error' && controller.sidebar.canMarkSeen(row.id)))
+        controller.sidebar.markAllSeen(unread)
+        controller.sidebar.requestAllSeen(unread)
+    }
     const expandedIds = useMemo(() => new Set(expanded), [expanded])
     const showChildren = useCallback((branch: SidebarBranch): boolean => {
         const facts = branchFacts.get(branch.row.id)
@@ -668,7 +874,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
             })
         })
     }, [mode, tree, recency, showChildren, t, language, pinnedIds])
-    const action = (id: string, kind: 'pin' | 'unpin' | 'archive' | 'unarchive' | 'fork'): void => {
+    const action = (id: string, kind: 'pin' | 'unpin' | 'archive' | 'unarchive' | 'delete' | 'fork'): void => {
         void controller.sessionAction(id, kind).catch(controller.report)
     }
     const reseed = (): void => { recency.reconcile(rows, true); setReseedEpoch(v => v + 1) }
@@ -696,8 +902,14 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         const title = readableTitle(row.displayTitle, t, 120)
         const facts = sidebarActionFacts(row)
         const location = sessionLocation(row)
-        const machineLabel = machineLabels.get(location.machineId ?? row.hostId) || readableHost(location.machineName) || readableHost(row.hostLabel)
-        const nativeActionsAvailable = !facts.source || Boolean(sourceProjection(row)?.codex)
+        const tooltip = [row.title || row.displayTitle, row.cwd].filter(Boolean).join(' — ')
+        const source = sourceProjection(row)
+        const nativeActionsAvailable = !facts.source || Boolean(
+            source?.codex
+            || source?.agent
+            || (source?.capabilities as { fork?: boolean } | undefined)?.fork
+            || source?.capabilities?.send,
+        )
         const activity = sessionActivity(row)
         const isSelected = selectedId === row.id
         const unread = controller.sidebar.isUnread(row.id, row.updatedAt)
@@ -705,18 +917,25 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         const pin = pinnedIds.has(row.id) ? 'unpin' : 'pin'
         const archive = archivedIds.has(row.id) ? 'unarchive' : 'archive'
         return <div key={row.id} className="hapi-session-branch" style={{ '--hapi-row-depth': Math.min(depth, 8) } as CSSProperties}>
-            <article className={`hapi-session-row${isSelected ? ' hapi-session-selected' : ''}`} data-session-row={row.id} data-session-view-anchor={`session:${row.id}`} data-unread={unread || undefined}>
+            <article title={tooltip} onContextMenu={event => {
+                if (event.defaultPrevented) return
+                event.preventDefault()
+                event.currentTarget.querySelector<HTMLElement>('.hapi-session-open')?.dispatchEvent(new MouseEvent('contextmenu', {
+                    bubbles: true, cancelable: true, clientX: event.clientX, clientY: event.clientY,
+                }))
+            }} className={`hapi-session-row${isSelected ? ' hapi-session-selected' : ''}`} data-agent-id="dsh.web.session.row" data-session-row={row.id} data-session-view-anchor={`session:${row.id}`} data-unread={unread || undefined}>
                 {children.length > 0 && <button type="button" className="hapi-tree-toggle" aria-label={`${t('subagents')} · ${title}`} aria-expanded={childrenVisible}
                     onClick={() => controller.sidebar.toggle('expanded', row.id)}>{childrenVisible ? '▾' : '▸'}<span>{children.length}</span></button>}
                 <SidebarActionSurface rowId={row.id} title={title} label={t('actions')} icon={<WorkspaceIcon kind="more"/>} actions={<>
-                    <button role="menuitem" type="button" onClick={() => controller.openSession(row.id)}>{t('openCurrent')}</button>
+                    <button role="menuitem" type="button" onClick={() => controller.openSession(row.id, undefined, undefined, false, 'replace')}>{t('openCurrent')}</button>
+                    <button role="menuitem" type="button" onClick={() => controller.openSession(row.id, undefined, undefined, false, 'permanent')}>{t('openNewWindow')}</button>
                     <button role="menuitem" type="button" onClick={() => controller.openSession(row.id, 'horizontal')}>{t('openBeside')}</button>
                     <button role="menuitem" type="button" onClick={() => controller.openSession(row.id, 'vertical')}>{t('openBelow')}</button>
                     <hr role="separator"/>
                     {facts.source && <SourceResumeMenu identity={sourceResumeIdentity(row)}
                         target={{ hostId: row.hostId, sessionId: row.sourceSessionId }} host={controller.host(row.hostId)}
                         application={controller.options.application} chinese={language.startsWith('zh')}/>}
-                    {nativeActionsAvailable && <button role="menuitem" type="button" onClick={() => setRename({ id: row.id, title: isInternalIdentifier(row.displayTitle) ? '' : row.displayTitle })}>{t('rename')}</button>}
+                    {(!facts.source || controller.host(row.hostId)?.sourceActions) && <button role="menuitem" type="button" onClick={() => setRename({ id: row.id, title: isInternalIdentifier(row.displayTitle) ? '' : row.displayTitle })}>{t('rename')}</button>}
                     <button role="menuitem" type="button" onClick={() => {
                         if (unread) {
                             controller.sidebar.markSeen(row.id, row.updatedAt)
@@ -727,16 +946,20 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
                     {nativeActionsAvailable && <button role="menuitem" type="button" onClick={() => action(row.id, 'fork')}>{t('fork')}</button>}
                     <button role="menuitem" type="button" onClick={() => setExportRow(row)}>{t('exportSession')}</button>
                     {<button role="menuitem" type="button" onClick={() => action(row.id, archive)}>{t(archive)}</button>}
+                    {(facts.source ? Boolean(controller.host(row.hostId)?.sourceActions?.delete) : Boolean(controller.host(row.hostId)?.navigation.deleteSession)) && <button role="menuitem" type="button" data-danger="true" onClick={() => setConfirmDelete(row)}>{t('deleteSession')}</button>}
                     <hr role="separator"/>
-                    {facts.sourceId && <button role="menuitem" type="button" onClick={() => { void navigator.clipboard.writeText(facts.sourceId!).catch(controller.report) }}>{t('copySourceId')}</button>}
-                    {facts.source && <button role="menuitem" type="button" disabled={!facts.nativeId} title={facts.nativeId ?? t('nativeIdUnavailable')} onClick={() => { if (facts.nativeId) void navigator.clipboard.writeText(facts.nativeId).catch(controller.report) }}>{t('copyNativeId')}</button>}
-                    <button role="menuitem" type="button" onClick={() => { void navigator.clipboard.writeText(facts.displayId).catch(controller.report) }}>{t(facts.source ? 'copyDisplayId' : 'copyId')}</button>
-                </>}>{handlers => <button {...handlers} type="button" className="hapi-session-open" aria-haspopup="menu" aria-current={isSelected ? 'page' : undefined} onClick={event => {
-                    const focused = controller.store.focusedPane().resource
-                    if (mobile && snapshot.pickingSession && !event.shiftKey && filter !== 'attention' && focused.kind === 'chat' && focused.sessionId === row.id) {
+                    {facts.sourceId && <button role="menuitem" type="button" onClick={() => { void (navigator.clipboard?.writeText ? navigator.clipboard.writeText(facts.sourceId!) : Promise.reject(new Error(t('copyFailed')))).catch(controller.report) }}>{t('copySourceId')}</button>}
+                    {facts.source && <button role="menuitem" type="button" disabled={!facts.nativeId} title={facts.nativeId ?? t('nativeIdUnavailable')} onClick={() => { if (facts.nativeId) void (navigator.clipboard?.writeText ? navigator.clipboard.writeText(facts.nativeId) : Promise.reject(new Error(t('copyFailed')))).catch(controller.report) }}>{t('copyNativeId')}</button>}
+                    <button role="menuitem" type="button" onClick={() => { void (navigator.clipboard?.writeText ? navigator.clipboard.writeText(facts.displayId) : Promise.reject(new Error(t('copyFailed')))).catch(controller.report) }}>{t(facts.source ? 'copyDisplayId' : 'copyId')}</button>
+                </>}>{handlers => <button {...handlers} type="button" className="hapi-session-open" data-agent-id="dsh.web.session.open" aria-label={[title, row.cwd?.split(/[\\/]/).filter(Boolean).at(-1), readableEngine(location.engine)].filter(Boolean).join(' · ')} aria-haspopup="menu" aria-current={isSelected ? 'page' : undefined} onClick={event => {
+                    const focusedPane = controller.store.focusedPane(), focused = focusedPane.resource
+                    if (mobile && snapshot.pickingSession && !event.shiftKey && filter !== 'attention' && focused.kind === 'chat' && focused.sessionId === row.id && controller.getSnapshot().leases.get(focusedPane.id)?.status !== 'failed') {
                         controller.closeSessionPicker()
-                    } else controller.openSession(row.id, event.shiftKey ? 'horizontal' : undefined, filter === 'attention' ? pendingTarget(row) : undefined)
-                }} title={[title, readableEngine(location.engine), machineLabel, row.cwd].filter(Boolean).join('\n')}
+                    } else controller.openSession(row.id, event.shiftKey ? 'horizontal' : undefined, filter === 'attention' ? pendingTarget(row) : undefined, true)
+                }} onDoubleClick={event => {
+                    if (event.shiftKey) return
+                    controller.openSession(row.id, undefined, filter === 'attention' ? pendingTarget(row) : undefined, true, 'permanent')
+                }} title={tooltip}
                     onPointerEnter={() => controller.preloadSession(row.id)} onFocus={() => controller.preloadSession(row.id)}
                     draggable onDragStart={event => { event.stopPropagation(); writeWorkspaceDrag(event.dataTransfer, { kind: 'session', sessionId: row.id }) }}>
                     <div className="hapi-session-title"><ActivityDot {...activity} t={t}/><span>{pinnedIds.has(row.id) && '⌁ '}{title}</span>{unread && <span className="hapi-unread-dot" aria-label={t('unread')}/>}<SessionTime at={row.updatedAt} t={t}/></div>
@@ -792,7 +1015,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         }
         return { pinned: pinnedRows, buckets: activityBuckets, groups: folderGroups, groupKeys: keys }
     }, [mode, tree, globalPinnedIds, pinInProgressSessions, pinnedIds, hasQuery, searchIndex, folderOrder, machineLabels])
-    if (!showRows) return <div className="hapi-session-rail"><IconButton label={t('showSidebar')} icon="sidebar" onClick={expandSidebar}/><span>{snapshot.catalog.ids.length}</span></div>
+    if (!showRows) return <div className="hapi-session-rail" data-agent-id="dsh.web.sidebar.rail"><IconButton label={t('showSidebar')} icon="sidebar" agentId="dsh.web.sidebar.expand" onClick={expandSidebar}/><span>{snapshot.catalog.ids.length}</span></div>
     const moveFolder = (key: string, delta: -1 | 1): void => {
         const index = groupKeys.indexOf(key), next = [...groupKeys]
         const target = index + delta
@@ -803,7 +1026,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
     const renderSection = (key: string, label: WorkspaceKey, sections: Array<{ label: WorkspaceKey; children: readonly SidebarBranch[] }>): ReactNode => {
         const total = sections.reduce((sum, section) => sum + section.children.length, 0)
         if (!total) return null
-        const closed = collapsed.includes(key) && !query.trim() && !timeRange
+        const closed = collapsedSet.has(key) && !query.trim() && !timeRange
         return <section className="hapi-sidebar-section" data-sidebar-section={key} aria-label={t(label)}>
             <button type="button" aria-expanded={!closed} onClick={() => controller.sidebar.toggle('collapsed', key)} data-session-scroll-anchor={`section:${key}`}><span>{closed ? '▸' : '▾'}</span><strong>{t(label)}</strong><span>{total}</span></button>
             {!closed && sections.filter(section => section.children.length).map(section => <div key={section.label} role="group" aria-label={t(section.label)}>
@@ -811,33 +1034,33 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
             </div>)}
         </section>
     }
-    const body = <div className={`hapi-sidebar hapi-session-sidebar${mobile && snapshot.pickingSession ? ' hapi-session-picker' : ''}`}>
+    const body = <div className={`hapi-sidebar hapi-session-sidebar${mobile && snapshot.pickingSession ? ' hapi-session-picker' : ''}`} role="navigation" aria-label={t('sessions')} data-agent-id="dsh.web.sidebar">
         <header>
-            {snapshot.pickingSession && <button ref={pickerBack} type="button" className="hapi-picker-back" title={t('backToWorkspace')} aria-label={t('backToWorkspace')}
+            {snapshot.pickingSession && <button ref={pickerBack} type="button" className="hapi-picker-back" data-agent-id="dsh.web.sidebar.back" title={t('backToWorkspace')} aria-label={t('backToWorkspace')}
                 onClick={controller.closeSessionPicker}><WorkspaceIcon kind="back"/></button>}
             <strong>{t('sessions')}</strong><span className="hapi-sidebar-count" title={`${tree.length} ${t('sessions')}`}>{tree.length}</span>
-            <button type="button" className="hapi-directory-create" onClick={() => { controller.closeSessionPicker(); controller.requestNewSession() }}><WorkspaceIcon kind="add"/><span>{t('newSession')}</span></button>
-            <IconButton label={t('sidebarOptions')} icon="more" onClick={() => setOptionsOpen(true)}/>
+            <button type="button" className="hapi-directory-create" data-agent-id="dsh.web.sidebar.new-chat" aria-label={t('newSession')} onClick={() => { controller.closeSessionPicker(); controller.requestNewSession() }}><WorkspaceIcon kind="add"/><span>{t('newSession')}</span></button>
+            <IconButton label={t('sidebarOptions')} icon="more" agentId="dsh.web.sidebar.options" onClick={() => setOptionsOpen(true)}/>
         </header>
         <SidebarSearchControls persistent query={searchInput} onQueryChange={setSearchInput} start={dateFrom} end={dateThrough} onDatesChange={(start, end) => { setDateFrom(start); setDateThrough(end) }}
             activityDates={activityDates} expanded={searchExpanded} onExpandedChange={setSearchExpanded} inputRef={input} t={t}/>
         <SidebarScope mode={mode} onModeChange={next => { if (next === 'recent') reseed(); controller.sidebar.change({ mode: next }) }} filter={filter} counts={counts} onFilter={filter => controller.sidebar.change({ filter })}
             engines={engines} selectedEngine={engine} onEngineChange={engine => controller.sidebar.change({ engine })}
             onMarkAllRead={markMatchingRead} t={t}/>
-        <div className="hapi-session-list" aria-label={t('allChats')} ref={setScrollElement}>
+        <div className="hapi-session-list" data-agent-id="dsh.web.session.list" aria-label={t('allChats')} ref={setScrollElement}>
             <SidebarScrollAnchor view={mode} scope={bookmarkScope} bookmarks={bookmarks} hasSessions={recentRows.length > 0} sessions={recentRows} onScrollRestored={onScrollRestored}>
             {!tree.length && <div className="hapi-list-empty" role="status">
                 <p>{!snapshot.catalog.ids.length && snapshot.catalogDiscovery.sourceError
                     ? snapshot.catalogDiscovery.sourceError : snapshot.catalog.phase === 'ready' ? t('noSessions') : t('loading')}</p>
-                {!snapshot.catalog.ids.length && snapshot.catalogDiscovery.sourceError && <IconButton label={t('refresh')} icon="refresh" onClick={() => { void controller.refresh() }}/>}
+                {!snapshot.catalog.ids.length && snapshot.catalogDiscovery.sourceError && <IconButton label={t('refresh')} icon="refresh" onClick={() => { void controller.refresh().catch(controller.report) }}/>}
             </div>}
             {mode === 'recent' ? <SidebarWindow items={recentRows} scrollElement={scrollElement} scrollObserverRef={scrollObserver} selectedId={selectedId}
-                narrow={mobile} renderItem={renderRecentRow} estimateSize={(item, base) => base + (item.heading ? item.followingDay ? 37 : 26 : 0)}/> : <>
+                narrow={mobile} renderItem={renderRecentRow} estimateSize={estimateRecentRowSize}/> : <>
                 {renderSection('global-pinned', 'pinnedGroup', [{ label: 'pinnedGroup', children: pinned }])}
                 {renderSection('in-progress', 'inProgressGroup', (['working', 'pending'] as SidebarActivityBucket[]).map(key => ({ label: key === 'working' ? 'running' : 'pendingGroup', children: buckets[key] })))}
                 {renderSection('active', 'activeGroup', (['active', 'idle'] as SidebarActivityBucket[]).map(key => ({ label: key === 'active' ? 'activeGroup' : 'idleGroup', children: buckets[key] })))}
                 {groupKeys.map((key, index) => {
-                const group = groups.get(key)!, closed = collapsed.includes(key) && !query.trim() && !timeRange
+                const group = groups.get(key)!, closed = collapsedSet.has(key) && !query.trim() && !timeRange
                 const cap = Math.min(Math.max(sessionPreviewLimit, previewCounts.get(key) ?? sessionPreviewLimit), group.children.length)
                 const shown = sidebarPreview(group.children, cap, branchFacts)
                 const previousCap = previousSidebarPreview(cap, sessionPreviewLimit)
@@ -849,7 +1072,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
                         <span>{closed ? '▸' : '▾'}</span><span className="hapi-folder-name">{group.path.split(/[\\/]/).filter(Boolean).at(-1) || t('unknownFolder')}</span><small>{group.machine}</small><span>{group.children.length}</span></button>
                         <details className="hapi-menu"><summary aria-label={t('more')}><WorkspaceIcon kind="more"/></summary><div className="hapi-menu-content">
                             <button type="button" disabled={!group.path} onClick={() => controller.requestNewSessionInDirectory(group.sourceRow.id, group.path)}>{t('newHere')}</button>
-                            <button type="button" disabled={!group.path} onClick={() => { void navigator.clipboard.writeText(group.path).catch(controller.report) }}>{t('copyDirectory')}</button>
+                            <button type="button" disabled={!group.path} onClick={() => { void (navigator.clipboard?.writeText ? navigator.clipboard.writeText(group.path) : Promise.reject(new Error(t('copyFailed')))).catch(controller.report) }}>{t('copyDirectory')}</button>
                             <button type="button" disabled={index === 0} onClick={() => moveFolder(key, -1)}>{t('folderUp')}</button><button type="button" disabled={index === groupKeys.length - 1} onClick={() => moveFolder(key, 1)}>{t('folderDown')}</button>
                         </div></details>
                     </header>
@@ -865,8 +1088,8 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         </div>
         {optionsOpen && <Dialog title={t('sidebarOptions')} close={() => setOptionsOpen(false)} t={t}>
         <div className="hapi-sidebar-toolbar">
-            <IconButton label={t('refresh')} icon="refresh" onClick={() => { reseed(); void controller.refresh() }}/>
-            <button type="button" className="hapi-mark-all" disabled={!matching.some(row => controller.sidebar.isUnread(row.id, row.updatedAt))}
+            <IconButton label={t('refresh')} icon="refresh" onClick={() => { reseed(); void controller.refresh().catch(controller.report) }}/>
+            <button type="button" className="hapi-mark-all" disabled={!matching.some(row => controller.sidebar.isUnread(row.id, row.updatedAt) || (sidebar.readStatus[row.id] === 'error' && controller.sidebar.canMarkSeen(row.id)))}
                 onClick={markMatchingRead} title={t('markAllRead')} aria-label={t('markAllRead')}>✓</button>
         </div>
         <div className="hapi-sidebar-options">
@@ -876,14 +1099,14 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
             </div>
             <label><input type="checkbox" checked={pinInProgressSessions} onChange={event => controller.sidebar.change({ pinInProgressSessions: event.currentTarget.checked })}/>{t('floatActiveSessions')}</label>
             <label><input type="checkbox" checked={showActiveSessionsOnly} onChange={event => controller.sidebar.change({ showActiveSessionsOnly: event.currentTarget.checked })}/>{t('activeSessionsOnly')}</label>
-            <label>{t('sessionPreviewLimit')}<input type="number" min={1} max={99} step={1} value={sessionPreviewLimit} onChange={event => { if (event.currentTarget.value) controller.sidebar.change({ sessionPreviewLimit: event.currentTarget.valueAsNumber }) }}/></label>
+            <label>{t('sessionPreviewLimit')}<input type="number" min={1} max={99} step={1} value={sessionPreviewLimit} onChange={event => { if (event.currentTarget.value && Number.isInteger(event.currentTarget.valueAsNumber)) controller.sidebar.change({ sessionPreviewLimit: event.currentTarget.valueAsNumber }) }}/></label>
         </div>
         <label className="hapi-archived-toggle"><input type="checkbox" checked={archived} onChange={event => setArchived(event.currentTarget.checked)}/>{t('showArchived')}</label>
         <div className="hapi-sidebar-native">
             <details><summary>{t('machines')} · {snapshot.machines.filter(machine => machine.online).length} / {snapshot.machines.length}</summary>
-                {snapshot.catalogDiscovery.sourceError && <p role="status">{snapshot.catalogDiscovery.sourceError}</p>}
-                {snapshot.catalogDiscovery.hosts.filter(host => host.error).map(host => <p role="status" key={host.id}>{host.label}: {host.error}</p>)}
-                {(snapshot.catalogDiscovery.sourceError || snapshot.catalogDiscovery.hosts.some(host => host.error)) && <IconButton label={t('refresh')} icon="refresh" onClick={() => { void controller.refresh() }}/>}
+                {snapshot.catalogDiscovery.sourceError && <p role="status">{userErrorText(snapshot.catalogDiscovery.sourceError, language)}</p>}
+                {snapshot.catalogDiscovery.hosts.filter(host => host.error).map(host => <p role="status" key={host.id}>{host.label}: {userErrorText(host.error, language)}</p>)}
+                {(snapshot.catalogDiscovery.sourceError || snapshot.catalogDiscovery.hosts.some(host => host.error)) && <IconButton label={t('refresh')} icon="refresh" onClick={() => { void controller.refresh().catch(controller.report) }}/>}
                 {snapshot.machines.map(machine => <MachineHealthRow key={machine.id} machine={machine} language={language}/>)}
             </details>
         </div>
@@ -891,6 +1114,13 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         {rename && <RenameDialog title={t('rename')} initial={rename.title} save={title => controller.renameSession(rename.id, title)} close={() => setRename(null)} t={t}/>}
         {exportRow && <Dialog title={t('exportSession')} close={() => setExportRow(null)} t={t}>
             <WorkspaceSourceExportPanel controller={controller} row={exportRow} language={language} onDownloaded={() => setExportRow(null)}/>
+        </Dialog>}
+        {confirmDelete && <Dialog title={t('deleteSession')} close={() => setConfirmDelete(null)} t={t}>
+            <p>{language.startsWith('zh') ? `确认永久删除「${readableTitle(confirmDelete.displayTitle, t, 80)}」吗？此操作无法撤销。` : `Permanently delete "${readableTitle(confirmDelete.displayTitle, t, 80)}"? This action cannot be undone.`}</p>
+            <div className="hapi-button-row">
+                <button type="button" onClick={() => setConfirmDelete(null)}>{t('cancel')}</button>
+                <button type="button" style={{ color: 'var(--hapi-danger)' }} onClick={() => { const id = confirmDelete.id; setConfirmDelete(null); action(id, 'delete') }}>{t('deleteSession')}</button>
+            </div>
         </Dialog>}
     </div>
     return mobile && snapshot.pickingSession ? createPortal(<div className="hapi-mobile-session-layer" role="dialog" aria-modal="true" aria-label={t('allChats')}>{body}</div>, document.body) : body

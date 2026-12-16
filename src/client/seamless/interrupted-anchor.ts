@@ -133,8 +133,9 @@ export class InterruptedPrependAnchor {
             // laying out the newly admitted rows. Measure after two paint turns
             // so the correction sees the committed geometry, not the old DOM.
             view.requestAnimationFrame(() => {
-                if (this.released) return
+                if (this.released || this.port.isConnected === false) { this.correctionComplete = true; this.release(); return }
                 view.requestAnimationFrame(() => {
+                    if (this.released || this.port.isConnected === false) { this.correctionComplete = true; this.release(); return }
                     try { this.applyCommitCorrection() }
                     finally { this.correctionComplete = true; this.release() }
                 })

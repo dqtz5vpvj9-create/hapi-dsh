@@ -28,7 +28,7 @@ export function positionPicker(anchor: PickerAnchorBox, viewport: PickerViewport
         bottomEdge = clamp(pane.bottom - paneInsetY, topEdge, bottomEdge)
     }
     const width = Math.max(0, Math.min(320, rightEdge - leftEdge))
-    const heightLimit = Math.max(0, Math.min(480, viewport.height * .7, bottomEdge - topEdge))
+    const heightLimit = Math.max(0, Math.min(320, viewport.height - 120, bottomEdge - topEdge))
     const wantedHeight = Math.min(Math.max(0, contentHeight), heightLimit)
     const aboveEnd = clamp(anchor.top - gap, topEdge, bottomEdge), belowStart = clamp(anchor.bottom + gap, topEdge, bottomEdge)
     const aboveSpace = aboveEnd - topEdge, belowSpace = bottomEdge - belowStart

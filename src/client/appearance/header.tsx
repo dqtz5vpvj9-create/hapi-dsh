@@ -2,7 +2,7 @@
  * lineage, menus and contributions from every other plugin remain mounted. */
 import { useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SourceSession } from '../../remote/protocol.ts'
 import type {} from '../remote-sessions.ts'
 import { readableEngine, readableHost, readableModel } from '../locales.ts'
@@ -18,7 +18,7 @@ export const CURRENT_HEADER_FIELDS = ['showLabels', 'agent', 'model', 'reasoning
 export interface HeaderFact { key: Exclude<HeaderField, 'showLabels'>; value: string; absolute?: number }
 const SOURCE_AGENT_LABELS: Readonly<Record<string, string>> = {
     codex: 'Codex', claude: 'Claude', dsh: 'DSH', pi: 'Pi', gemini: 'Gemini', cursor: 'Cursor',
-    'cursor-acp': 'Cursor ACP', qoder: 'Qoder', opencode: 'OpenCode', 'kimi-cli': 'Kimi CLI',
+    'cursor-acp': 'Cursor ACP', qoder: 'Qoder', opencode: 'OpenCode', 'kimi-cli': 'Kimi CLI', antigravity: 'Antigravity', hermes: 'Hermes',
 }
 export function sourceHeaderFacts(source: SourceSession | undefined,
     preferences: HeaderPreferences, locale: string): HeaderFact[] {
@@ -27,8 +27,9 @@ export function sourceHeaderFacts(source: SourceSession | undefined,
     const add = (key: HeaderFact['key'], value: string | null | undefined): void => { if (preferences[key] && value) facts.push({ key, value }) }
     add('agent', SOURCE_AGENT_LABELS[source.engine] ?? readableEngine(source.engine))
     add('machine', readableHost(source.machineId))
-    add('model', readableModel(source.codex?.model))
-    add('reasoning', readableEngine(source.codex?.reasoningEffort))
+    const settings = source.codex ?? source.agent
+    if (source.codex || settings?.model !== 'host-settings') add('model', readableModel(settings?.model))
+    add('reasoning', readableEngine(settings?.reasoningEffort))
     // The source owns this timestamp. A catalog proxy's update time is not
     // evidence of creation, execution completion, or a separate last-active time.
     if (preferences.updatedAt && Number.isFinite(source.updatedAt) && source.updatedAt > 0) facts.push({
@@ -45,7 +46,7 @@ export function sourceHeader(ctx: Context, state: AppearanceState) {
         const facts = sourceHeaderFacts(source, appearance.header, locale), chinese = locale.startsWith('zh')
         const mobileSecondary = ['machine', 'model', 'reasoning', 'updatedAt'].find(key => facts.some(fact => fact.key === key))
         if (!facts.length) return null
-        return <div className="hapi-source-header-metadata" aria-label={chinese ? '源会话信息' : 'Source session information'}>
+        return <div className="hapi-source-header-metadata" aria-label={chinese ? '会话信息' : 'Conversation information'}>
             {facts.map(fact => <span key={fact.key} data-hapi-header-field={fact.key} data-hapi-mobile-secondary={fact.key === mobileSecondary ? '' : undefined} title={fact.absolute ? new Date(fact.absolute).toLocaleString(locale) : fact.value}>
                 {appearance.header.showLabels && <span className="hapi-source-header-label">{HEADER_LABELS[fact.key][chinese ? 1 : 0]}: </span>}{fact.value}
             </span>)}

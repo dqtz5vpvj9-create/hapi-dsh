@@ -131,17 +131,17 @@ export function encodeCombo(baseKey: string, m: Modifiers): string {
   if (baseKey === 'Space') return ' ';
 
   // CSI ~ form
-  if (CSI_TILDE[baseKey]) {
+  if (Object.hasOwn(CSI_TILDE, baseKey)) {
     return mod === 1 ? `\x1b[${CSI_TILDE[baseKey]}~` : `\x1b[${CSI_TILDE[baseKey]};${mod}~`;
   }
 
   // SS3 form (F1-F4)
-  if (SS3_LETTER[baseKey]) {
+  if (Object.hasOwn(SS3_LETTER, baseKey)) {
     return mod === 1 ? `\x1bO${SS3_LETTER[baseKey]}` : `\x1b[1;${mod}${SS3_LETTER[baseKey]}`;
   }
 
   // CSI letter form (arrows, Home, End)
-  if (CSI_LETTER[baseKey]) {
+  if (Object.hasOwn(CSI_LETTER, baseKey)) {
     return mod === 1 ? `\x1b[${CSI_LETTER[baseKey]}` : `\x1b[1;${mod}${CSI_LETTER[baseKey]}`;
   }
 
@@ -185,6 +185,7 @@ export function decodeCombo(
   if (match) {
     const code = match[1];
     const modCode = match[2] ? parseInt(match[2], 10) : 1;
+    if (modCode < 1 || modCode > 16) return null;
     const baseKey = Object.keys(CSI_TILDE).find((k) => CSI_TILDE[k] === code);
     if (baseKey) return { baseKey, modifiers: paramToMods(modCode) };
   }
@@ -197,8 +198,10 @@ export function decodeCombo(
   }
   match = send.match(/^\x1b\[1;(\d+)([PQRS])$/);
   if (match && match[1] && match[2]) {
+    const modCode = parseInt(match[1], 10);
+    if (modCode < 1 || modCode > 16) return null;
     const baseKey = Object.keys(SS3_LETTER).find((k) => SS3_LETTER[k] === match![2]);
-    if (baseKey) return { baseKey, modifiers: paramToMods(parseInt(match[1], 10)) };
+    if (baseKey) return { baseKey, modifiers: paramToMods(modCode) };
   }
 
   // CSI letter form (arrows, Home, End)
@@ -209,8 +212,10 @@ export function decodeCombo(
   }
   match = send.match(/^\x1b\[1;(\d+)([ABCDHF])$/);
   if (match && match[1] && match[2]) {
+    const modCode = parseInt(match[1], 10);
+    if (modCode < 1 || modCode > 16) return null;
     const baseKey = Object.keys(CSI_LETTER).find((k) => CSI_LETTER[k] === match![2]);
-    if (baseKey) return { baseKey, modifiers: paramToMods(parseInt(match[1], 10)) };
+    if (baseKey) return { baseKey, modifiers: paramToMods(modCode) };
   }
 
   // Single ASCII control char (Ctrl+letter)
@@ -246,7 +251,7 @@ export function decodeCombo(
         modifiers: { ctrl: true, shift: false, alt: true, meta: false },
       };
     }
-    if (/^[a-zA-Z0-9]$/.test(c)) {
+    if (/^[a-zA-Z0-9\-=[\]\\;',./`]$/.test(c)) {
       return {
         baseKey: c.toLowerCase(),
         modifiers: { ctrl: false, shift: c !== c.toLowerCase(), alt: true, meta: false },

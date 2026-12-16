@@ -7,6 +7,12 @@ export const terminalStyles = `
 .hapi-terminal-composed{display:flex;flex-direction:column;min-height:0;height:100%;width:100%;color:var(--dsw-alias-label-primary,inherit);background:var(--dsw-alias-bg-layer-1,inherit)}
 .hapi-terminal-official{flex:1;min-height:0;min-width:0;overflow:hidden;touch-action:none}.hapi-terminal-official>[data-sidebar-terminal]{height:100%}
 .hapi-terminal-touchBarWrapper{position:relative;flex-shrink:0;user-select:none;-webkit-user-select:none;padding:2px 0;border-top:1px solid var(--dsw-alias-border-main,#d8dedf);--key-bg:color-mix(in srgb,#a6a2ee 16%,var(--dsw-alias-bg-layer-2,#f0f1f3))}
+@media (hover:hover) and (pointer:fine) {
+  .hapi-terminal-composed [data-hapi-terminal-touch-unavailable]{display:none}
+}
+@media (hover:hover) and (pointer:fine) and (not (any-pointer:coarse)) {
+  .hapi-terminal-composed .hapi-terminal-touchBarWrapper{display:none}
+}
 .hapi-terminal-toolbar{display:flex;align-items:flex-end;gap:2px}.hapi-terminal-scroller{flex:1;min-width:0;overflow-x:auto;scrollbar-width:none;overscroll-behavior-x:contain;touch-action:pan-x}.hapi-terminal-scroller::-webkit-scrollbar{display:none}
 .hapi-terminal-columns{display:flex;width:max-content;gap:2px}.hapi-terminal-column{display:grid;grid-template-rows:32px 32px;gap:2px;flex-shrink:0}.hapi-terminal-column .hapi-terminal-keyBtn{width:100%}.hapi-terminal-placeholder{display:block;height:32px}
 .hapi-terminal-rows{display:flex;flex-direction:column;gap:2px}.hapi-terminal-inlineRow{display:flex;width:max-content;gap:2px}.hapi-terminal-gridRow{display:grid;gap:2px}.hapi-terminal-gridRow .hapi-terminal-keyBtn{min-width:0;padding:0 2px;white-space:normal;overflow-wrap:anywhere}

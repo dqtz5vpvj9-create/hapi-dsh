@@ -3,7 +3,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import { bindRemoteReadingOwner, remoteReadingOwner } from './remote-reading-owner.ts'
 import type { SessionBinding, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { WorkspacePaneNavigation } from './pane-navigation.ts'
-import { resolveMountedChatForPane } from './mounted-chat-control.ts'
+import { resolveMountedChatForPane, revealMountedChatTarget } from './mounted-chat-control.ts'
 import { messageNodeTarget } from './reading-anchor.ts'
 import { registerSourceUpdateReadingCheckpoint } from './ordinary-reading-checkpoint.ts'
 
@@ -56,6 +56,7 @@ function installRemotePaneReading(ctx: Context, root: HTMLElement, reference: Se
     target: { hostId: navigation.hostId, sessionId: reference.sessionId, paneId: navigation.paneId }, storage: window.sessionStorage,
     reload: (window.performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload',
     reader: () => resolveMountedChatForPane(root),
+    owner: () => root,
     current: () => !disposed && root.isConnected && (ctx.sessions.ownsBinding?.(reference.binding) ?? ctx.sessions.binding(reference.sessionId) === reference.binding),
   }) : undefined
   let restore: 'waiting' | 'running' | 'error' | 'done' = checkpoint ? 'waiting' : 'done'
@@ -160,7 +161,7 @@ function installRemotePaneReading(ctx: Context, root: HTMLElement, reference: Se
         checkEpoch()
         if (!node) throw new Error('The source history target has no readable Chat node.')
         // The source cursor locates data; the official assembler owns the rendered node key.
-        await control!.reveal({ key: node.key, seq }, signal)
+        await revealMountedChatTarget(control!, root, { key: node.key, seq, kind: node.kind, ...(node.turn === undefined ? {} : { turn: node.turn }) }, signal)
       } else {
         const id = intent.target.kind === 'approval' ? intent.target.requestId : intent.target.localId
         await reference.ready; signal.throwIfAborted()

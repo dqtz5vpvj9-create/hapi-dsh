@@ -7,7 +7,7 @@ import { z } from 'zod'
 import { isSourceSessionId } from '../remote/protocol.ts'
 import { isSourceDisplayId } from '../shared/source-display-id.ts'
 import type { ComposerAuthenticatedIdentity } from './composer-autosave.ts'
-import type { MountedChatControlV1 } from './mounted-chat-control.ts'
+import { revealMountedChatTarget, type MountedChatControlV1 } from './mounted-chat-control.ts'
 import type { WorkspaceUpdatePreparations } from './update-preparation.ts'
 import { registerReadingMemoryProvider, type ReadingMemoryCapture } from './reading-memory-provider.ts'
 
@@ -118,6 +118,7 @@ export interface OrdinaryReadingCheckpointOptions {
     /** True only for this document's reload navigation, never ordinary new opens. */
     reload: boolean
     reader(): MountedChatControlV1 | undefined
+    owner?(): HTMLElement | undefined
     current(): boolean
 }
 
@@ -200,7 +201,7 @@ function registerUpdateReadingCheckpoint(ctx: Context, binding: SessionBinding, 
             if (!current()) throw new Error('The original reader or account changed during update restoration.')
             assertEpoch()
             const control = options.reader()!
-            await control.reveal(ticket.node, signal)
+            await revealMountedChatTarget(control, options.owner?.(), ticket.node, signal, () => options.reader())
             signal.throwIfAborted()
             if (!current() || options.reader() !== control) throw new Error('The original reader changed during update restoration.')
             assertEpoch()

@@ -1,3 +1,4 @@
+import { userErrorText } from './error-policy.ts'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
@@ -5,7 +6,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import { createElement, useEffect, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { FileAttachmentRef } from '@deepseek-ai/dsh-attachment/types'
-import type { PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { isSourceSessionId } from '../remote/protocol.ts'
 import { workspaceAttachmentResource, workspaceDocumentAddress } from '../workspace/artifacts.ts'
@@ -34,7 +35,7 @@ export function SourceDocumentOpen({ ctx, client, sessionId, document, name, chi
         } catch (failure) { if (!controller.signal.aborted) setError(errorMessage(failure)) }
         finally { if (pending.current === controller) { pending.current = null; if (!controller.signal.aborted) setBusy(false) } }
     }
-    return <><button type="button" className={`hhpi-source-document-open${children === undefined ? '' : ' hhpi-source-document-card'}`} disabled={busy} aria-label={`${zh ? '打开源文件' : 'Open source file'} ${name}`} onClick={() => { void open() }}>{children ?? `${zh ? '打开原件' : 'Open original'} ${name}`}</button>{error && <span role="alert">{error}</span>}</>
+    return <><button type="button" className={`hhpi-source-document-open${children === undefined ? '' : ' hhpi-source-document-card'}`} title={name} style={{ minWidth: 72, maxWidth: 240, overflowWrap: 'anywhere' }} disabled={busy} aria-label={`${zh ? '打开文件' : 'Open file'} ${name}`} onClick={() => { void open() }}>{children ?? `${zh ? '打开原件' : 'Open original'} ${name}`}</button>{error && <span role="alert">{userErrorText(error, language)}</span>}</>
 }
 export function SourceChatFileCard({ ctx, client, sessionId, file, children }: {
     ctx: Context; client: SourceFileClient; sessionId: SessionId; file: FileAttachmentRef; children: ReactNode

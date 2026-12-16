@@ -1,4 +1,5 @@
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { userErrorText } from './error-policy.ts'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 /** Native search/history use the actual Conversation binding and official retained sidebar tabs. */
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
@@ -8,7 +9,7 @@ import type {} from './source-workspace-client.ts'
 import type {} from './workspace-ui.ts'
 import type {} from './composer-picker/slots.ts'
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { isSourceSessionId, parseSourceSessionId } from '../remote/protocol.ts'
 import { sourceRoute } from '../shared/source-capability.ts'
@@ -19,6 +20,7 @@ import { NativeSourceSearchPanel } from './sidebar-search-controls.tsx'
 import { NativeThreadHistory, RemoteNativeHistoryPanel, nativeHistoryStyles } from './remote-native-history.tsx'
 import { useWorkspacePane } from './surface/pane-context.tsx'
 import type { RemoteSourceSession } from './remote-sessions.ts'
+import { isAcpSourceEngine } from './remote-structured-input.ts'
 import type { SourceReadingCommit } from './source-reading-commit.ts'
 
 export const SOURCE_NATIVE_NAVIGATION_KIND = 'hhpi-native-navigation'
@@ -83,9 +85,36 @@ export function installSourceNativeNavigation(ctx: Context, options: SourceNativ
         const pane = useWorkspacePane(ctx), lang = useLanguage(), zh = lang.startsWith('zh'), [error, setError] = useState('')
         const binding = props.sessionBinding ?? ctx.sessions.binding(props.sessionId)
         const visible = useSyncExternalStore(listener => pane?.state.subscribe(listener) ?? (() => {}), () => pane?.state.getSnapshot().visible ?? true)
-        const metadata = (binding?.session as RemoteSourceSession | undefined)?.metadata
-        const threadNavigation = useSyncExternalStore(listener => metadata?.subscribe(listener) ?? (() => {}), () => !!metadata?.getSnapshot().codex)
-        if (!visible || !isSourceSessionId(props.sessionId) || !threadNavigation) return null
+        const session = binding?.session as RemoteSourceSession | undefined
+        const metadata = session?.metadata
+        const snapshot = useSyncExternalStore(listener => metadata?.subscribe(listener) ?? (() => {}), () => metadata?.getSnapshot())
+        const isCodex = Boolean(snapshot?.codex)
+        const isAcp = !isCodex && isAcpSourceEngine(snapshot?.engine)
+        const [acpNav, setAcpNav] = useState<{ search: boolean; tasks: boolean }>({ search: false, tasks: false })
+        useEffect(() => {
+            if (!visible || !isAcp || !snapshot) { setAcpNav({ search: false, tasks: false }); return }
+            const abort = new AbortController()
+            const readCaps = async () => {
+                const directory = session?.sourceDirectory?.()
+                if (directory) return directory.capabilities(abort.signal)
+                if (!ctx.remote.hhpi.nativeCapabilities) return undefined
+                const res = await ctx.remote.hhpi.nativeCapabilities({ sourceId: snapshot.sourceId }, abort.signal)
+                return res.ok ? res.value : undefined
+            }
+            void readCaps().then(caps => {
+                if (abort.signal.aborted) return
+                setAcpNav({
+                    search: caps?.methods['thread/search'] === 'read' || caps?.methods['thread/searchOccurrences'] === 'read',
+                    tasks: caps?.methods['thread/list'] === 'read',
+                })
+            }, () => {
+                if (!abort.signal.aborted) setAcpNav({ search: false, tasks: false })
+            })
+            return () => abort.abort()
+        }, [visible, isAcp, session, snapshot?.sourceId, snapshot?.connection?.state])
+        const canSearch = isCodex || acpNav.search
+        const canTasks = isCodex || acpNav.tasks
+        if (!visible || !isSourceSessionId(props.sessionId) || (!canSearch && !canTasks)) return null
         const open = (mode: 'search' | 'tasks', scope: 'source' | 'conversation' = 'source') => {
             setError('')
             try {
@@ -103,9 +132,9 @@ export function installSourceNativeNavigation(ctx: Context, options: SourceNativ
                 entry.onClose()
             } catch (cause) { setError(cause instanceof Error ? cause.message : String(cause)) }
         }
-        return <div className="hapi-native-actions hhpi-native-navigation-entry"><Button size="sm" variant="ghost" type="button" onClick={() => open('search', 'conversation')}>{zh ? '搜索当前会话' : 'Search this conversation'}</Button>
-            <Button size="sm" variant="ghost" type="button" onClick={() => open('search')}>{zh ? '搜索来源正文' : 'Search source history'}</Button>
-            <Button size="sm" variant="ghost" type="button" onClick={() => open('tasks')}>{zh ? '父子任务' : 'Related tasks'}</Button>{error && <span role="alert">{error}</span>}</div>
+        return <div className="hapi-native-actions hhpi-native-navigation-entry">{canSearch && <><Button size="sm" variant="ghost" type="button" onClick={() => open('search', 'conversation')}>{zh ? '搜索当前会话' : 'Search this conversation'}</Button>
+            <Button size="sm" variant="ghost" type="button" onClick={() => open('search')}>{zh ? '搜索消息内容' : 'Search messages'}</Button></>}
+            {canTasks && <Button size="sm" variant="ghost" type="button" onClick={() => open('tasks')}>{zh ? '父子任务' : 'Related tasks'}</Button>}{error && <span role="alert">{userErrorText(error, zh ? 'zh' : 'en')}</span>}</div>
     }
     const ActiveBody = ({ owner, access, props }: { owner: Owner; access: Access; props: PropsRuntime<'sidebar.right.pane.tab'> }) => {
         const { tab } = props.useTabInfo(), lang = useLanguage(), zh = lang.startsWith('zh')
@@ -129,8 +158,8 @@ export function installSourceNativeNavigation(ctx: Context, options: SourceNativ
             signal.throwIfAborted(); owner.access.assertCurrent(); access.assertCurrent()
             if (destination) owner.destination = { ...destination, sessionId: target.sessionId }
         }
-        if (!active) return <p role="alert">{zh ? '来源账号或权限已变化。请从当前会话重新打开历史入口。' : 'The source account or permission changed. Open history again from its current conversation.'}</p>
-        return <div className="hhpi-native-navigation"><nav aria-label={zh ? '来源历史视图' : 'Source history views'}>
+        if (!active) return <p role="alert">{zh ? '账号或权限已变化，请从当前会话重新打开历史记录。' : 'The account or permissions changed. Reopen history from the conversation.'}</p>
+        return <div className="hhpi-native-navigation"><nav aria-label={zh ? '历史消息视图' : 'Message history views'}>
             <Button size="sm" variant="ghost" type="button" aria-pressed={mode === 'search'} onClick={() => setMode('search')}>{zh ? '正文搜索' : 'Message search'}</Button>
             <Button size="sm" variant="ghost" type="button" aria-pressed={mode === 'tasks'} onClick={() => setMode('tasks')}>{zh ? '父子任务' : 'Related tasks'}</Button>
         </nav><div hidden={mode !== 'search'}><NativeSourceSearchPanel controller={owner.search} open={open} origin={owner.origin} conversationSessionId={owner.sessionId} language={lang}/></div>
@@ -150,10 +179,10 @@ export function installSourceNativeNavigation(ctx: Context, options: SourceNativ
             } catch { return undefined }
         }, [id, props.sessionId])
         return resolved ? <ActiveBody key={resolved.owner.id} {...resolved} props={props}/>
-            : <p role="alert">{lang.startsWith('zh') ? '请从此来源的当前会话打开搜索或父子任务。' : 'Open search or related tasks from this source’s current conversation.'}</p>
+            : <p role="alert">{lang.startsWith('zh') ? '请在会话中打开搜索或相关任务。' : 'Open search or related tasks from a conversation.'}</p>
     }
     const stops = [ctx.sidebarRightTabs.register({ id: SOURCE_NATIVE_NAVIGATION_ID, kind: SOURCE_NATIVE_NAVIGATION_KIND, keepMounted: true,
-        title: () => ctx.locale.getSnapshot().active.startsWith('zh') ? '来源历史' : 'Source history' }),
+        title: () => ctx.locale.getSnapshot().active.startsWith('zh') ? '历史消息' : 'Message history' }),
         ctx.slots.inject('hapi.source.composer-navigation', () => ctx.slots.register({ name: 'hapi.source.composer-navigation', id: 'hhpi.native-navigation', order: 35 }, Entry)),
         ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({ name: 'sidebar.right.pane.tab', key: SOURCE_NATIVE_NAVIGATION_ID }, Body))]
     const style = document.createElement('style'); style.textContent = nativeHistoryStyles + `

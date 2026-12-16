@@ -1,8 +1,7 @@
 import type { SourceNavigationApi } from '../workspace/source-navigation-api.ts'
 import type { SourceDirectoryIdentity, SourceDirectoryListing, SourceWorkspaceApi } from '../workspace/source-api.ts'
 import type { WorkspaceApplicationIdentity } from './application-identity.ts'
-import { NoticeGate } from './error-policy.ts'
-import { migrateCutoverDraft } from './draft-cutover.ts'
+import { classifyClientError, NoticeGate } from './error-policy.ts'
 import { sameSourceGeneration } from './surface/generation-handoff.ts'
 import { randomId } from './random-id.ts'
 import { workspaceFocusesSinglePane, type WorkspaceViewportPolicy } from '../shared/workspace-presentation.ts'
@@ -12,10 +11,10 @@ import type { UiWorkspace } from '@deepseek-ai/dsh-client-ui-workspace/client'
 import type { IWorkspaces } from '@deepseek-ai/dsh-api-workspace-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ReactNode } from 'react'
-import { initialWorkspace, panes, parseWorkspaceState, WorkspaceStore, type PaneResource, type SplitAxis, type WorkspaceNode, type WorkspaceState } from './model.ts'
+import { initialWorkspace, panes, parseWorkspaceState, WorkspaceStore, type OpenSessionMode, type PaneResource, type SplitAxis, type WorkspaceNode, type WorkspaceState } from './model.ts'
 import { rebaseWorkspace, WorkspaceRebaseConflictError } from '../workspace/rebase.ts'
 import { KnownSessionTitles } from '../workspace/presentation.ts'
-import { SidebarState } from '../workspace/sidebar-state.ts'
+import { CatalogSidebarState } from './sidebar-catalog-read.ts'
 import { bindSourceAliases, legacyPaneReference, legacyReferenceKey, keepLocalView, sharedWorkspaceSignature, sharedWorkspaceState } from '../workspace/legacy.ts'
 import { bindingFailureState, invalidPaneAddressState, isSourceDisplaySessionId, paneOpenState, waitForCatalogSession, type PaneOpenContext, type PaneOpenFailure, type PaneOpenState } from './catalog-readiness.ts'
 import { remoteValue, type CatalogMachine } from '../client-api.ts'
@@ -25,13 +24,13 @@ import { buildSidebarSearchIndex, compareSidebarSearch, type SidebarSearchIndex 
 import { CatalogDiscovery, type WorkspaceCatalogDiscovery } from '../workspace/catalog-discovery.ts'
 import { sourceResolutionFailure, type SourceResolutionFailure, type SourceResolutionStatus } from './source-session-state.ts'
 import { PaneReadingIntents, type PaneReadingIntent, type PaneReadingTarget } from './reading-intent.ts'
-import { isSourceSessionId, parseSourceSessionId, sourceSessionId } from '../remote/protocol.ts'
+import { isSourceSessionId, sourceSessionId } from '../remote/protocol.ts'
 import type { RemoteSessions } from './remote-sessions.ts'
 import type { SourceExportApi } from './source-export-state.ts'
 import type { AppSourceRoute } from '../workspace/app-service-types.ts'
 import type { LegacySourceReference, RecoveryReference } from '../workspace/source-aliases.ts'
 import { SourceAliasResolutionError } from './source-session-resolver.ts'
-import { accountComposerDraftKey, hasStoredComposerDraft, hasStoredComposerAttachments } from './composer-autosave.ts'
+import { draftStore, accountComposerDraftKey, hasStoredComposerDraft, hasStoredComposerAttachments } from './composer-autosave.ts'
 
 declare module '@deepseek-ai/dsh-api-session-controller/client' {
     interface SessionReferenceSourceMap { hapiWorkspace: unknown }
@@ -56,9 +55,10 @@ export interface WorkspaceOptions {
     resumeContext?: SourceNavigationApi['resumeContext']
     application?: Pick<WorkspaceApplicationIdentity, 'getSnapshot' | 'subscribe'>
     sessions: Pick<ISessions, 'list' | 'retain' | 'refresh' | 'using' | 'search' | 'create'> & Partial<Pick<RemoteSessions, 'capabilities' | 'captureWorkspaceAccess'>>
-        & { resolveSession?: (id: SessionId, signal: AbortSignal) => Promise<void> }
+        & { resolveSession?: (id: SessionId, signal: AbortSignal, created?: boolean) => Promise<void> }
     navigation: Pick<UiWorkspace, 'openSession' | 'startSession' | 'archiveSession' | 'unarchiveSession' | 'pinSession' | 'unpinSession' | 'forkSession'>
         & Partial<Pick<UiWorkspace, 'listDirectory' | 'pickDirectory' | 'createDirectory'>>
+        & { deleteSession?: (id: SessionId) => Promise<void> }
     storage?: Pick<Storage, 'getItem' | 'setItem'>
     storageKey: string
     persistence?: WorkspacePersistence
@@ -86,6 +86,8 @@ export interface WorkspaceOptions {
     deferHiddenSessions?: boolean
     /** Initial and later layout projection, available before restored leases. */
     viewport?: WorkspaceViewportPolicy
+    /** Active UI locale for user-visible notices. */
+    getLocale?: () => string
 }
 
 export interface WorkspaceHost {
@@ -113,12 +115,15 @@ export interface WorkspaceHost {
     readonly renderPane?: (reference: SessionReference, resource: Exclude<PaneResource, { kind: 'empty' }>, options: WorkspaceRenderOptions) => ReactNode
     /** Bounded read-only preparation for an explicit sidebar hover/focus. */
     readonly warmSession?: (sessionId: SessionId) => void
+    /** Open a workspace file path inside this Host's right-sidebar/pane context. */
+    readonly openFile?: (sessionId: SessionId, path: string, line?: number) => void
 }
 
 /** Native source operations confirm their own receipts; they do not invent DSH event seq. */
 export interface WorkspaceSourceActions {
     rename(sessionId: SessionId, title: string): Promise<void>
     archive(sessionId: SessionId, archived: boolean): Promise<void>
+    delete?(sessionId: SessionId): Promise<void>
 }
 
 export interface WorkspaceRenderOptions {
@@ -128,6 +133,20 @@ export interface WorkspaceRenderOptions {
     /** The workspace's own menu outlet. The pane's official actions keep
      * their original graph owner when their launcher is placed here. */
     toolsTarget?: HTMLElement | null
+}
+
+export const MIN_PANE_WIDTH = 260
+
+function horizontalColumns(node: WorkspaceNode): number {
+    if (node.type === 'pane') return 1
+    const counts = node.children.map(horizontalColumns)
+    return node.axis === 'vertical' ? Math.max(...counts) : counts.reduce((sum, count) => sum + count, 0)
+}
+
+function sidebarTool(target: DshPaneTarget): string | undefined {
+    if (target.type !== 'resource' && target.type !== 'tab') return
+    if (target.address === 'sidebar://files' || target.address === 'sidebar://terminal') return target.address.slice(10)
+    if (target.type === 'tab' && (target.kind === 'files' || target.kind === 'terminal')) return target.kind
 }
 
 export interface WorkspaceViewOptions {
@@ -154,8 +173,27 @@ export interface WorkspaceCatalogRow extends SessionSummary {
 
 export interface WorkspaceCatalog extends Omit<SessionListState, 'byId'> { byId: Record<string, WorkspaceCatalogRow> }
 
-import { sessionResourceId, parseSessionResourceId } from '../shared/session-resource-id.ts'
-export { sessionResourceId, parseSessionResourceId }
+import { sessionResourceId, parseSessionResourceId, parseCanonicalWorkspaceSession, canonicalizeWorkspaceSessionId, isRemoteWorkspaceSessionId, tryCanonicalizeWorkspaceSessionId } from '../shared/session-resource-id.ts'
+export { sessionResourceId, parseSessionResourceId, canonicalizeWorkspaceSessionId, isRemoteWorkspaceSessionId }
+
+function layoutUpgradedIds(rawLayout: unknown, parsed: WorkspaceState): boolean {
+    if (!rawLayout || typeof rawLayout !== 'object' || !('windows' in rawLayout) || !Array.isArray(rawLayout.windows)) return false
+    const rawIds: string[] = []
+    const walk = (node: unknown): void => {
+        if (!node || typeof node !== 'object') return
+        if (Reflect.get(node, 'type') === 'pane') {
+            const res = Reflect.get(node, 'resource')
+            const sid = res && typeof res === 'object' ? Reflect.get(res, 'sessionId') : undefined
+            if (typeof sid === 'string') rawIds.push(sid)
+        } else {
+            const children = Reflect.get(node, 'children')
+            if (Array.isArray(children)) for (const c of children) walk(c)
+        }
+    }
+    for (const w of rawLayout.windows) if (w && typeof w === 'object') walk(Reflect.get(w, 'root'))
+    const parsedIds = parsed.windows.flatMap(w => panes(w.root)).flatMap(p => p.resource.kind === 'empty' ? [] : [p.resource.sessionId])
+    return rawIds.length === parsedIds.length && rawIds.some((id, i) => id !== parsedIds[i])
+}
 
 export interface PaneLease {
     readonly hostId: string
@@ -213,7 +251,7 @@ export interface WorkspaceCreationContext {
 export function sessionCreationContext(row: WorkspaceCatalogRow | undefined, directory = row?.cwd): WorkspaceCreationContext | null {
     if (!row || !directory?.trim()) return null
     if (isSourceSessionId(row.sourceSessionId)) {
-        const source = parseSourceSessionId(row.sourceSessionId)
+        const source = parseCanonicalWorkspaceSession(row.sourceSessionId).source!
         return { hostId: row.hostId, directory, machineId: source.machineId, engine: source.engine, sourceSessionId: row.sourceSessionId }
     }
     return { hostId: row.hostId, directory }
@@ -241,13 +279,13 @@ export function sessionLocation(summary: Pick<SessionSummary, 'projectionValues'
     }
     const fallback: SessionLocation = {
         engine: 'dsh',
-        ...(typeof hostId === 'string' && hostId !== 'local' ? { machineId: hostId } : {}),
-        ...(typeof hostLabel === 'string' && hostId !== 'local' ? { machineName: hostLabel } : {}),
+        machineId: typeof hostId === 'string' && hostId ? hostId : 'local',
+        ...(typeof hostLabel === 'string' && hostLabel ? { machineName: hostLabel } : {}),
     }
     let resolved = fallback
     if (typeof id === 'string' && isSourceSessionId(id)) {
         try {
-            const source = parseSourceSessionId(id)
+            const source = parseCanonicalWorkspaceSession(id).source!
             resolved = { ...fallback, engine: source.engine, machineId: source.machineId, sourceId: source.sourceId, nativeId: source.nativeId }
         } catch { /* fallback */ }
     }
@@ -260,7 +298,15 @@ export function filterSessions<T extends SessionSummary>(rows: readonly T[], que
     return rows.filter(row => {
         const location = sessionLocation(row)
         if (engine && location.engine !== engine) return false
-        if (machine && (location.machineId ?? location.machineName ?? '') !== machine) return false
+        if (machine) {
+            const hostId = Reflect.get(row, 'hostId')
+            const hostLabel = Reflect.get(row, 'hostLabel')
+            const matchedMachine = location.machineId === machine
+                || location.machineName === machine
+                || (typeof hostId === 'string' && hostId === machine)
+                || (typeof hostLabel === 'string' && hostLabel === machine)
+            if (!matchedMachine) return false
+        }
         return !hasQuery || index.matchedIds.has(row.id)
     }).sort((a, b) => hasQuery ? compareSidebarSearch(a, b, index) : b.updatedAt - a.updatedAt || a.id.localeCompare(b.id))
 }
@@ -293,8 +339,8 @@ interface SourceResolution {
 const originalSourceKey = legacyReferenceKey
 const sameNativeRoute = (before: string, after: string): boolean => {
     try {
-        const original = parseSessionResourceId(before).sessionId
-        return isSourceSessionId(original) && original === parseSessionResourceId(after).sessionId
+        const original = parseCanonicalWorkspaceSession(before).sessionId
+        return isSourceSessionId(original) && original === parseCanonicalWorkspaceSession(after).sessionId
     } catch { return false }
 }
 const sourceTitleKey = (hubId: string, sessionId: string): string => JSON.stringify([hubId, sessionId])
@@ -327,10 +373,9 @@ function sourceResolutionTypedState(failure: SourceResolutionFailure): { reason:
 export class WorkspaceController {
     private readonly omittedAttachmentDrafts = new Map<string, { layout: WorkspaceState; protected: boolean }>()
     readonly store: WorkspaceStore
-    readonly sidebar: SidebarState
+    readonly sidebar: CatalogSidebarState
     private readonly listeners = new Set<() => void>()
     private readonly createdListeners = new Set<(sessionId: string) => void>()
-    private successorHandler: ((from: import('./draft-handoff.ts').HandoffAddress, to: import('./draft-handoff.ts').HandoffAddress, paneId?: string) => Promise<void>) | undefined
     private readonly leases = new Map<string, PaneLease>()
     private readonly previousLeases = new Map<string, { lease: PaneLease; timer: ReturnType<typeof setTimeout> }>()
     private readonly hosts = new Map<string, WorkspaceHost>()
@@ -393,13 +438,21 @@ export class WorkspaceController {
         let state = initialWorkspace(nextId)
         let notice: string | null = null
         let restored = false
+        let upgradedLocalLayout = false
         try {
             const raw = options.storage?.getItem(options.storageKey)
             if (raw) {
                 const saved = JSON.parse(raw)
                 state = parseWorkspaceState(saved); restored = true
-                if (saved.syncBase) this.confirmedLayout = parseWorkspaceState(saved.syncBase)
-                if (saved.layoutRecovery) this.recoveryLayout = parseWorkspaceState(saved.layoutRecovery)
+                upgradedLocalLayout = layoutUpgradedIds(saved, state)
+                if (saved.syncBase) {
+                    this.confirmedLayout = parseWorkspaceState(saved.syncBase)
+                    upgradedLocalLayout = upgradedLocalLayout || layoutUpgradedIds(saved.syncBase, this.confirmedLayout)
+                }
+                if (saved.layoutRecovery) {
+                    this.recoveryLayout = parseWorkspaceState(saved.layoutRecovery)
+                    upgradedLocalLayout = upgradedLocalLayout || layoutUpgradedIds(saved.layoutRecovery, this.recoveryLayout)
+                }
             }
         } catch (error) {
             notice = `Workspace restore failed: ${errorMessage(error)}`
@@ -421,7 +474,7 @@ export class WorkspaceController {
             target: options.sourceMessageQuery ? { kind: 'message', messageId: options.sourceMessageQuery, origin: 'link' }
                 : options.sourceRequestQuery ? { kind: 'approval', requestId: options.sourceRequestQuery } : { kind: 'latest' },
             ...(options.sourceHubQuery === undefined ? {} : { hubId: options.sourceHubQuery }) } : null
-        this.sidebar = new SidebarState(options.storage, `${options.storageKey}:sidebar`)
+        this.sidebar = new CatalogSidebarState(options.storage, `${options.storageKey}:sidebar`)
         this.hosts.set('local', { id: 'local', label: 'DSH', sessions: options.sessions, navigation: options.navigation,
             ...(options.sourceWorkspaceAuthority ? { sourceWorkspaceAuthority: options.sourceWorkspaceAuthority } : {}),
             ...(options.sourceDirectories ? { sourceDirectories: options.sourceDirectories } : {}),
@@ -440,6 +493,15 @@ export class WorkspaceController {
             catalogDiscovery: this.catalogDiscovery(),
             leases: new Map(), notice, persistence: 'local', conflict: null, hasLayoutRecovery: Boolean(this.recoveryLayout),
             creation: null, creationContext: null, pickingSession: false, machines: [],
+        }
+        if (upgradedLocalLayout) {
+            try {
+                options.storage?.setItem(options.storageKey, JSON.stringify({
+                    ...this.store.getSnapshot(),
+                    ...(this.confirmedLayout ? { syncBase: this.confirmedLayout } : {}),
+                    ...(this.recoveryLayout ? { layoutRecovery: this.recoveryLayout } : {}),
+                }))
+            } catch { /* Keep restored in-memory layout usable when storage is read-only. */ }
         }
         this.restoreCachedTitles()
         this.hostMainIds.set('local', this.selectedMain('local'))
@@ -464,7 +526,21 @@ export class WorkspaceController {
         if (!restored && selected) this.openCatalogSession('local', selected)
         else this.syncNavigation()
         this.initialLayout = this.store.getSnapshot()
-        if (options.persistence) void this.loadRemote()
+        if (options.persistence) {
+            void this.loadRemote()
+            const healPersistence = (): void => {
+                if (this.disposed) return
+                if (!this.remoteLoaded || this.queuedSave || this.snapshot.persistence === 'failed') this.retryPersistence()
+            }
+            if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+                window.addEventListener('online', healPersistence, { signal: this.lifetime.signal })
+            }
+            if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+                document.addEventListener('visibilitychange', () => {
+                    if (document.visibilityState === 'visible') healPersistence()
+                }, { signal: this.lifetime.signal })
+            }
+        }
         else { this.remoteLoaded = true; this.openPendingSource() }
         if (options.application) this.unsubscribers.push(options.application.subscribe(() => this.onCatalog('local')))
     }
@@ -577,6 +653,22 @@ export class WorkspaceController {
     /** An actual paired-Host inventory updates reachability without replacing Session owners. */
     setHostDiscovery(hosts: readonly { id: string; label: string; online: boolean }[]): void {
         this.discovery.observe(hosts, true)
+        const existingById = new Map(this.snapshot.machines.map(machine => [machine.id, machine]))
+        const synthesized: CatalogMachine[] = []
+        const seen = new Set<string>()
+        if (!hosts.some(host => host.id === 'local')) {
+            const prevLocal = existingById.get('local')
+            const localLabel = this.hosts.get('local')?.label || prevLocal?.label || 'DSH'
+            synthesized.push({ ...prevLocal, id: 'local', label: localLabel, online: true })
+            seen.add('local')
+        }
+        for (const host of hosts) {
+            if (seen.has(host.id)) continue
+            seen.add(host.id)
+            const prev = existingById.get(host.id)
+            synthesized.push({ ...prev, id: host.id, label: host.label || prev?.label || host.id, online: host.online })
+        }
+        this.snapshot = { ...this.snapshot, machines: synthesized }
         this.onCatalog('local')
     }
     /** Inventory transport failure does not revoke any loaded Host or Session. */
@@ -660,7 +752,7 @@ export class WorkspaceController {
     private resolveCatalogTarget(host: WorkspaceHost, id: string): CatalogTargetResolution | undefined {
         const authority = this.hostAuthority(host.id)
         const resolveSession = authority?.resolveSession?.bind(authority) ?? host.sessions.resolveSession?.bind(host.sessions)
-        if (!id.startsWith('hhpi:') || !resolveSession) return undefined
+        if (!isSourceSessionId(id) || !resolveSession) return undefined
         const key = sessionResourceId(host.id, id), previous = this.catalogTargets.get(key)
         if (previous && previous.sessions === host.sessions && previous.phase !== 'ready') return previous
         previous?.abort.abort()
@@ -787,7 +879,7 @@ export class WorkspaceController {
         // Catalog hydration on another Host is not an explicit pane selection.
         if (focused.kind !== 'empty') {
             try {
-                if (parseSessionResourceId(focused.sessionId).hostId !== hostId) {
+                if (parseCanonicalWorkspaceSession(focused.sessionId).hostId !== hostId) {
                     this.hostMainIds.set(hostId, this.selectedMain(hostId))
                     return
                 }
@@ -795,7 +887,7 @@ export class WorkspaceController {
         }
         if (focused.kind !== 'empty' && focused.sessionId === this.pendingNavigationResource) {
             try {
-                if (parseSessionResourceId(focused.sessionId).hostId === hostId) {
+                if (parseCanonicalWorkspaceSession(focused.sessionId).hostId === hostId) {
                     // Restoration owns this selection until its own catalog
                     // arrives and confirms its main reference. An initial
                     // official main-view restore must not replace any saved
@@ -825,9 +917,9 @@ export class WorkspaceController {
     /** Only an authenticated original Host's own exact native row outranks a local shadow. */
     private preferredSourceResource(resourceId: string): string {
         try {
-            const address = parseSessionResourceId(resourceId)
+            const address = parseCanonicalWorkspaceSession(resourceId)
             if (address.hostId !== 'local' || !isSourceSessionId(address.sessionId)) return resourceId
-            const identity = parseSourceSessionId(address.sessionId), host = this.hosts.get(identity.machineId)
+            const identity = address.source!, host = this.hosts.get(identity.machineId)
             if (!host || host.id === 'local' || this.discovery.host(host.id)?.phase === 'unavailable') return resourceId
             const catalog = host.sessions.list.getSnapshot(), row = catalog.byId[address.sessionId as SessionId]
             const source = row?.projectionValues?.hhpiSource
@@ -914,7 +1006,7 @@ export class WorkspaceController {
         // Host is offline. All exact rows/permissions stay with their own Host.
         const winners = new Map<string, SessionId>()
         const rank = (id: SessionId): number => {
-            const row = byId[id]!, identity = parseSourceSessionId(row.sourceSessionId)
+            const row = byId[id]!, identity = parseCanonicalWorkspaceSession(row.sourceSessionId).source!
             const source = row.projectionValues?.hhpiSource
             if (source && (source.id !== row.sourceSessionId || sourceSessionId(source) !== row.sourceSessionId)) return -1
             const original = row.hostId === identity.machineId
@@ -957,7 +1049,7 @@ export class WorkspaceController {
             if (attachments?.layout === layout) return attachments.protected
             const pending = { layout, protected: true }
             this.omittedAttachmentDrafts.set(key, pending)
-            void hasStoredComposerAttachments(key).then(protectedDraft => {
+            void Promise.all([hasStoredComposerAttachments(key), draftStore(storage).hydrate(key)]).then(([attachments]) => attachments || hasStoredComposerDraft(storage, key), () => true).then(protectedDraft => {
                 if (this.disposed || this.omittedAttachmentDrafts.get(key) !== pending) return
                 pending.protected = protectedDraft
                 this.publish({ catalog: this.aggregateCatalog() })
@@ -1030,9 +1122,9 @@ export class WorkspaceController {
                         if (this.hosts.has(source.machineId)) finish()
                         else if (this.discovery.host(source.machineId)?.phase === 'unavailable') finish(new Error('The original source machine could not be connected.'))
                     }
-                    const finish = (error?: Error): void => { stop(); signal.removeEventListener('abort', check); error ? reject(error) : resolve() }
+                    const finish = (error?: Error): void => { stop(); signal.removeEventListener('abort', check); this.lifetime.signal.removeEventListener('abort', check); error ? reject(error) : resolve() }
                     const stop = this.subscribe(check)
-                    signal.addEventListener('abort', check, { once: true }); this.publish(); check()
+                    signal.addEventListener('abort', check, { once: true }); this.lifetime.signal.addEventListener('abort', check, { once: true }); this.publish(); check()
                 })
             } finally { if (this.directoryDemand === demand) { this.directoryDemand = undefined; this.publish() } }
         }
@@ -1046,14 +1138,24 @@ export class WorkspaceController {
         return result.value
     }
     /** Replace only a Host's rendering face; catalogs and references stay owned. */
-    bindRenderer(hostId: string, renderPane: NonNullable<WorkspaceHost['renderPane']>, warmSession?: WorkspaceHost['warmSession']): () => void {
+    bindRenderer(hostId: string, renderPane: NonNullable<WorkspaceHost['renderPane']>, warmSession?: WorkspaceHost['warmSession'], openFile?: WorkspaceHost['openFile']): () => void {
         const previous = this.hosts.get(hostId)
         if (!previous) throw new Error('The pane Host is unavailable')
-        const host = { ...previous, renderPane, ...(warmSession ? { warmSession } : {}) }
+        const host = { ...previous, renderPane, ...(warmSession ? { warmSession } : {}), ...(openFile ? { openFile } : {}) }
         this.hosts.set(hostId, host); this.publish()
         return () => { if (this.hosts.get(hostId) === host) { this.hosts.set(hostId, previous); this.publish() } }
     }
     availableHosts(): Array<{ id: string; label: string }> { return [...this.hosts.values()].map(({ id, label }) => ({ id, label })) }
+
+    openPaneFile = (resourceId: string, path: string, line?: number): boolean => {
+        if (this.disposed) return false
+        try {
+            const { host, sessionId } = this.source(resourceId)
+            if (!host.openFile) return false
+            host.openFile(sessionId as SessionId, path, line)
+            return true
+        } catch { return false }
+    }
 
     /** Preparation never changes selection, creates a pane, or sends a task. */
     preloadSession = (resourceId: string): void => {
@@ -1065,7 +1167,7 @@ export class WorkspaceController {
     }
 
     source(resourceId: string): { host: WorkspaceHost; sessionId: string } {
-        const { hostId, sessionId } = parseSessionResourceId(resourceId)
+        const { hostId, sessionId } = parseCanonicalWorkspaceSession(resourceId)
         const host = this.hosts.get(hostId)
         if (!host) throw new Error(`Host is offline: ${this.hostCatalogs.get(hostId)?.label ?? hostId}`)
         return { host, sessionId }
@@ -1251,7 +1353,7 @@ export class WorkspaceController {
                 let hostId = 'local'
                 let sessionId = resource.sessionId
                 try {
-                    ;({ hostId, sessionId } = parseSessionResourceId(resource.sessionId))
+                    ;({ hostId, sessionId } = parseCanonicalWorkspaceSession(resource.sessionId))
                 } catch (error) {
                     const failure = invalidPaneAddressState(resource.sessionId, error)
                     this.leases.set(paneId, { hostId, sessionId, status: 'failed', causeMessage: failure.causeMessage, error: paneFailureError(failure),
@@ -1294,9 +1396,7 @@ export class WorkspaceController {
                         this.markPaneUnavailable(paneId, hostId, sessionId, resource)
                         continue
                     }
-                    if (resource.kind === 'chat' && resource.draftOrigin && this.options.storage) {
-                        migrateCutoverDraft(this.options.storage, resource.draftOrigin, sessionId, paneId, hostId)
-                    }
+                    previous?.reference?.release()
                     const reference = host.sessions.retain(sessionId as SessionId, { source: 'hapiWorkspace' })
                     const lease: PaneLease = { hostId, sessionId, reference, resource, status: 'opening' }
                     this.leases.set(paneId, lease)
@@ -1307,9 +1407,14 @@ export class WorkspaceController {
                         this.publish()
                     }, error => {
                         const current = this.leases.get(paneId)
-                        if (this.disposed || current?.reference !== reference) return
+                        if (this.disposed || current?.reference !== reference) {
+                            reference.release()
+                            return
+                        }
+                        reference.release()
+                        const { reference: _released, ...failedBase } = current
                         const failure = bindingFailureState({ ...this.paneOpenContext(hostId, sessionId, resource), error: errorMessage(error) })
-                        this.leases.set(paneId, { ...current, status: 'failed', causeMessage: failure.causeMessage, error: paneFailureError(failure),
+                        this.leases.set(paneId, { ...failedBase, status: 'failed', causeMessage: failure.causeMessage, error: paneFailureError(failure),
                             reason: failure.reason, nextStep: failure.nextStep, detail: failure.detail, retryable: true, waitingForCatalog: true })
                         this.publish()
                         queueMicrotask(() => this.rebindFailedSourceRoutes())
@@ -1334,7 +1439,7 @@ export class WorkspaceController {
         const focused = this.store.focusedPane()
         if (focused.resource.kind === 'empty') { this.pendingNavigationResource = null; return }
         let source: { hostId: string; sessionId: string }
-        try { source = parseSessionResourceId(focused.resource.sessionId) }
+        try { source = parseCanonicalWorkspaceSession(focused.resource.sessionId) }
         catch (error) { this.publish({ notice: errorMessage(error) }); return }
         const { hostId, sessionId: id } = source
         const host = this.hosts.get(hostId)
@@ -1361,8 +1466,21 @@ export class WorkspaceController {
         }
     }
 
-    openSession(sessionId: string, beside?: SplitAxis, target: PaneReadingTarget = { kind: 'latest' }): void {
-        sessionId = this.preferredSourceResource(sessionId)
+    private prepareSplit(axis?: SplitAxis): SplitAxis | undefined {
+        if (axis !== 'horizontal') return axis
+        const width = typeof document === 'undefined' ? 0 : document.querySelector<HTMLElement>('.hapi-pane-focused[data-hapi-pane-visible="true"]')?.clientWidth ?? 0
+        if (horizontalColumns(this.store.active().root) < 3 && (!width || width >= 2 * MIN_PANE_WIDTH)) return axis
+        this.store.createWindow()
+        return undefined
+    }
+
+    splitForPicker(axis: SplitAxis): void {
+        if (this.prepareSplit(axis)) this.store.split(axis)
+        this.requestSessionPicker()
+    }
+
+    openSession(sessionId: string, beside?: SplitAxis, target?: PaneReadingTarget, preferRetained = false, mode: OpenSessionMode = 'preview'): void {
+        sessionId = this.preferredSourceResource(tryCanonicalizeWorkspaceSessionId(sessionId))
         // A sidebar/deep link must not bypass the existing same-native input's safety checkpoint.
         const shadow = this.store.getSnapshot().windows.flatMap(window => panes(window.root)).find(pane => pane.resource.kind === 'chat'
             && pane.resource.sessionId !== sessionId && this.preferredSourceResource(pane.resource.sessionId) === sessionId)
@@ -1376,12 +1494,27 @@ export class WorkspaceController {
         this.nativeSourceLink?.abort(); this.nativeSourceLink = undefined
         this.navigationRevision++
         this.pendingSourceSession = null
-        this.store.openResource({ kind: 'chat', sessionId }, beside)
+        const retained = preferRetained && !beside && !target && mode !== 'replace'
+            && this.store.getSnapshot().windows.flatMap(window => panes(window.root)).find(pane =>
+                pane.resource.kind === 'chat' && pane.resource.sessionId === sessionId && this.leases.get(pane.id)?.status === 'ready')
+        if (retained) {
+            if (mode === 'permanent') this.store.keepSessionWindow(sessionId)
+            this.store.focus(retained.id)
+            this.closeSessionPicker()
+            this.options.reveal?.()
+            return
+        }
+        // Reopening an existing failed pane only focuses it in the layout. Give
+        // an explicit open a fresh lease without retrying a new failure in a loop.
+        const previousLeases = this.getSnapshot().leases
+        this.store.openResource({ kind: 'chat', sessionId }, this.prepareSplit(beside), mode)
         const pane = this.store.focusedPane()
         // A dirty document may veto replacement. A denied navigation must not
         // move its scroll position or leave work scheduled for another view.
         if (pane.resource.kind !== 'chat' || pane.resource.sessionId !== sessionId) return
-        this.reading.request(pane.id, sessionId, target)
+        const previous = previousLeases.get(pane.id)
+        if (previous?.status === 'failed' && this.leases.get(pane.id) === previous) this.retryPane(pane.id)
+        this.reading.request(pane.id, sessionId, target ?? { kind: 'latest' })
         this.publish()
         this.closeSessionPicker()
         this.options.reveal?.()
@@ -1389,16 +1522,9 @@ export class WorkspaceController {
 
     openCreatedSession(sessionId: string): void {
         if (this.disposed) return
-        this.openSession(sessionId)
+        sessionId = tryCanonicalizeWorkspaceSessionId(sessionId)
+        this.openSession(sessionId, undefined, undefined, false, 'permanent')
         for (const listener of [...this.createdListeners]) listener(sessionId)
-    }
-
-    /** The root owns this narrow, source-aware hand-off. Ordinary navigation,
-     * imports and forks never imply a successor relationship. */
-    installSuccessorHandler(handler: NonNullable<WorkspaceController['successorHandler']>): () => void {
-        if (this.successorHandler) throw new Error('The successor draft handler is already installed')
-        this.successorHandler = handler
-        return () => { if (this.successorHandler === handler) this.successorHandler = undefined }
     }
 
     /** A source notification never treats its original id as a DSH display id
@@ -1456,6 +1582,7 @@ export class WorkspaceController {
 
     /** Native sidebar drag uses the same catalog identity as normal opening. */
     dockSession(sessionId: string, targetPaneId: string, position: DockPosition): void {
+        sessionId = tryCanonicalizeWorkspaceSessionId(sessionId)
         const row = this.snapshot.catalog.byId[sessionId]
         if (!row) return
         this.store.dockResource({ kind: 'chat', sessionId }, targetPaneId, position)
@@ -1481,7 +1608,19 @@ export class WorkspaceController {
         this.cancelStartupFocus()
         // Resource opens reveal an existing address. Independent page instances
         // keep their official multiple semantics when no address exists yet.
-        const candidates = this.store.getSnapshot().windows.flatMap(window => panes(window.root))
+        const active = this.store.active()
+        const tool = sidebarTool(target)
+        const candidates = [...panes(active.root), ...this.store.getSnapshot().windows.filter(window => window !== active).flatMap(window => panes(window.root))]
+        const retained = tool && candidates.find(({ resource }) => {
+            if (resource.kind === 'empty' || resource.sessionId !== sessionId) return false
+            if (resource.kind !== 'terminal' && resource.kind !== 'view') return false
+            const previous = resource.target
+            const previousTool = previous ? sidebarTool(previous) : resource.kind
+            if (tool !== previousTool) return false
+            if (!('address' in target) || !target.address || target.address === 'sidebar://' + tool) return true
+            return previous && 'address' in previous && previous.address === target.address
+        })
+        if (retained) { this.store.focus(retained.id); this.options.reveal?.(); return }
         const existing = candidates.find(pane => {
             if (pane.resource.kind !== 'view' || pane.resource.sessionId !== sessionId) return false
             const previous = pane.resource.target
@@ -1493,9 +1632,12 @@ export class WorkspaceController {
             pane.resource.kind === 'view' && pane.resource.sessionId === sessionId && pane.resource.target.type === 'tab'
             && options.reuseTabs!.includes(pane.resource.target.kind)) : undefined)
         if (existing) { this.store.updateView(existing.id, target, options.title); this.store.focus(existing.id) }
-        else this.store.openResource({ kind: 'view', sessionId, viewId: this.options.nextId?.() ?? randomId(), target,
-            ...(options.title === undefined ? {} : { title: options.title }),
-        }, options.beside)
+        else {
+            const beside = this.prepareSplit(options.beside)
+            this.store.openResource({ kind: 'view', sessionId, viewId: this.options.nextId?.() ?? randomId(), target,
+                ...(options.title === undefined ? {} : { title: options.title }),
+            }, beside)
+        }
         this.options.reveal?.()
     }
 
@@ -1511,9 +1653,9 @@ export class WorkspaceController {
         if (!hubId && isSourceSessionId(this.pendingSourceSession.sessionId)) {
             if (!this.remoteLoaded) return false
             const { sessionId, target } = this.pendingSourceSession
-            try { parseSourceSessionId(sessionId) }
+            try { parseCanonicalWorkspaceSession(sessionId) }
             catch (error) { this.pendingSourceSession = null; this.report(error); return false }
-            const preferred = parseSessionResourceId(this.preferredSourceResource(sessionId))
+            const preferred = parseCanonicalWorkspaceSession(this.preferredSourceResource(sessionId))
             return this.openPendingSourceTarget(preferred.hostId, sessionId, target)
         }
         if (!hubId) return false
@@ -1549,8 +1691,8 @@ export class WorkspaceController {
         if (this.options.application && !identity) return false
         const host = this.hosts.get(hostId)
         try {
-            const source = parseSourceSessionId(sessionId), parts = target.messageId.split(':')
-            if (parts.length !== 4 || source.engine !== 'codex') throw new Error('The original native message reference is invalid.')
+            const source = parseCanonicalWorkspaceSession(sessionId).source, parts = target.messageId.split(':')
+            if (parts.length !== 4 || source?.engine !== 'codex') throw new Error('The original native message reference is invalid.')
             const [nativeId, turnId, itemId] = parts.slice(1).map(decodeURIComponent)
             if (nativeId !== source.nativeId || !turnId || !itemId) throw new Error('The native message reference belongs to another source conversation.')
             if (!host?.locateSourcePosition) throw new Error('The original source cannot resolve this message position.')
@@ -1612,7 +1754,7 @@ export class WorkspaceController {
         const id = sessionResourceId(hostId, sourceId)
         if (!current()) throw new Error('This creation view was closed or replaced. The original conversation was kept.')
         this.openCreatedSession(id)
-        await host.sessions.refresh()
+        await host.sessions.refresh().catch(() => undefined)
         return id
     }
 
@@ -1640,7 +1782,11 @@ export class WorkspaceController {
     clearNotice = (): void => { this.publish({ notice: null }) }
     // HAPI parity: cancellations stay silent, a transient transport failure shows
     // one delayed notice, and auth/operation failures remain explicit and human.
-    private readonly notices = new NoticeGate(text => this.publish({ notice: text }), () => this.publish({ notice: null }))
+    private readonly notices = new NoticeGate(
+        text => this.publish({ notice: text }),
+        () => this.publish({ notice: null }),
+        () => this.options.getLocale?.() || globalThis.document?.documentElement.lang || 'zh',
+    )
 
     report = (error: unknown): void => { this.notices.report(error) }
 
@@ -1660,17 +1806,17 @@ export class WorkspaceController {
             if (!source.host.sourceActions) throw new Error('Native source rename is not connected on this Host. The original title is unchanged.')
             await source.host.sourceActions.rename(source.sessionId as SessionId, normalized)
             if (this.disposed || this.hosts.get(source.host.id) !== source.host) throw new Error('The source Host disconnected before its rename confirmation could be applied.')
-            await source.host.sessions.refresh()
+            await source.host.sessions.refresh().catch(() => undefined)
             return
         }
         const result = await source.host.sessions.using(source.sessionId as SessionId, { source: 'hapiWorkspace' }, reference => reference.binding.session.rename(normalized))
         if (!result.ok) throw new Error(result.error.message)
     }
 
-    async sessionAction(sessionId: string, action: 'pin' | 'unpin' | 'archive' | 'unarchive' | 'fork'): Promise<void> {
+    async sessionAction(sessionId: string, action: 'pin' | 'unpin' | 'archive' | 'unarchive' | 'delete' | 'fork'): Promise<void> {
         const { host, sessionId: sourceSessionId } = this.source(sessionId)
         const id = sourceSessionId as SessionId
-        if (action === 'fork') { this.openSession(sessionResourceId(host.id, await host.navigation.forkSession(id))); return }
+        if (action === 'fork') { this.openSession(sessionResourceId(host.id, await host.navigation.forkSession(id)), undefined, undefined, false, 'permanent'); return }
         if ((action === 'pin' || action === 'unpin') && isSourceSessionId(sourceSessionId)) {
             this.sidebar.setPinned(sourceSessionId, action === 'pin')
             this.publish({ catalog: this.aggregateCatalog() })
@@ -1678,9 +1824,38 @@ export class WorkspaceController {
         }
         if (action === 'pin') return host.navigation.pinSession(id)
         if (action === 'unpin') return host.navigation.unpinSession(id)
+        if (action === 'delete') {
+            if (isSourceSessionId(sourceSessionId)) {
+                if (!host.sourceActions?.delete) throw new Error('Native source delete is not connected on this Host. The conversation remains open.')
+                await host.sourceActions.delete(id)
+                if (this.disposed || this.hosts.get(host.id) !== host) throw new Error('The source Host disconnected before its delete confirmation could be applied.')
+            } else if (host.navigation.deleteSession) {
+                await host.navigation.deleteSession(id)
+            } else {
+                throw new Error('Permanent delete is not supported for this conversation on this Host.')
+            }
+            for (const window of this.store.getSnapshot().windows) {
+                for (const pane of panes(window.root)) {
+                    if (pane.resource.kind === 'chat' && pane.resource.sessionId === sessionId) this.store.closePane(pane.id)
+                }
+            }
+            return
+        }
         if (isSourceSessionId(sourceSessionId)) {
             if (!host.sourceActions) throw new Error('Native source archive is not connected on this Host. The conversation remains open.')
-            await host.sourceActions.archive(id, action === 'archive')
+            const wantArchived = action === 'archive'
+            const prevRow = this.snapshot.catalog.byId[sessionId]
+            if (prevRow && prevRow.archived !== wantArchived) {
+                this.publish({ catalog: { ...this.snapshot.catalog, byId: { ...this.snapshot.catalog.byId, [sessionId]: { ...prevRow, archived: wantArchived } } } })
+            }
+            try {
+                await host.sourceActions.archive(id, wantArchived)
+            } catch (err) {
+                if (prevRow) {
+                    this.publish({ catalog: { ...this.snapshot.catalog, byId: { ...this.snapshot.catalog.byId, [sessionId]: prevRow } } })
+                }
+                throw err
+            }
             if (this.disposed || this.hosts.get(host.id) !== host) throw new Error('The source Host disconnected before its archive confirmation could be applied. The saved pane is preserved.')
         }
         if (action === 'unarchive') {
@@ -1749,7 +1924,7 @@ export class WorkspaceController {
             if (!access || access.signal.aborted) return false
             access.assertCurrent()
             const key = accountComposerDraftKey(JSON.stringify([account.scope, access.scope]), 'local', sessionId)
-            if (storage && hasStoredComposerDraft(storage, key)) return false
+            if (hasStoredComposerDraft(storage, key)) return false
             const previous = this.failedSourceRouteChecks.get(paneId)
             if (previous?.sessionId === sessionId && previous.key === key) {
                 // A completed read authorizes only this immediate rebind. A
@@ -1759,7 +1934,7 @@ export class WorkspaceController {
             }
             const check = { sessionId, key, empty: false }
             this.failedSourceRouteChecks.set(paneId, check)
-            void hasStoredComposerAttachments(key).then(protectedDraft => {
+            void Promise.all([hasStoredComposerAttachments(key), draftStore(storage).hydrate(key)]).then(([attachments]) => attachments || hasStoredComposerDraft(storage, key), () => true).then(protectedDraft => {
                 if (this.failedSourceRouteChecks.get(paneId) !== check) return
                 const current = this.leases.get(paneId)
                 check.empty = !protectedDraft && !this.disposed && !account.signal.aborted && !access.signal.aborted
@@ -1789,7 +1964,7 @@ export class WorkspaceController {
             if (!account || account.signal.aborted) return value
             if (!checkpoint && !this.failedSourceRouteIsEmpty(value.id, value.resource.sessionId)) return value
             try {
-                const address = parseSessionResourceId(sessionId), access = this.hostAuthority(address.hostId)?.captureWorkspaceAccess?.(address.sessionId)
+                const address = parseCanonicalWorkspaceSession(sessionId), access = this.hostAuthority(address.hostId)?.captureWorkspaceAccess?.(address.sessionId)
                 if (!access || access.signal.aborted || checkpoint && checkpoint.sessionId !== address.sessionId) return value
                 access.assertCurrent()
                 for (const guard of this.paneCloseGuards.get(value.id) ?? []) if (!guard()) return value
@@ -1819,25 +1994,58 @@ export class WorkspaceController {
         this.saveLocal()
     }
 
-    private receiveLayout(remote: WorkspaceState, base: WorkspaceState): boolean {
+    private receiveLayout(remote: WorkspaceState, base: WorkspaceState, preferLocalOnConflict = false): boolean {
         const current = this.store.getSnapshot(), bound = this.bindLayout(remote)
         let merged: WorkspaceState
         try { merged = rebaseWorkspace(this.bindLayout(base), current, bound) }
         catch (error) {
             if (!(error instanceof WorkspaceRebaseConflictError)) throw error
-            this.publish({ conflict: remote, persistence: 'failed', notice: null })
-            return false
+            // Never interrupt the user with manual layout-conflict prompts:
+            // preserve the displaced layout in recovery storage and converge automatically.
+            if (preferLocalOnConflict) {
+                this.retainLayoutRecovery(remote)
+                this.confirmedLayout = remote
+                this.queuedSave = sharedWorkspaceState(current)
+                this.publish({ conflict: null, persistence: 'local' })
+                this.saveLocal()
+                return true
+            }
+            this.retainLayoutRecovery(current)
+            if (!this.replaceFromServer(keepLocalView(bound, current))) {
+                this.confirmedLayout = remote
+                this.queuedSave = undefined
+                this.publish({ conflict: null, persistence: 'saved' })
+                this.saveLocal()
+                return false
+            }
+            this.confirmedLayout = remote
+            this.queuedSave = undefined
+            this.publish({ conflict: null, persistence: 'saved' })
+            this.saveLocal()
+            return true
         }
         if (!this.replaceFromServer(merged)) {
-            this.publish({ conflict: remote, persistence: 'failed', notice: null })
+            // Dirty editor close-guard vetoed removing a local pane: keep the guarded
+            // local view intact, back up the incoming layout, and never echo/overwrite server.
+            this.retainLayoutRecovery(remote)
+            this.confirmedLayout = remote
+            this.queuedSave = undefined
+            this.publish({ conflict: null, persistence: 'saved' })
+            this.saveLocal()
             return false
         }
         this.confirmedLayout = remote
         this.queuedSave = sharedWorkspaceSignature(merged) === sharedWorkspaceSignature(bound)
             ? undefined : sharedWorkspaceState(merged)
-        this.publish({ conflict: null, persistence: this.queuedSave ? 'local' : 'saved', notice: null })
+        this.publish({ conflict: null, persistence: this.queuedSave ? 'local' : 'saved' })
         this.saveLocal()
         return true
+    }
+
+    private reportPersistenceFailure(error: unknown): void {
+        if (this.disposed) return
+        if (classifyClientError(error) === 'auth') this.notices.report(error)
+        this.publish({ persistence: 'failed' })
     }
 
     private async loadRemote(): Promise<void> {
@@ -1852,11 +2060,12 @@ export class WorkspaceController {
                 // Older builds saved no acknowledged baseline. Preserve that
                 // browser layout once, then use the server without asking on
                 // every open. Changes made during this GET still replay below.
+                const hasLiveBootEdits = sharedWorkspaceSignature(this.store.getSnapshot()) !== sharedWorkspaceSignature(this.bindLayout(this.initialLayout))
                 if (!this.confirmedLayout && this.restoredLocal
                     && sharedWorkspaceSignature(this.bindLayout(this.initialLayout)) !== sharedWorkspaceSignature(this.bindLayout(remote))) {
                     this.retainLayoutRecovery(this.initialLayout)
                 }
-                this.receiveLayout(remote, this.confirmedLayout ?? this.initialLayout)
+                this.receiveLayout(remote, this.confirmedLayout ?? this.initialLayout, hasLiveBootEdits)
             } else {
                 this.confirmedLayout ??= this.initialLayout
                 this.queuedSave = sharedWorkspaceState(this.store.getSnapshot())
@@ -1864,7 +2073,7 @@ export class WorkspaceController {
             }
             this.remoteLoaded = true
         } catch (error) {
-            if (!this.disposed) this.publish({ notice: `Workspace sync failed: ${errorMessage(error)}`, persistence: 'failed' })
+            this.reportPersistenceFailure(error)
         } finally {
             this.remoteLoading = false
             try { performance.clearMarks('hapi-dsh:workspace:load-remote-end'); performance.mark('hapi-dsh:workspace:load-remote-end') } catch {}
@@ -1887,7 +2096,7 @@ export class WorkspaceController {
                     if (this.disposed) return
                     this.confirmedLayout = state
                     try { this.saveLocal(true) } catch { return }
-                    this.publish({ persistence: 'saved', notice: null })
+                    this.publish({ persistence: 'saved' })
                 } catch (error) {
                     if (this.disposed) return
                     this.queuedSave ??= state
@@ -1900,17 +2109,17 @@ export class WorkspaceController {
                                 throw error
                             }
                             const remote = parseWorkspaceState(latest)
-                            if (!this.receiveLayout(remote, this.confirmedLayout ?? this.initialLayout)) return
+                            if (!this.receiveLayout(remote, this.confirmedLayout ?? this.initialLayout, true)) return
                         } catch (cause) {
-                            this.publish({ notice: `Workspace sync failed: ${errorMessage(cause)}`, persistence: 'failed' })
+                            this.reportPersistenceFailure(cause)
                             return
                         }
                         // Normal races rebase immediately. Continuous concurrent
                         // edits stop after three attempts; the pending edit stays
-                        // durable and can be retried from the layout menu.
+                        // durable and retries silently on next interaction/reconnect.
                         if (++rebases < 3 || !this.queuedSave) continue
                     }
-                    this.publish({ notice: `Workspace sync failed: ${errorMessage(error)}`, persistence: 'failed' })
+                    this.reportPersistenceFailure(error)
                     return
                 }
             }
@@ -1973,6 +2182,5 @@ export class WorkspaceController {
         this.paneCloseGuards.clear()
         this.listeners.clear()
         this.createdListeners.clear()
-        this.successorHandler = undefined
     }
 }

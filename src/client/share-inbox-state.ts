@@ -74,8 +74,9 @@ export class WorkspaceShareInbox {
     }
     async select(target: ShareTarget, explicitRetry = false): Promise<void> {
         const current = this.snapshot.record; if (!current || this.running) return;
+        let signal: AbortSignal | undefined;
         try {
-            const scope = this.requireScope(), signal = this.authorization.signal; appSourceRouteSchema.parse(target);
+            const scope = this.requireScope(); signal = this.authorization.signal; appSourceRouteSchema.parse(target);
             const record = await this.transfers.update(current.id, record => {
                 validateSharePayload(record);
                 if (record.hapiDshDelivery) this.assertDelivery(record.hapiDshDelivery);
@@ -83,8 +84,12 @@ export class WorkspaceShareInbox {
                 return { ...record, hapiDshDelivery: { scope, target, owner: this.owner, status: 'ready' } };
             });
             signal.throwIfAborted();
+            if (this.lifetime.signal.aborted || this.snapshot.record?.id !== current.id) return;
             this.publish({ record, phase: 'waiting', error: null, opened: false }); this.wake();
-        } catch (error) { this.report(error); }
+        } catch (error) {
+            if (signal?.aborted || this.lifetime.signal.aborted || this.snapshot.record?.id !== current.id) return;
+            this.report(error);
+        }
     }
     beginCreation(): string | null {
         if (!this.snapshot.record || this.running) return null;
@@ -129,8 +134,11 @@ export class WorkspaceShareInbox {
             const finish = () => { this.receiverChanges.delete(changed); lifetime.removeEventListener('abort', abort); };
             const abort = () => { finish(); reject(lifetime.reason); };
             const changed = () => {
-                const current = [...this.receivers.get(shareTargetKey(target)) ?? []].find(row => row.paneId === paneId && row.ready());
-                if (current) { finish(); resolve(current); }
+                const current = [...this.receivers.get(shareTargetKey(target)) ?? []].find(row => row.paneId === paneId);
+                if (!current) return;
+                finish();
+                if (current.ready()) resolve(current);
+                else reject(new Error('The original composer is busy or unavailable.'));
             };
             this.receiverChanges.add(changed); lifetime.addEventListener('abort', abort, { once: true }); changed();
         });
@@ -140,7 +148,7 @@ export class WorkspaceShareInbox {
     private async apply(): Promise<void> {
         const { record, phase } = this.snapshot, delivery = record?.hapiDshDelivery;
         if (this.running || phase !== 'waiting' || !record || !delivery || delivery.owner !== this.owner) return;
-        this.assertDelivery(delivery);
+        try { this.assertDelivery(delivery); } catch { return; }
         const signal = AbortSignal.any([this.lifetime.signal, this.authorization.signal]);
         const receiver = [...this.receivers.get(shareTargetKey(delivery.target)) ?? []].find(candidate => candidate.ready());
         if (!receiver) return;

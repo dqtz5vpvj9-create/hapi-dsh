@@ -1,7 +1,7 @@
 /** Public keyed-seat composition of the unchanged official Terminal component. */
 import type { ComponentType, ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import type { HostObservable, LocaleNamespaceMap, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+import type { HostObservable, LocaleNamespaceMap, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -13,8 +13,9 @@ import { terminalStyles } from './source-terminal/styles.ts'
 import type { TerminalPublicView } from './source-terminal/input.ts'
 import { terminalTheme } from './appearance/terminal-theme.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' { interface LocaleNamespaceMap { hapiTerminalKeys: TerminalTranslationKey } }
-export const OFFICIAL_TERMINAL_SEAT = '@deepseek-ai/dsh-client-ui-sidebar-terminal'
+declare module '@deepseek-ai/dsh-client-ui-slots/client' { interface LocaleNamespaceMap { hapiTerminalKeys: TerminalTranslationKey } }
+import { terminalPackage as OFFICIAL_TERMINAL_SEAT } from './source-terminal/module-styles.ts'
+export { OFFICIAL_TERMINAL_SEAT }
 
 /** Public registry only: preserve the pinned original inject/locale; restore on dispose/reload. */
 export function installSourceTerminalActions(ctx: Context): () => void {

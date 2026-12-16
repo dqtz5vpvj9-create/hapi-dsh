@@ -6,17 +6,18 @@ import { randomId } from './random-id.ts'
  */
 
 import { documentKey, parseDocumentRef, type DocumentRef } from '../workspace/documents.ts'
-import { parseDshPaneTarget, type DshPaneTarget } from '../workspace/dsh-view.ts'
+import { parseDshPaneTarget, rebindSessionFileTarget, type DshPaneTarget } from '../workspace/dsh-view.ts'
+import { tryCanonicalizeWorkspaceSessionId } from '../shared/session-resource-id.ts'
 import type { DockPosition } from '../workspace/drag.ts'
 export type { DocumentRef } from '../workspace/documents.ts'
 
 export type SplitAxis = 'horizontal' | 'vertical'
+export type OpenSessionMode = 'preview' | 'permanent' | 'replace'
 /** Preserve the original HAPI identity across display generations and migration. */
 export type SourceReference = { sourceSessionId?: string; sourceHubId?: string }
 /** Previous display identity is used only to recover browser drafts after a cutover. */
-export interface DraftOrigin { sessionId: string; sourceSessionId?: string; sourceHubId?: string }
 export type PaneResource = { kind: 'empty' }
-    | ({ kind: 'chat'; sessionId: string; draftOrigin?: DraftOrigin } & SourceReference)
+    | ({ kind: 'chat'; sessionId: string } & SourceReference)
     | ({ kind: 'terminal'; sessionId: string; terminalId: string; target?: DshPaneTarget; title?: string } & SourceReference)
     | ({ kind: 'document'; sessionId: string; document: DocumentRef; target?: DshPaneTarget; title?: string } & SourceReference)
     | ({ kind: 'view'; sessionId: string; viewId: string; target: DshPaneTarget; title?: string } & SourceReference)
@@ -29,7 +30,12 @@ export type SplitNode = {
     weights: number[]
 }
 export type WorkspaceNode = PaneNode | SplitNode
-export type WorkspaceWindow = { id: string; name: string; autoName?: boolean; root: WorkspaceNode }
+export type WorkspaceWindow = { id: string; name: string; autoName?: boolean; preview?: boolean; root: WorkspaceNode }
+function clearPreview(window: WorkspaceWindow): WorkspaceWindow {
+    if (!window.preview) return window
+    const { preview: _drop, ...rest } = window
+    return rest
+}
 export type WorkspaceState = {
     schemaVersion: 1
     revision: number
@@ -84,6 +90,12 @@ function record(value: unknown): value is Record<string, unknown> {
 
 function validId(value: unknown): value is string {
     return typeof value === 'string' && value.length > 0 && value.length <= 256
+        && value !== '__proto__' && value !== 'constructor' && value !== 'prototype'
+}
+
+function validSessionCandidate(value: unknown): value is string {
+    return typeof value === 'string' && value.length > 0 && value.length <= 512
+        && value !== '__proto__' && value !== 'constructor' && value !== 'prototype'
 }
 
 /** Validate browser or remote persistence before accepting any restored identities. */
@@ -127,23 +139,43 @@ export function parseWorkspaceState(value: unknown): WorkspaceState {
             weights: input.weights.map(weight => Number(weight)),
         }
     }
+    let previewWindowId: string | undefined
     const windows = value.windows.map((item): WorkspaceWindow => {
         if (!record(item) || typeof item.name !== 'string' || !item.name.trim() || item.name.length > 200) {
             throw new Error('Invalid workspace window')
         }
         const id = take(item.id)
         if (item.autoName !== undefined && typeof item.autoName !== 'boolean') throw new Error('Invalid window alias')
-        return { id, name: item.name, ...(item.autoName === undefined ? {} : { autoName: item.autoName }), root: node(item.root, 0) }
+        if (item.preview !== undefined && typeof item.preview !== 'boolean') throw new Error('Invalid window preview state')
+        const parsedRoot = node(item.root, 0)
+        const canPreview = item.preview === true && parsedRoot.type === 'pane' && parsedRoot.resource.kind === 'chat'
+        if (canPreview) previewWindowId = id
+        return {
+            id,
+            name: item.name,
+            ...(item.autoName === undefined ? {} : { autoName: item.autoName }),
+            ...(canPreview ? { preview: true } : {}),
+            root: parsedRoot,
+        }
     })
+    if (previewWindowId !== undefined) {
+        for (let i = 0; i < windows.length; i++) {
+            const win = windows[i]!
+            if (win.preview && win.id !== previewWindowId) {
+                const { preview: _drop, ...rest } = win
+                windows[i] = rest
+            }
+        }
+    }
     if (!windows.some(window => window.id === value.activeWindowId)) throw new Error('Unknown active workspace window')
     const focused: Record<string, string> = {}
     const zoomed: Record<string, boolean> = {}
     for (const window of windows) {
         const available = panes(window.root)
-        const focus = value.focused[window.id]
+        const focus = Object.hasOwn(value.focused, window.id) ? value.focused[window.id] : undefined
         focused[window.id] = typeof focus === 'string' && available.some(pane => pane.id === focus)
             ? focus : available[0]!.id
-        zoomed[window.id] = value.zoomed[window.id] === true
+        zoomed[window.id] = Object.hasOwn(value.zoomed, window.id) && value.zoomed[window.id] === true
     }
     return { schemaVersion: 1, revision: value.revision, windows, activeWindowId: value.activeWindowId, focused, zoomed }
 }
@@ -151,7 +183,10 @@ export function parseWorkspaceState(value: unknown): WorkspaceState {
 export function parsePaneResource(value: unknown): PaneResource {
     if (!record(value)) throw new Error('Invalid pane resource')
     if (value.kind === 'empty') return { kind: 'empty' }
-    if (!validId(value.sessionId)) throw new Error('Invalid pane session identity')
+    if (!validSessionCandidate(value.sessionId)) throw new Error('Invalid pane session identity')
+    const rawSessionId = value.sessionId
+    const sessionId = tryCanonicalizeWorkspaceSessionId(rawSessionId)
+    if (!validId(sessionId)) throw new Error('Invalid pane session identity')
     const source: SourceReference = {}
     for (const key of ['sourceSessionId', 'sourceHubId'] as const) {
         if (value[key] !== undefined) {
@@ -159,35 +194,24 @@ export function parsePaneResource(value: unknown): PaneResource {
             source[key] = value[key]
         }
     }
-    const base = { sessionId: value.sessionId, ...source }
-    if (value.kind === 'chat') {
-        let draftOrigin: DraftOrigin | undefined
-        if (value.draftOrigin !== undefined) {
-            const origin = value.draftOrigin
-            if (!record(origin) || !validId(origin.sessionId)
-                || origin.sourceSessionId !== undefined && !validId(origin.sourceSessionId)
-                || origin.sourceHubId !== undefined && !validId(origin.sourceHubId)) throw new Error('Invalid draft origin')
-            draftOrigin = { sessionId: origin.sessionId,
-                ...(origin.sourceSessionId === undefined ? {} : { sourceSessionId: origin.sourceSessionId }),
-                ...(origin.sourceHubId === undefined ? {} : { sourceHubId: origin.sourceHubId }) }
-        }
-        return { kind: 'chat', ...base, ...(draftOrigin ? { draftOrigin } : {}) }
-    }
+    const base = { sessionId, ...source }
+    const parseTarget = (raw: unknown): DshPaneTarget => rebindSessionFileTarget(parseDshPaneTarget(raw), rawSessionId, sessionId)
+    if (value.kind === 'chat') return { kind: 'chat', ...base }
     if (value.kind === 'terminal' && validId(value.terminalId)) {
         if (value.title !== undefined && (typeof value.title !== 'string' || value.title.length > 2048)) throw new Error('Invalid terminal view title')
         return { kind: 'terminal', ...base, terminalId: value.terminalId,
-            ...(value.target === undefined ? {} : { target: parseDshPaneTarget(value.target) }), ...(value.title === undefined ? {} : { title: value.title }),
+            ...(value.target === undefined ? {} : { target: parseTarget(value.target) }), ...(value.title === undefined ? {} : { title: value.title }),
         }
     }
     if (value.kind === 'document') {
         if (value.title !== undefined && (typeof value.title !== 'string' || value.title.length > 2048)) throw new Error('Invalid document view title')
         return { kind: 'document', ...base, document: parseDocumentRef(value.document),
-            ...(value.target === undefined ? {} : { target: parseDshPaneTarget(value.target) }), ...(value.title === undefined ? {} : { title: value.title }),
+            ...(value.target === undefined ? {} : { target: parseTarget(value.target) }), ...(value.title === undefined ? {} : { title: value.title }),
         }
     }
     if (value.kind === 'view' && validId(value.viewId)) {
         if (value.title !== undefined && (typeof value.title !== 'string' || value.title.length > 2048)) throw new Error('Invalid plugin view title')
-        return { kind: 'view', ...base, viewId: value.viewId, target: parseDshPaneTarget(value.target), ...(value.title === undefined ? {} : { title: value.title }) }
+        return { kind: 'view', ...base, viewId: value.viewId, target: parseTarget(value.target), ...(value.title === undefined ? {} : { title: value.title }) }
     }
     throw new Error('Invalid pane resource')
 }
@@ -288,7 +312,24 @@ export class WorkspaceStore {
     renameWindow(windowId: string, name: string): void {
         const normalized = name.trim()
         if (!normalized || normalized.length > 200) throw new Error('Window names must contain 1–200 characters')
-        this.commit({ ...this.state, windows: this.state.windows.map(window => window.id === windowId ? { ...window, name: normalized, autoName: false } : window) })
+        this.commit({ ...this.state, windows: this.state.windows.map(window => window.id === windowId ? { ...clearPreview(window), name: normalized, autoName: false } : window) })
+    }
+
+    /** Promote a VS Code-style italic preview tab into an upright kept-open tab. */
+    keepWindow(windowId: string): void {
+        const target = this.state.windows.find(window => window.id === windowId)
+        if (!target?.preview) return
+        this.commit({
+            ...this.state,
+            windows: this.state.windows.map(window => window.id === windowId ? clearPreview(window) : window),
+        })
+    }
+
+    /** Promote whichever preview tab currently shows `sessionId` into a kept-open tab. */
+    keepSessionWindow(sessionId: string): void {
+        const canonical = tryCanonicalizeWorkspaceSessionId(sessionId)
+        const target = this.state.windows.find(window => window.preview && panes(window.root).some(pane => pane.resource.kind === 'chat' && pane.resource.sessionId === canonical))
+        if (target) this.keepWindow(target.id)
     }
 
     closeWindow(windowId: string): void {
@@ -351,22 +392,112 @@ export class WorkspaceStore {
         this.commit({ ...this.state, windows, activeWindowId: window.id })
     }
 
-    /** A sidebar selection binds this occurrence; beside explicitly creates another. */
-    openSession(sessionId: string, beside?: SplitAxis): void {
-        this.openResource({ kind: 'chat', sessionId }, beside)
+    /**
+     * VS Code-style preview / kept-open tab opening:
+     * - `preview` (default): if already open in any window, switch to it; otherwise fill an empty focused pane,
+     *   reuse the single italic preview window if one exists, or open a new italic preview window.
+     * - `permanent`: if already open, switch to it and promote it to kept-open; otherwise fill an empty focused pane
+     *   or open a new kept-open window.
+     * - `replace`: explicitly replace the currently focused pane and promote that window to kept-open.
+     */
+    openSession(sessionId: string, beside?: SplitAxis, mode: OpenSessionMode = 'preview'): void {
+        this.openResource({ kind: 'chat', sessionId }, beside, mode)
     }
 
-    openResource(input: PaneResource, beside?: SplitAxis): void {
+    openResource(input: PaneResource, beside?: SplitAxis, mode: OpenSessionMode = 'preview'): void {
         const resource = parsePaneResource(input)
         const key = resourceKey(resource)
         const existing = this.state.windows.flatMap(window => panes(window.root))
             .find(pane => key !== null && resourceKey(pane.resource) === key)
         if (resource.kind !== 'chat' && existing) { this.focus(existing.id); return }
         if (beside) { this.split(beside, resource); return }
+        if (resource.kind === 'chat') {
+            if (mode === 'replace') {
+                const active = this.active()
+                const focused = this.focusedPane()
+                const root = updateNode(active.root, focused.id, () => ({ ...focused, resource }))
+                this.commit({
+                    ...this.state,
+                    windows: this.state.windows.map(window => window.id === active.id ? { ...clearPreview(window), root } : window),
+                })
+                return
+            }
+            const existingChat = this.state.windows.flatMap(window => panes(window.root)).find(pane =>
+                pane.resource.kind === 'chat'
+                && pane.resource.sessionId === resource.sessionId
+                && pane.resource.sourceHubId === resource.sourceHubId
+                && pane.resource.sourceSessionId === resource.sourceSessionId)
+            if (existingChat) {
+                const owner = this.state.windows.find(window => panes(window.root).some(pane => pane.id === existingChat.id))!
+                if (mode === 'permanent' && owner.preview) {
+                    this.commit({
+                        ...this.state,
+                        activeWindowId: owner.id,
+                        focused: { ...this.state.focused, [owner.id]: existingChat.id },
+                        windows: this.state.windows.map(window => window.id === owner.id ? clearPreview(window) : window),
+                    })
+                } else {
+                    this.focus(existingChat.id)
+                }
+                return
+            }
+            const active = this.active()
+            const focused = this.focusedPane()
+            const activeSinglePane = panes(active.root).length === 1
+            if (focused.resource.kind === 'empty') {
+                const makePreview = mode === 'preview' && activeSinglePane
+                const root = updateNode(active.root, focused.id, () => ({ ...focused, resource }))
+                this.commit({
+                    ...this.state,
+                    windows: this.state.windows.map(window => window.id === active.id
+                        ? { ...clearPreview(window), ...(makePreview ? { preview: true } : {}), root }
+                        : (makePreview && window.preview ? clearPreview(window) : window)),
+                })
+                return
+            }
+            if (mode === 'preview') {
+                const previewWin = this.state.windows.find(window => window.preview === true && panes(window.root).length === 1)
+                if (previewWin) {
+                    const previewPane = panes(previewWin.root)[0]!
+                    const root = updateNode(previewWin.root, previewPane.id, () => ({ ...previewPane, resource }))
+                    this.commit({
+                        ...this.state,
+                        activeWindowId: previewWin.id,
+                        focused: { ...this.state.focused, [previewWin.id]: previewPane.id },
+                        windows: this.state.windows.map(window => window.id === previewWin.id ? { ...window, preview: true, root } : window),
+                    })
+                    return
+                }
+            }
+            if (this.state.windows.length >= 64) {
+                const root = updateNode(active.root, focused.id, () => ({ ...focused, resource }))
+                this.commit({
+                    ...this.state,
+                    windows: this.state.windows.map(window => window.id === active.id ? { ...clearPreview(window), root } : window),
+                })
+                return
+            }
+            const id = this.nextId()
+            const pane: PaneNode = { type: 'pane', id: this.nextId(), resource }
+            const nextWindow: WorkspaceWindow = {
+                id,
+                name: `W${this.state.windows.length + 1}`,
+                autoName: true,
+                ...(mode === 'preview' ? { preview: true } : {}),
+                root: pane,
+            }
+            this.commit({
+                ...this.state,
+                windows: [...this.state.windows, nextWindow],
+                activeWindowId: id,
+                focused: { ...this.state.focused, [id]: pane.id },
+            })
+            return
+        }
         const active = this.active()
         const focused = this.focusedPane()
         const root = updateNode(active.root, focused.id, () => ({ ...focused, resource }))
-        this.commit({ ...this.state, windows: this.state.windows.map(window => window.id === active.id ? { ...window, root } : window) })
+        this.commit({ ...this.state, windows: this.state.windows.map(window => window.id === active.id ? { ...clearPreview(window), root } : window) })
     }
 
     updateView(paneId: string, target: DshPaneTarget, title?: string): void {
@@ -379,13 +510,16 @@ export class WorkspaceStore {
 
     /** A source-native rewind creates a new display generation, preserving the pane. */
     replaceSession(previousId: string, nextId: string): void {
-        if (previousId === nextId) return
-        if (!validId(nextId)) throw new Error('Invalid replacement session identity')
+        if (!validSessionCandidate(nextId)) throw new Error('Invalid replacement session identity')
+        const canonicalPrevious = tryCanonicalizeWorkspaceSessionId(previousId)
+        const canonicalNext = tryCanonicalizeWorkspaceSessionId(nextId)
+        if (!validId(canonicalNext)) throw new Error('Invalid replacement session identity')
+        if (canonicalPrevious === canonicalNext) return
         const all = this.state.windows.flatMap(window => panes(window.root))
-        const previous = all.filter(pane => pane.resource.kind === 'chat' && pane.resource.sessionId === previousId)
+        const previous = all.filter(pane => pane.resource.kind === 'chat' && pane.resource.sessionId === canonicalPrevious)
         if (!previous.length) return
         const windows = this.state.windows.map(window => ({ ...window, root: previous.reduce((root, pane) => updateNode(root, pane.id, () => ({
-            ...pane, resource: { ...pane.resource, kind: 'chat', sessionId: nextId },
+            ...pane, resource: { ...pane.resource, kind: 'chat', sessionId: canonicalNext },
         })), window.root) }))
         this.commit({ ...this.state, windows })
     }
@@ -402,11 +536,13 @@ export class WorkspaceStore {
         const active = this.active()
         const focused = this.focusedPane()
         const added: PaneNode = { type: 'pane', id: this.nextId(), resource }
+        const terminalBelow = axis === 'vertical' && (resource.kind === 'terminal'
+            || (resource.kind === 'view' && resource.target.type === 'tab' && resource.target.kind === 'terminal'))
         const root = updateNode(active.root, focused.id, () => ({
-            type: 'split', id: this.nextId(), axis, children: [focused, added], weights: [1, 1],
+            type: 'split', id: this.nextId(), axis, children: [focused, added], weights: terminalBelow ? [2, 1] : [1, 1],
         }))
         this.commit({
-            ...this.state, windows: this.state.windows.map(window => window.id === active.id ? { ...window, root } : window),
+            ...this.state, windows: this.state.windows.map(window => window.id === active.id ? { ...clearPreview(window), root } : window),
             focused: { ...this.state.focused, [active.id]: added.id }, zoomed: { ...this.state.zoomed, [active.id]: false },
         })
     }
@@ -424,7 +560,7 @@ export class WorkspaceStore {
         const added: PaneNode = selected.resource.kind === 'empty' ? { ...selected, resource } : { type: 'pane', id: this.nextId(), resource }
         const root = updateNode(target.root, selected.id, () => selected.resource.kind === 'empty' ? added : this.dockedPair(selected, added, position))
         this.commit({ ...this.state, activeWindowId: target.id,
-            windows: this.state.windows.map(window => window.id === target.id ? { ...window, root } : window),
+            windows: this.state.windows.map(window => window.id === target.id ? { ...clearPreview(window), root } : window),
             focused: { ...this.state.focused, [target.id]: added.id }, zoomed: { ...this.state.zoomed, [target.id]: false },
         })
     }
@@ -448,8 +584,8 @@ export class WorkspaceStore {
         const targetRoot = updateNode(remaining, selected.id, () => selected.resource.kind === 'empty' ? pane : this.dockedPair(selected, pane, position))
         const sourceReplacement = sourceRoot ?? emptyPane(this.nextId())
         this.commit({ ...this.state, activeWindowId: target.id,
-            windows: this.state.windows.map(window => window.id === target.id ? { ...window, root: targetRoot }
-                : window.id === source.id ? { ...window, root: sourceReplacement } : window),
+            windows: this.state.windows.map(window => window.id === target.id ? { ...clearPreview(window), root: targetRoot }
+                : window.id === source.id ? { ...(sourceReplacement.type === 'pane' && sourceReplacement.resource.kind === 'chat' ? window : clearPreview(window)), root: sourceReplacement } : window),
             focused: { ...this.state.focused, ...(source.id !== target.id ? { [source.id]: panes(sourceReplacement).find(value => value.id === this.state.focused[source.id])?.id ?? panes(sourceReplacement)[0]!.id } : {}), [target.id]: pane.id },
             zoomed: { ...this.state.zoomed, [target.id]: false },
         })
@@ -462,7 +598,9 @@ export class WorkspaceStore {
         const previous = this.state.focused[window.id]
         const focus = panes(root).find(pane => pane.id === previous)?.id ?? panes(root)[0]!.id
         this.commit({
-            ...this.state, windows: this.state.windows.map(candidate => candidate.id === window.id ? { ...candidate, root } : candidate),
+            ...this.state, windows: this.state.windows.map(candidate => candidate.id === window.id
+                ? { ...(root.type === 'pane' && root.resource.kind === 'chat' ? candidate : clearPreview(candidate)), root }
+                : candidate),
             focused: { ...this.state.focused, [window.id]: focus }, zoomed: { ...this.state.zoomed, [window.id]: false },
         })
     }
@@ -473,7 +611,7 @@ export class WorkspaceStore {
     }
 
     resize(splitId: string, boundary: number, leftWeight: number, rightWeight: number): void {
-        if (!Number.isFinite(leftWeight) || !Number.isFinite(rightWeight) || leftWeight <= 0 || rightWeight <= 0) return
+        if (!Number.isInteger(boundary) || !Number.isFinite(leftWeight) || !Number.isFinite(rightWeight) || leftWeight <= 0 || rightWeight <= 0 || !Number.isFinite(leftWeight + rightWeight)) return
         const window = this.state.windows.find(window => findNode(window.root, splitId)?.type === 'split')
         if (!window) return
         const root = updateNode(window.root, splitId, node => {
@@ -497,8 +635,8 @@ export class WorkspaceStore {
             : { type: 'split', id: this.nextId(), axis: 'horizontal', children: [target.root, pane], weights: [1, 1] }
         this.commit({
             ...this.state, activeWindowId: target.id,
-            windows: this.state.windows.map(window => window.id === source.id ? { ...window, root: sourceRoot }
-                : window.id === target.id ? { ...window, root: targetRoot } : window),
+            windows: this.state.windows.map(window => window.id === source.id ? { ...(sourceRoot.type === 'pane' && sourceRoot.resource.kind === 'chat' ? window : clearPreview(window)), root: sourceRoot }
+                : window.id === target.id ? { ...clearPreview(window), root: targetRoot } : window),
             focused: { ...this.state.focused, [source.id]: panes(sourceRoot)[0]!.id, [target.id]: paneId },
             zoomed: { ...this.state.zoomed, [target.id]: false },
         })

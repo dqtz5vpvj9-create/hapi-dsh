@@ -36,12 +36,14 @@ function missingUpload(error: unknown): boolean {
 
 /** Paths are source paths; this only compares spelling and never opens a filesystem. */
 export function sourceFileContains(parent: string, path: string): boolean {
+  if (!parent || !path) return false
   const canonical = (value: string): string => {
-    const normalized = value.replaceAll('\\', '/').replace(/\/+$/, '')
-    return /^(?:[A-Za-z]:\/|\/\/)/.test(normalized) ? normalized.toLowerCase() : normalized
+    const forward = value.replaceAll('\\', '/')
+    const normalized = forward === '/' ? '/' : forward.replace(/\/+$/, '') || '/'
+    return /^(?:[A-Za-z]:(?:\/|$)|\/\/)/.test(normalized) ? normalized.toLowerCase() : normalized
   }
   const left = canonical(parent), right = canonical(path)
-  return left === right || right.startsWith(`${left}/`)
+  return left === right || (left === '/' ? right.startsWith('/') : right.startsWith(`${left}/`))
 }
 export function validSourceFileName(value: string): boolean {
   return value.trim().length > 0 && value !== '.' && value !== '..'

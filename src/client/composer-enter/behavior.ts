@@ -41,7 +41,7 @@ export class ComposerEnterBehavior {
   private disposed = false
   constructor(private readonly owner: ComposerEnterOwner, private readonly now: () => number = Date.now) {}
   compositionStart(): void { this.composing = true }
-  compositionEnd(): void { this.composing = false; this.compositionUntil = this.now() + 10 }
+  compositionEnd(): void { this.composing = false; this.compositionUntil = this.now() + 40 }
   blur(): void { this.composing = false; this.compositionUntil = 0 }
   dispose(): void { this.disposed = true; this.blur() }
 
@@ -50,8 +50,12 @@ export class ComposerEnterBehavior {
     if (this.disposed || event.defaultPrevented || event.key !== 'Enter') return false
     // The browser owns IME confirmation; the official keymap retains its own
     // matching guard. Shift+Enter and platform/application chords stay intact.
-    if (event.isComposing || event.keyCode === 229 || this.composing || this.now() < this.compositionUntil
+    if (event.isComposing || event.keyCode === 229
       || event.shiftKey || event.altKey || event.getModifierState('AltGraph') || (event.ctrlKey && event.metaKey)) return false
+    if (this.composing || this.now() < this.compositionUntil) {
+      if (!event.ctrlKey && !event.metaKey) { event.stopPropagation(); event.preventDefault(); return true }
+      return false
+    }
     if (this.owner.preference() !== 'newline') {
       const current = this.owner.current()
       if (!current?.inlineAttachmentFeedback) return false

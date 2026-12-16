@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import type { TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
+import type { OpenFileOptions, TurnTailOwnerProps } from '@deepseek-ai/dsh-client-ui-chat/client'
 import { sourceReviewDefinition, SOURCE_REVIEW_DATA } from './codex-review-conversation.ts'
 import type { SourceReviewFinding } from '../shared/codex-review.ts'
 
@@ -36,7 +36,11 @@ export function installCodexReviewDisplay(ctx: Context): () => void {
                 return <li key={`${index}:${finding.title}`}>
                     <div className="hapi-review-finding-title">{finding.priority !== null && <span className="hapi-review-badge" data-priority={finding.priority}>P{finding.priority}</span>}<strong>{finding.title}</strong></div>
                     <p>{finding.body}</p><footer>{sourceLocation
-                        ? <button type="button" onClick={() => props.openFile(finding.filePath!)} aria-label={`${zh ? '打开源文件' : 'Open source file'} ${sourceLocation}`}>{sourceLocation}</button>
+                        ? <button type="button" onClick={() => {
+                            const openFile = props.openFile as (path: string, options?: OpenFileOptions) => void
+                            if (finding.lineStart !== null) openFile(finding.filePath!, { line: finding.lineStart })
+                            else openFile(finding.filePath!)
+                        }} aria-label={`${zh ? '打开文件' : 'Open file'} ${sourceLocation}`}>{sourceLocation}</button>
                         : <span>{zh ? '无位置' : 'No location'}</span>}
                         {finding.confidenceScore !== null && <span>{zh ? '置信度' : 'Confidence'} {percent(finding.confidenceScore)}</span>}</footer>
                 </li>

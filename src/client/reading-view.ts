@@ -1,5 +1,6 @@
+import { userErrorText } from './error-policy.ts'
 import { isSourceSessionId } from '../remote/protocol.ts'
-import { resolveMountedChatForPane, subscribePaneMountedChat } from './mounted-chat-control.ts'
+import { resolveMountedChatForPane, revealMountedChatTarget, subscribePaneMountedChat } from './mounted-chat-control.ts'
 import { readingCandidates } from './reading-candidates.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
@@ -82,20 +83,26 @@ export function bindPaneReading(ctx: Context, root: HTMLElement, reference: Sess
         storage: window.sessionStorage,
         reload: (window.performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload',
         reader: () => resolveMountedChatForPane(root),
+        owner: () => root,
         current: () => !disposed && root.isConnected && ctx.sessions.binding(reference.sessionId) === reference.binding,
     })
 
     const waitFor = <T,>(read: () => T | undefined, signal: AbortSignal, extraScopes: readonly HTMLElement[] = []): Promise<T> => new Promise((resolve, reject) => {
+        let checkFrame: number | undefined
         const finish = (value?: T, error?: unknown): void => {
+            if (checkFrame !== undefined) window.cancelAnimationFrame(checkFrame)
             observer.disconnect(); window.clearTimeout(timer); signal.removeEventListener('abort', abort)
             if (error) reject(error); else resolve(value!)
         }
         const check = (): void => { const value = read(); if (value !== undefined) finish(value) }
         const abort = (): void => finish(undefined, signal.reason ?? new Error('Navigation cancelled'))
-        const observer = new MutationObserver(check)
+        const observer = new MutationObserver(() => {
+            checkFrame ??= window.requestAnimationFrame(() => { checkFrame = undefined; check() })
+        })
         const timer = window.setTimeout(() => finish(undefined, new Error('The conversation target is not visible yet. Retry after loading finishes.')), 5000)
-        observer.observe(root.closest('.hapi-pane') ?? root, { childList: true, subtree: true, attributes: true })
-        for (const scope of extraScopes) observer.observe(scope, { childList: true, subtree: true, attributes: true })
+        const attrFilter = ['hidden', 'style', 'class', 'aria-hidden', 'aria-expanded', 'open', 'data-seq', 'data-message-id']
+        observer.observe(root.closest('.hapi-pane') ?? root, { childList: true, subtree: true, attributes: true, attributeFilter: attrFilter })
+        for (const scope of extraScopes) observer.observe(scope, { childList: true, subtree: true, attributes: true, attributeFilter: attrFilter })
         signal.addEventListener('abort', abort, { once: true })
         if (signal.aborted) abort(); else check()
     })
@@ -106,7 +113,7 @@ export function bindPaneReading(ctx: Context, root: HTMLElement, reference: Sess
         failure = root.ownerDocument.createElement('div')
         failure.className = 'hapi-reading-error'; failure.setAttribute('role', 'alert')
         const text = root.ownerDocument.createElement('span')
-        text.textContent = error instanceof Error ? error.message : String(error)
+        text.textContent = userErrorText(error, ctx.locale.getSnapshot().active, '无法跳转到该消息，请重试。', 'Could not reach the message. Try again.')
         const button = root.ownerDocument.createElement('button')
         button.type = 'button'; button.textContent = ctx.locale.getSnapshot().active.startsWith('zh') ? '重试定位' : 'Retry navigation'
         button.onclick = retry
@@ -140,7 +147,7 @@ export function bindPaneReading(ctx: Context, root: HTMLElement, reference: Sess
                 if (!node) throw new Error('The original event has no readable conversation content.')
                 const control = resolveMountedChatForPane(root)
                 if (!control) throw new Error('The original conversation reader is not mounted.')
-                await control.reveal({ key: node.key, seq }, signal)
+                await revealMountedChatTarget(control, root, { key: node.key, seq, kind: node.kind, ...(node.turn === undefined ? {} : { turn: node.turn }) }, signal)
             } else if (target?.kind === 'approval' || target?.kind === 'delivery') {
                 const selector = target.kind === 'approval' ? '[data-hapi-request-id]' : '[data-hapi-delivery-id]'
                 // Mobile source receipts are portalled outside the pane. Only
@@ -178,7 +185,7 @@ export function bindPaneReading(ctx: Context, root: HTMLElement, reference: Sess
                 key = messageNodeTarget(conversation.target('chat').getSnapshot(), seq)?.key ?? key
                 const control = resolveMountedChatForPane(root)
                 if (!control) throw new Error('The original conversation reader is not mounted.')
-                await control.reveal({ key, seq }, signal)
+                await revealMountedChatTarget(control, root, { key, seq }, signal)
                 signal.throwIfAborted()
             } else if (target?.kind === 'latest') {
                 const session = reference.binding.session as typeof reference.binding.session & {

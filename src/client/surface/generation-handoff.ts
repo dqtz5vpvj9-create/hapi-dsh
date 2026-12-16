@@ -45,14 +45,15 @@ export function stageGenerationSurface(options: {
     timeout(): void
 }): () => void {
     const { previous, next } = options
-    const window = next.ownerDocument.defaultView!
+    const window = next.ownerDocument.defaultView
+    if (!window) { revealGenerationSurface(next); options.commit(); return () => {} }
     let stopped = false, frame: number | undefined
     previous.inert = true; previous.dataset.hapiHandoff = 'previous'
     next.inert = true; next.dataset.hapiHandoff = 'preparing'
     Object.assign(next.style, { position: 'absolute', inset: '0', opacity: '0', pointerEvents: 'none' })
     const stop = (): void => {
         if (stopped) return
-        stopped = true; observer.disconnect(); window.clearTimeout(timer)
+        stopped = true; observer.disconnect(); window.clearTimeout(timer); window.clearInterval(poll)
         if (frame !== undefined) window.cancelAnimationFrame(frame)
     }
     const check = (): void => {
@@ -63,8 +64,9 @@ export function stageGenerationSurface(options: {
         })
     }
     const observer = new MutationObserver(check)
-    observer.observe(next, { childList: true, subtree: true, attributes: true })
+    observer.observe(next, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'style', 'class', 'inert', 'data-hapi-handoff', 'aria-hidden', 'aria-busy'] })
     // A broken successor must not retain an extra history/reference forever.
+    const poll = window.setInterval(check, 100)
     const timer = window.setTimeout(() => { stop(); options.timeout() }, 30_000)
     check()
     return stop

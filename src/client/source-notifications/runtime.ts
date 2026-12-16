@@ -38,8 +38,12 @@ const installed = (): boolean => matchMedia('(display-mode: standalone)').matche
 function ios(): boolean { const ua = navigator.userAgent; return /iPad|iPhone|iPod/.test(ua) && /WebKit/.test(ua) && !/CriOS|FxiOS/.test(ua); }
 function read(key: string): string | null { try { return localStorage.getItem(key); } catch { return null; } }
 export function vapidBytes(value: string): Uint8Array<ArrayBuffer> {
-    if (!/^[A-Za-z0-9_-]+={0,2}$/u.test(value)) throw new Error('The application Host returned an invalid Push public key');
-    const raw = atob(value.replace(/-/gu, '+').replace(/_/gu, '/') + '='.repeat((4 - value.length % 4) % 4));
+    if (!/^[A-Za-z0-9_-]+={0,2}$/u.test(value) || value.length % 4 === 1) throw new Error('The application Host returned an invalid Push public key');
+    const unpadded = value.replace(/=+$/u, '');
+    if (unpadded.length % 4 === 1) throw new Error('The application Host returned an invalid Push public key');
+    let raw: string;
+    try { raw = atob(unpadded.replace(/-/gu, '+').replace(/_/gu, '/') + '='.repeat((4 - unpadded.length % 4) % 4)); }
+    catch { throw new Error('The application Host returned an invalid Push public key'); }
     const bytes = Uint8Array.from(raw, character => character.charCodeAt(0));
     if (bytes.length !== 65 || bytes[0] !== 4) throw new Error('The application Host returned an invalid Push public key');
     return bytes;
@@ -89,10 +93,21 @@ export class SourceNotificationsRuntime {
             installDismissed: read(INSTALL_DISMISSED) === 'true', updateReady: false, updating: false, notices: [], openingId: null, navigationFailure: null };
         const beforeInstall = (event: Event): void => { event.preventDefault(); this.installPrompt = event as InstallPrompt; this.patch({ canInstall: true }); };
         const appInstalled = (): void => { this.installPrompt = undefined; this.patch({ installed: true, installing: false, canInstall: false, iosInstall: false, badgeSupported: typeof badge.setAppBadge === 'function' }); this.reconcileBadge(); };
+        const reconnectImmediatelyIfClosed = (): void => {
+            if (!this.settings || this.lifetime.signal.aborted) return;
+            if (!this.socket || this.socket.readyState === WebSocket.CLOSED || this.socket.readyState === WebSocket.CLOSING) {
+                clearTimeout(this.reconnect);
+                this.reconnect = undefined;
+                this.socket = undefined;
+                this.retryMs = 500;
+                this.connect();
+            }
+        };
         const visibility = (): void => { this.reportPresence(); if (document.visibilityState === 'visible') {
+            reconnectImmediatelyIfClosed();
             void this.refreshPush().catch(error => this.patch({ error: message(error) })); void this.registration?.update().catch(() => {});
         } };
-        const online = (): void => { void this.refreshPush(); };
+        const online = (): void => { reconnectImmediatelyIfClosed(); void this.refreshPush(); };
         const pageHide = (): void => { if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: 'presence', visibility: 'hidden' })); };
         const storage = (event: StorageEvent): void => { if (event.key === BADGE_KEY || event.key === null) { this.patch({ badgeEnabled: read(BADGE_KEY) === 'true' }); this.reconcileBadge(); } };
         const workerMessage = (event: MessageEvent): void => {
@@ -129,7 +144,7 @@ export class SourceNotificationsRuntime {
             this.connect();
             if (isSecureContext && 'serviceWorker' in navigator) {
                 try { await this.registerWorker(); await this.readBrowserPush(); }
-                catch (error) { this.patch({ error: message(error) }); }
+                catch { /* Keep passive startup worker registration silent until the user enables Push or triggers an update. */ }
             }
             await this.resumeNotification();
         } catch (error) { if (!this.lifetime.signal.aborted) this.patch({ error: message(error) }); }
@@ -189,7 +204,7 @@ export class SourceNotificationsRuntime {
         }
     }
     async checkUpdate(): Promise<void> {
-        try { await this.registration?.update(); this.patch({ updateReady: Boolean(this.registration?.waiting) }); }
+        try { await this.registration?.update(); this.patch({ updateReady: Boolean(this.registration?.waiting), error: null }); }
         catch (error) { this.patch({ error: message(error) }); }
     }
     async applyUpdate(): Promise<void> {
@@ -255,6 +270,7 @@ export class SourceNotificationsRuntime {
             if (this.starting) { await this.starting; return; }
             if (!this.registration && isSecureContext && 'serviceWorker' in navigator) await this.registerWorker();
             await this.readBrowserPush();
+            this.patch({ error: null });
         }
         catch (error) { this.patch({ error: message(error) }); }
     }
@@ -301,7 +317,7 @@ export class SourceNotificationsRuntime {
             this.confirmedInMemory = undefined; this.admissionUnknown = true;
             // Invalidate an older admission before the explicit new write. A
             // lost reply must remain unknown even if the browser is refreshed.
-            localStorage.removeItem(REGISTERED);
+            try { localStorage.removeItem(REGISTERED); } catch { /* Storage is optional. */ }
             remoteValue(await this.api.appPushSubscribe({ deviceId: this.deviceId, subscription: { endpoint: value.endpoint, keys: { p256dh: value.keys.p256dh, auth: value.keys.auth } } }, this.lifetime.signal));
             this.lifetime.signal.throwIfAborted();
             this.confirmedInMemory = { scope: appScopeKey(settings.scope), publicKey: settings.vapidPublicKey, endpoint: value.endpoint };
@@ -309,11 +325,13 @@ export class SourceNotificationsRuntime {
             this.patch({ push: 'on' });
             // Confirmation metadata and a public VAPID key only; no Push key or
             // endpoint capability is placed in localStorage.
-            localStorage.setItem(REGISTERED, JSON.stringify({ scope: appScopeKey(settings.scope), publicKey: settings.vapidPublicKey, digest: await endpointDigest(value.endpoint) }));
-            localStorage.setItem(VAPID_KEY, settings.vapidPublicKey);
+            try {
+                localStorage.setItem(REGISTERED, JSON.stringify({ scope: appScopeKey(settings.scope), publicKey: settings.vapidPublicKey, digest: await endpointDigest(value.endpoint) }));
+                localStorage.setItem(VAPID_KEY, settings.vapidPublicKey);
+            } catch { /* Registration is confirmed in memory. */ }
         } catch (error) {
             this.patch({ error: message(error) });
-            if (!this.confirmedInMemory) this.patch({ push: 'unknown' });
+            if (!this.confirmedInMemory && this.admissionUnknown) this.patch({ push: 'unknown' });
         } finally { this.patch({ busy: false }); }
     }
     async disablePush(): Promise<void> {
@@ -356,6 +374,7 @@ export class SourceNotificationsRuntime {
         catch (error) { this.patch({ error: `Badge preference could not be saved: ${message(error)}` }); }
     }
     private reconcileBadge(): void {
+        if (this.lifetime.signal.aborted) return;
         const count = this.options.getUnreadCount();
         if (count !== null && Number.isSafeInteger(count) && count >= 0) this.patch({ unread: count });
         if (!this.state.badgeSupported || this.badgeTask) return;
@@ -366,7 +385,7 @@ export class SourceNotificationsRuntime {
             this.lastBadge = target;
         }, error => { this.patch({ error: `The system badge could not be updated: ${message(error)}` }); }).finally(() => {
             this.badgeTask = undefined;
-            if (this.lastBadge === target && target !== (this.state.badgeEnabled ? this.state.unread : 0)) this.reconcileBadge();
+            if (!this.lifetime.signal.aborted && this.lastBadge === target && target !== (this.state.badgeEnabled ? this.state.unread : 0)) this.reconcileBadge();
         });
     }
     async promptInstall(): Promise<void> {

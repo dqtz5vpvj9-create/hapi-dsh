@@ -1,9 +1,13 @@
+import { SourceRepository } from './source-repository.tsx'
+import { forgeAddress } from './source-forge.ts'
+import { isSourceSessionId } from '../remote/protocol.ts'
+import { userErrorText } from './error-policy.ts'
 import type { Context } from '@deepseek-ai/cordis'
-import { createContext, useContext, useSyncExternalStore } from 'react'
+import { createContext, memo, useContext, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ObservableSnapshot } from '@deepseek-ai/dsh-client-store'
-import { resolveSlotLabel, type PropsLocale, type PropsRenderSlots, type PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import { resolveSlotLabel, type PropsLocale, type PropsRenderSlots, type PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type { MainPanelId } from '@deepseek-ai/dsh-client-ui-layout/client'
@@ -14,6 +18,16 @@ import type { DshPaneTarget } from '../workspace/dsh-view.ts'
 import type { SidebarRightTabMenuOwnerProps } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type {} from './pane-navigation.ts'
 import { installWorkspaceLinkSettings } from './workspace-links.tsx'
+
+// Isolated plugin panes render a second slot tree, but share the primary
+// renderer’s actual document. Use its portal and viewport, including cleanup.
+type DocumentHooks = Pick<PropsRuntime<'main'>, 'useDocumentPortal' | 'useDocumentViewport'>
+const byWorkspace = new WeakMap<object, DocumentHooks>()
+export function bindPaneDocument(workspace: object, { useDocumentPortal, useDocumentViewport }: DocumentHooks) {
+    const hooks = { useDocumentPortal, useDocumentViewport }
+    byWorkspace.set(workspace, hooks)
+    return () => { if (byWorkspace.get(workspace) === hooks) byWorkspace.delete(workspace) }
+}
 
 type BridgeSeatProps = PropsRuntime<'shell.overlay'> & PropsRenderSlots<'hapi.remote.bridge'>
 
@@ -27,6 +41,7 @@ const PanelsIcon = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="n
  */
 export function installRemotePane(ctx: Context, options: {
     hostLabel?: string
+    workspace?: object
     /** Workspace-owned tools outlet accepted from the Host plumbing. The always
      * visible header cluster replaces the old menu outlet for pane tools. */
     toolsTarget?: ObservableSnapshot<HTMLElement | null>
@@ -39,6 +54,8 @@ export function installRemotePane(ctx: Context, options: {
     dispose(): void
 } {
     const disposers: Array<() => void> = []
+    const props = options.workspace && byWorkspace.get(options.workspace)
+    if (props) disposers.push(ctx.slots.provideRoot({ props }))
     disposers.push(installWorkspaceLinkSettings(ctx))
     if (!options.localeInstalled) disposers.push(ctx.locale.register('hapiWorkspace', { en, zh }))
     const Reference = createContext<SessionReference | undefined>(undefined)
@@ -111,9 +128,14 @@ export function installRemotePane(ctx: Context, options: {
         useSyncExternalStore(listener => { listeners.add(listener); return () => listeners.delete(listener) }, () => toolsRevision)
         return settingsTarget
             ? createPortal(<button type="button" className="hapi-pane-tools-button" title={t('hostSettingsHelp')}
-                onClick={openSettings} aria-pressed={settingsOpen}><GearIcon/><span className="hapi-pane-tools-label">{t('hostSettings')}</span></button>, settingsTarget)
+                onClick={() => openSettings()} aria-pressed={settingsOpen}><GearIcon/><span className="hapi-pane-tools-label">{t('hostSettings')}</span></button>, settingsTarget)
             : null
     }
+    // The scoped renderer subscribes to slot and session changes itself.
+    // Switching pane chrome should not traverse a retained Conversation root.
+    const HostFrame = memo(function HostFrame() {
+        return <div className="hapi-host-frame">{ctx.slots.renderSlot('root', {})}</div>
+    })
     const Shell = ({ reference }: { reference: SessionReference }) => {
         const pane = useSyncExternalStore(bridge.subscribe, bridge.getSnapshot)
         // A failed user navigation keeps its explanation beside the affected view.
@@ -121,8 +143,12 @@ export function installRemotePane(ctx: Context, options: {
         return <Reference.Provider value={reference}>
             <div className={`hapi-remote-shell${pane.target && pane.target.type !== 'panel' && pane.target.type !== 'conversation' ? ' hapi-plugin-view-shell' : ''}`} data-hapi-view-visible={pane.visible}
                 onKeyDownCapture={event => options.keyboard?.capture(event.nativeEvent)} onKeyDown={event => options.keyboard?.bubble(event.nativeEvent)}>
-                {visibleError && <div className="hapi-pane-tool-error" role="alert">{visibleError}</div>}
-                <div className="hapi-host-frame">{ctx.slots.renderSlot('root', {})}</div></div>
+                {visibleError && <div className="hapi-pane-tool-error" role="alert">{userErrorText(visibleError, ctx.locale.getSnapshot().active)}</div>}
+                {isSourceSessionId(reference.sessionId) && pane.target && (
+                    (pane.target.type==='resource' && pane.target.address.startsWith('dsh-resource://forge-changes/')) ||
+                    (pane.target.type==='tab' && pane.target.kind==='hhpi-git'))
+                    ? <SourceRepository key={reference.sessionId} ctx={ctx} id={reference.sessionId}><HostFrame/></SourceRepository>
+                    : <HostFrame/>}</div>
         </Reference.Provider>
     }
     const BridgeSeat = ({ SessionProvider, renderSlot }: BridgeSeatProps) => {
@@ -150,7 +176,7 @@ export function installRemotePane(ctx: Context, options: {
             try {
                 const params = ctx.sidebarRight.tabDomain.occurrence(sessionId, tab).navigation.getSnapshot().params
                 navigation.openView(targetForTab(tab, params), { beside: 'horizontal', title: tab.title })
-                dismiss()
+                bridge.failed(null); dismiss()
             } catch (reason) { bridge.failed(reason) }
         }}>{t('openInWorkspacePane')}</button>
     }
@@ -171,7 +197,11 @@ export function installRemotePane(ctx: Context, options: {
         },
         renderView(reference, next) {
             if (disposed) throw new Error('The DSH pane renderer is disposed')
-            const changed = JSON.stringify(state) !== JSON.stringify(next)
+            if(next.target?.type==='tab' && next.target.kind==='hhpi-git') {
+                next={...next,target:{type:'resource',address:forgeAddress(reference.sessionId)}}
+            }
+            const changed = state.visible !== next.visible || state.focused !== next.focused
+                || state.target !== next.target && JSON.stringify(state.target) !== JSON.stringify(next.target)
             state = next
             // Select the saved public panel before mounting the official root.
             // A layout effect is too late: the transient Conversation has

@@ -1,3 +1,4 @@
+import { userErrorText } from './error-policy.ts'
 import { useEffect, useRef, useSyncExternalStore } from 'react';
 import type { Context } from '@deepseek-ai/cordis';
 import type { WorkspaceController } from './controller.ts';
@@ -50,20 +51,25 @@ function installRootShareInbox(ctx: Context, controller: WorkspaceController): (
         const state = useSyncExternalStore(inbox.subscribe, inbox.getSnapshot);
         const lang = useSyncExternalStore(listener => ctx.locale.subscribe(listener), language), tr = (en: string, zh: string) => lang.startsWith('zh') ? zh : en;
         const dialog = useRef<HTMLDialogElement>(null);
-        useEffect(() => { if (state.opened) dialog.current?.showModal(); else dialog.current?.close(); }, [state.opened]);
+        useEffect(() => {
+            const dlg = dialog.current;
+            if (!dlg) return;
+            if (state.opened) { if (!dlg.open) dlg.showModal(); }
+            else if (dlg.open) dlg.close();
+        }, [state.opened]);
         const record = state.record, busy = state.phase === 'inserting' || state.phase === 'loading', delivered = record?.hapiDshDelivery;
         const select = (candidate: SharePickerCandidate): void => {
             if (delivered && delivered.status !== 'ready' && !window.confirm(tr('Insert this share again? Review the target draft first to avoid duplicate text or files.', '再次插入这份分享？请先检查目标草稿，避免重复文字或文件。'))) return;
             // Confirmation can remain open across an SSE update. Recheck the
             // exact source after it closes, without choosing a similar row.
             const target = resolveShareCandidate(candidate, controller.getSnapshot().catalog);
-            if (target.status !== 'ready') { inbox.report(new Error(tr('The chosen source is no longer available under this identity. Refresh the conversation snapshot and choose again.', '所选源会话当前无法按原身份访问，请刷新会话快照后重新选择。'))); return; }
-            controller.openSession(target.row.id); void inbox.select(target.target, Boolean(delivered));
+            if (target.status !== 'ready') { inbox.report(new Error(tr('Could not open the selected conversation. Refresh the list and choose again.', '无法打开所选会话，请刷新会话列表后重新选择。'))); return; }
+            controller.openSession(target.row.id); void inbox.select(target.target, Boolean(delivered)).catch(inbox.report);
         };
         return <dialog ref={dialog} className="hapi-incoming-share-dialog" aria-label={tr('Incoming share', '接收分享')} onCancel={event => { event.preventDefault(); inbox.hide(); }}>
             <header><h2>{tr('Incoming share', '接收分享')}</h2><button type="button" aria-label={tr('Close incoming share', '关闭分享')} onClick={inbox.hide}>×</button></header>
             <p>{tr('Choose a conversation in this workspace. Shared content is added to its draft for review before sending.', '选择工作区中的会话。分享内容会加入草稿，检查后再发送。')}</p>
-            {state.error && <p role="alert" className="hapi-error">{state.error}</p>}
+            {state.error && <p role="alert" className="hapi-error">{userErrorText(state.error, lang)}</p>}
             {busy && <p role="status">{tr('Preparing shared content…', '正在准备分享内容…')}</p>}
             {record && <>
                 <SharePayloadPreview key={record.id} record={record} language={lang}/>
@@ -71,7 +77,7 @@ function installRootShareInbox(ctx: Context, controller: WorkspaceController): (
                     : tr('The hand-off is bound to the selected conversation. If an earlier insertion was interrupted, check that draft before retrying.', '分享已经绑定所选会话。如果之前的插入中断，请先检查草稿，再决定是否重试。')}</p>}
                 <ShareTargetPicker key={record.id} controller={controller} busy={busy} language={lang} t={ctx.locale.bind('hapiWorkspace')} onSelect={select}/>
                 <footer><button type="button" disabled={busy || Boolean(delivered)} onClick={() => { if (inbox.beginCreation()) controller.requestNewSession(); }}>{tr('Create a conversation for this share', '为这份分享新建会话')}</button>
-                    <button type="button" disabled={busy} onClick={() => { if (window.confirm(tr('Discard the saved original share? Existing conversation drafts are kept.', '删除保存的原始分享内容？已有会话草稿会保留。'))) void inbox.discard().then(() => { if (!inbox.getSnapshot().record) address(); }); }}>{tr('Discard saved share', '删除保存的分享')}</button></footer>
+                    <button type="button" disabled={busy} onClick={() => { if (window.confirm(tr('Discard the saved original share? Existing conversation drafts are kept.', '删除保存的原始分享内容？已有会话草稿会保留。'))) void inbox.discard().then(() => { if (!inbox.getSnapshot().record) address(); }).catch(inbox.report); }}>{tr('Discard saved share', '删除保存的分享')}</button></footer>
             </>}
         </dialog>;
     };

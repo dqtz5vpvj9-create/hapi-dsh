@@ -13,6 +13,7 @@ export const composerPickerStyles = String.raw`
 .hapi-source-controls {display:flex;flex:0 1 auto;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px;min-width:0;max-width:100%;margin-left:auto}
 .hapi-picker-anchor {display:inline-flex;align-items:center;flex:0 1 auto;min-width:0;max-width:232px}
 .hapi-picker-anchor[data-hapi-composer-picker="permission"] {max-width:174px}
+.hapi-pane [data-trigger-menu]{block-size:fit-content;max-block-size:min(320px,calc(100dvh - 120px))}
 .hapi-picker-capsule,.hapi-picker-overflow {box-sizing:border-box;display:inline-flex;align-items:center;justify-content:center;gap:4px;min-width:0;max-width:100%;min-height:32px;padding:4px 10px;border:1px solid transparent;border-radius:9px;background:transparent;color:var(--dsw-alias-label-secondary,#65717b);font:inherit;font-size:12px;line-height:18px;white-space:nowrap;cursor:pointer}
 .hapi-picker-capsule:hover,.hapi-picker-capsule[aria-expanded=true],.hapi-picker-overflow:hover,.hapi-picker-overflow[aria-expanded=true] {background:var(--dsw-alias-interactive-bg-hover,#eef2f1);color:var(--dsw-alias-label-primary,#22272c)}
 .hapi-plan-trigger[aria-pressed=true] {background:color-mix(in srgb,var(--hapi-palette-accent,#359b6c) 14%,transparent);color:var(--hapi-palette-accent,#359b6c);font-weight:500;border-color:color-mix(in srgb,var(--hapi-palette-accent,#359b6c) 32%,transparent)}
@@ -34,7 +35,7 @@ export const composerPickerStyles = String.raw`
  .hapi-picker-popover[data-picker-positioning="anchor"] {
   inset:auto;position-area:block-start span-all;position-try-fallbacks:flip-block;align-self:end;margin:0 0 8px;
   left:clamp(max(12px,calc(anchor(var(--hhpi-picker-pane-anchor) left) + 12px)),anchor(left),min(calc(100% - 332px),calc(anchor(var(--hhpi-picker-pane-anchor) right) - 332px)));
-  width:320px;max-width:calc(100% - 24px);max-height:min(480px,70dvh,100%);
+  width:320px;max-width:calc(100% - 24px);max-height:min(320px,calc(100dvh - 120px),100%);
  }
 }
 .hapi-picker-popover[data-picker-layout="bottom"] {border-radius:18px;padding-bottom:max(8px,env(safe-area-inset-bottom,0px))}

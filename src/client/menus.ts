@@ -70,8 +70,18 @@ export function installWorkspaceMenus(document: Document): () => void {
         }
         schedule()
     }
+    const positionMenus = (): void => {
+        if (!view) return
+        for (const menu of openMenus()) {
+            const content = menu.querySelector<HTMLElement>(':scope > .hapi-menu-content')
+            if (!content) continue
+            const width = content.offsetWidth
+            const { right } = menu.getBoundingClientRect()
+            content.style.right = `${right - Math.max(0, Math.min(right - width, view.innerWidth - width)) - width}px`
+        }
+    }
     const toggle = (event: Event): void => {
-        if (event.target instanceof Element && event.target.matches('details.hapi-menu')) schedule()
+        if (event.target instanceof Element && event.target.matches('details.hapi-menu')) { positionMenus(); schedule() }
     }
     const back = (): void => {
         if (returning) {
@@ -88,6 +98,7 @@ export function installWorkspaceMenus(document: Document): () => void {
         for (const menu of menus) menu.open = false
         menus.at(-1)?.querySelector('summary')?.focus({ preventScroll: true })
     }
+    view?.addEventListener('resize', positionMenus)
     document.addEventListener('pointerdown', outside)
     document.addEventListener('click', choose)
     document.addEventListener('keydown', escape)
@@ -96,6 +107,7 @@ export function installWorkspaceMenus(document: Document): () => void {
     return () => {
         stopped = true
         if (scheduled !== undefined) clearTimeout(scheduled)
+        view?.removeEventListener('resize', positionMenus)
         document.removeEventListener('pointerdown', outside)
         document.removeEventListener('click', choose)
         document.removeEventListener('keydown', escape)

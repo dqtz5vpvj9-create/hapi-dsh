@@ -8,7 +8,14 @@ export class DraftOwnership {
         let seats = this.seats.get(key)
         if (!seats) { seats = new Set(); this.seats.set(key, seats) }
         seats.add(token); this.publish()
-        return () => { seats.delete(token); if (!seats.size) this.seats.delete(key); this.publish() }
+        let released = false
+        return () => {
+            if (released) return
+            released = true
+            seats.delete(token)
+            if (!seats.size && this.seats.get(key) === seats) this.seats.delete(key)
+            this.publish()
+        }
     }
     private publish(): void { for (const listener of this.listeners) listener() }
 }

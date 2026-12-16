@@ -79,7 +79,9 @@ export class AggregateLoadGate {
     release(): void {
         if (this.active === 0) return
         this.active--
-        for (const listener of this.listeners) listener()
+        for (const listener of [...this.listeners]) {
+            try { listener() } catch { /* Continue waking the other panes. */ }
+        }
     }
 
     /** Initial-window prefetch may retry after a real slot release, without polling. */

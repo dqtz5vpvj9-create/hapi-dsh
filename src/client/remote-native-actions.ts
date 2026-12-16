@@ -3,7 +3,7 @@ import { QUEUED_STEER_METHOD, type CodexCall, type CodexCallResult } from '../re
 import { codexMethods, type CodexMethod } from '../remote/codex-methods.ts'
 import { randomId } from './random-id.ts'
 import { RemoteOperationLedger, type OperationTransactions } from './remote-operation-ledger.ts'
-import { nativeActionStoragePrefix, onSourceStorageClear, type SourceStorage } from './remote-storage.ts'
+import { nativeActionStoragePrefix, onSourceStorageClear, writeWithOptionalCacheReclaim, type SourceStorage } from './remote-storage.ts'
 import { assertNativeActionTarget, claimNativeAction, confirmedNativeArchive, nativeActionKey, settleNativeAction,
   type NativeActionKind, type NativeActionRecord } from './remote-operation-contracts.ts'
 
@@ -82,7 +82,7 @@ export class NativeActionOwner {
     this.restoring = this.restore()
     void this.restoring.catch(() => {})
   }
-  /** Local reads only. A restored prepared/unknown action is never sent on mount or reconnect. */
+  /** Local reconciliation only. No native dispatch or receipt query on mount or reconnect. */
   async restore(): Promise<void> {
     const access = this.access, ledger = this.ledger, generation = this.generation, revision = ++this.restoreRevision
     const revocations = new Map(this.revocations)
@@ -93,23 +93,54 @@ export class NativeActionOwner {
       for (let index = 0; index < access.storage.length; index++) {
         const key = access.storage.key(index)
         if (!key?.startsWith(prefix)) continue
-        const pointer = JSON.parse(access.storage.getItem(key)!) as ActionPointer
+        const raw = access.storage.getItem(key)
+        if (raw === null) continue
+        // A bad index entry cannot invalidate other conversations in this account.
+        let pointer: ActionPointer
+        try { pointer = JSON.parse(raw) as ActionPointer } catch { continue }
+        if (pointer?.version !== 1 || typeof pointer.sessionId !== 'string' || typeof pointer.intent !== 'string') continue
         const id = nativeActionKey(pointer.sessionId, pointer.intent)
-        if (pointer.version !== 1 || key !== prefix + encodeURIComponent(id)) throw new Error('The saved native action index cannot be read.')
+        if (key !== prefix + encodeURIComponent(id)) continue
         pointers.push({ id, pointer })
       }
       for (const { id, pointer } of pointers) {
-        const raw = await ledger.read(id)
-        if (raw === null) continue
-        if (raw === undefined) throw new Error('The saved native action is unavailable. Nothing was sent.')
-        const record = decode(raw)
-        if (record.sessionId !== pointer.sessionId || record.intent !== pointer.intent) throw new Error('The saved native action belongs to another conversation.')
-        if (this.revocations.get(record.sessionId) !== revocations.get(record.sessionId)) continue
-        restored.set(id, record)
+        let raw = await ledger.read(id)
+        if (!this.current(generation) || revision !== this.restoreRevision) return
+        const revoked = (): boolean => this.revocations.get(pointer.sessionId) !== revocations.get(pointer.sessionId)
+        if (revoked()) continue
+        if (raw === undefined) {
+          // localStorage can outlive an aborted IndexedDB transaction. Recheck
+          // under the writer lock: another tab may already have committed it.
+          // Retire only a missing operation, so retrying its ID cannot replay it.
+          raw = await ledger.transition(id, value => {
+            this.assertCurrent(generation)
+            return value ?? null
+          }, () => {})
+          if (!this.current(generation) || revision !== this.restoreRevision) return
+          if (revoked()) continue
+        }
+        if (raw === null) {
+          // Delete the pointer only after the tombstone is durable. Check
+          // again in a serialized transition in case a new attempt won.
+          raw = await ledger.transition(id, value => {
+            this.assertCurrent(generation)
+            return value ?? null
+          }, value => {
+            if (value === null && !revoked()) access.storage.removeItem(prefix + encodeURIComponent(id))
+          })
+        }
+        if (raw === null || revoked()) continue
+        let record: NativeActionRecord
+        try { record = decode(raw) } catch { continue }
+        if (record.sessionId !== pointer.sessionId || record.intent !== pointer.intent) continue
+        const existing = this.entries.get(id)
+        restored.set(id, existing && JSON.stringify(existing) === JSON.stringify(record) ? existing : record)
       }
       if (!this.current(generation) || revision !== this.restoreRevision) return
       this.entries.clear()
-      for (const [id, record] of restored) this.entries.set(id, record)
+      for (const [id, record] of restored) {
+        if (this.revocations.get(record.sessionId) === revocations.get(record.sessionId)) this.entries.set(id, record)
+      }
       this.restoreError = undefined; this.publish()
     })().catch(error => {
       if (this.current(generation) && revision === this.restoreRevision) this.restoreError = error
@@ -156,7 +187,7 @@ export class NativeActionOwner {
   }
   /** Pin account/source authorization while a caller resolves native input before admission. */
   captureAuthorization(sessionId: string): () => void {
-    const generation = this.generation, revocation = this.revocations.get(sessionId)
+    const generation = this.generation, revocation = this.revocations.get(sessionId) ?? 0
     const assert = (): void => this.assertTarget(generation, sessionId, revocation)
     assert()
     return assert
@@ -175,12 +206,22 @@ export class NativeActionOwner {
   }
   private async submitOnce(input: NativeActionInput, generation: number): Promise<NativeActionRecord> {
     const access = this.access, ledger = this.ledger
-    const revocation = this.revocations.get(input.sessionId)
+    const revocation = this.revocations.get(input.sessionId) ?? 0
     await this.restoring
     const assertTarget = (): void => this.assertTarget(generation, input.sessionId, revocation)
     assertTarget()
     if (!access || !ledger || this.restoreError) throw new Error('Native action storage is unavailable. Nothing was sent.')
-    if (!input.intent.trim() || (codexMethods[input.request.method as CodexMethod] !== 'write' && input.request.method !== QUEUED_STEER_METHOD && input.request.method !== 'session/selectModel')) throw new Error('A native write and a stable user intent are required.')
+    if (
+      !input.intent.trim()
+      || (
+        codexMethods[input.request.method as CodexMethod] !== 'write'
+        && input.request.method !== QUEUED_STEER_METHOD
+        && input.request.method !== 'hhpi/queue/pause'
+        && input.request.method !== 'hhpi/queue/resume'
+        && input.request.method !== 'hhpi/queue/resolveUnverified'
+        && input.request.method !== 'session/selectModel'
+      )
+    ) throw new Error('A native write and a stable user intent are required.')
     const now = this.options.now?.() ?? Date.now()
     const record: NativeActionRecord = { version: 1, sessionId: input.sessionId, intent: input.intent, kind: input.kind,
       request: JSON.parse(JSON.stringify({ ...input.request, operationId: input.request.operationId ?? this.options.operationId?.() ?? randomId() })) as NativeActionRecord['request'],
@@ -191,8 +232,12 @@ export class NativeActionOwner {
     const prepared = await ledger.transition(id, (raw, terminal) => {
       assertTarget()
       if (terminal && !(input.replaceSettled || input.newAttempt)) throw new Error('This native action was revoked. A newly authorized user action requires an explicit new attempt.')
+      if (raw === undefined && !terminal && access.storage.getItem(nativeActionStoragePrefix(access.scope) + encodeURIComponent(id)) !== null) {
+        throw new Error('The saved native action is unavailable. Nothing was sent.')
+      }
       if (raw) {
         const previous = decode(raw)
+        if (previous.sessionId !== input.sessionId || previous.intent !== input.intent) throw new Error('The saved native action belongs to another conversation.')
         if (!settled(previous) || !(input.replaceSettled || input.newAttempt)) {
           if (payload(previous) !== payload(record) || input.request.operationId && previous.request.operationId !== input.request.operationId) {
             throw new Error('This intent already has another native action. Confirm its original result before starting a new attempt.')
@@ -228,7 +273,7 @@ export class NativeActionOwner {
   /** Explicit reconciliation queries the original immutable request, including operationId. */
   async recover(sessionId: string, intent: string): Promise<NativeActionRecord | undefined> {
     const access = this.access, ledger = this.ledger, generation = this.generation
-    const revocation = this.revocations.get(sessionId)
+    const revocation = this.revocations.get(sessionId) ?? 0
     await this.restoring
     this.assertTarget(generation, sessionId, revocation)
     if (!access || !ledger || this.restoreError) throw new Error('Native action storage is unavailable.')
@@ -256,13 +301,19 @@ export class NativeActionOwner {
     for (let index = 0; index < access.storage.length; index++) {
       const key = access.storage.key(index)
       if (!key?.startsWith(prefix)) continue
-      const pointer = JSON.parse(access.storage.getItem(key)!) as ActionPointer
-      if (pointer.sessionId === sessionId) keys.push({ key, id: nativeActionKey(sessionId, pointer.intent) })
+      const raw = access.storage.getItem(key)
+      if (raw === null) continue
+      try {
+        const pointer = JSON.parse(raw) as Partial<ActionPointer> | null
+        if (pointer && pointer.sessionId === sessionId && typeof pointer.intent === 'string') {
+          keys.push({ key, id: nativeActionKey(sessionId, pointer.intent) })
+        }
+      } catch { /* Do not let one corrupt unrelated index key block session revocation. */ }
     }
     for (const { key } of keys) access.storage.removeItem(key)
     await Promise.all(keys.map(({ key, id }) => ledger.transition(id, () => null, () => access.storage.removeItem(key))))
   }
-  private async settle(id: string, original: NativeActionRecord, response: CodexCallResult, access: SourceStorage, ledger: OperationTransactions, generation: number, revocation: number | undefined): Promise<NativeActionRecord> {
+  private async settle(id: string, original: NativeActionRecord, response: CodexCallResult, access: SourceStorage, ledger: OperationTransactions, generation: number, revocation: number): Promise<NativeActionRecord> {
     this.assertTarget(generation, original.sessionId, revocation)
     const raw = await ledger.transition(id, (value, terminal) => {
       this.assertTarget(generation, original.sessionId, revocation)
@@ -299,7 +350,8 @@ export class NativeActionOwner {
       }
     }
     const record = decode(raw)
-    access.storage.setItem(key, JSON.stringify({ version: 1, sessionId: record.sessionId, intent: record.intent } satisfies ActionPointer))
+    const serialized = JSON.stringify({ version: 1, sessionId: record.sessionId, intent: record.intent } satisfies ActionPointer)
+    writeWithOptionalCacheReclaim(access.storage, () => { access.storage.setItem(key, serialized) })
   }
   private accept(id: string, raw: string, generation: number): NativeActionRecord {
     this.assertCurrent(generation)
@@ -309,14 +361,17 @@ export class NativeActionOwner {
   }
   private current(generation: number): boolean { return !this.disposed && generation === this.generation }
   private assertCurrent(generation: number): void { if (!this.current(generation)) throw new Error('The authenticated native action scope changed. Its original action was not resent.') }
-  private assertTarget(generation: number, sessionId: string, revocation: number | undefined): void {
+  private assertTarget(generation: number, sessionId: string, revocation: number): void {
     this.assertCurrent(generation)
-    if (this.revocations.has(sessionId) || this.revocations.get(sessionId) !== revocation) throw new Error('This source conversation was revoked. Its original action was not resent.')
+    if ((this.revocations.get(sessionId) ?? 0) !== revocation) throw new Error('This source conversation was revoked. Its original action was not resent.')
   }
   private publish(): void {
     const sessions = new Set([...this.snapshots.keys(), ...this.listeners.keys(), ...[...this.entries.values()].map(record => record.sessionId)])
     for (const sessionId of sessions) {
+      const prev = this.snapshots.get(sessionId) ?? EMPTY
       const records = [...this.entries.values()].filter(record => record.sessionId === sessionId).sort((a, b) => a.createdAt - b.createdAt)
+      const unchanged = prev.length === records.length && prev.every((item, idx) => item === records[idx])
+      if (unchanged) continue
       this.snapshots.set(sessionId, records.length ? Object.freeze(records) : EMPTY)
       for (const listener of this.listeners.get(sessionId) ?? []) listener()
     }

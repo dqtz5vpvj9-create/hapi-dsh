@@ -164,14 +164,19 @@ export function sourceToolSummary(block: ToolCallBlock): string | null {
 }
 
 export const SOURCE_TOOL_ALIASES: Readonly<Record<string, readonly string[]>> = {
-    bash: SOURCE_COMMAND_TOOLS, edit: [...SOURCE_COMPACT_TOOLS, 'Edit', 'MultiEdit', 'edit_file'],
-    write: ['Write', 'write_file'], read: ['Read', 'read_file', 'codex.imageView'], grep: ['Grep', 'ripgrep'], glob: ['Glob'],
-    web_search: ['codex.webSearch', 'search_web'],
-    subagent: ['invoke_subagent', 'send_message', 'codex.subAgentActivity', 'codex.collabAgentToolCall', 'codex.dynamicToolCall', 'codex.mcpToolCall', 'codex.functionCallOutput'],
+    bash: SOURCE_COMMAND_TOOLS,
+    edit: [...SOURCE_COMPACT_TOOLS, 'Edit', 'MultiEdit', 'edit_file', 'replace_file_content', 'multi_replace_file_content'],
+    write: ['Write', 'write_file', 'write_to_file'],
+    read: ['Read', 'read_file', 'view_file', 'view_file_outline', 'view_code_item', 'codex.imageView'],
+    grep: ['Grep', 'grep_search', 'ripgrep', 'search_in_files'],
+    glob: ['Glob', 'find_by_name', 'list_dir', 'list_files'],
+    web_search: ['codex.webSearch', 'search_web', 'WebSearch'],
+    web_fetch: ['WebFetch', 'read_url_content', 'fetch_url'],
+    subagent: ['invoke_subagent', 'Task', 'Agent', 'swarm', 'send_message', 'codex.subAgentActivity', 'codex.collabAgentToolCall', 'codex.dynamicToolCall', 'codex.mcpToolCall', 'codex.functionCallOutput'],
 }
 
 /** Additional registered views selected by native action metadata. */
-export const SOURCE_TOOL_VIEW_TARGETS = [...Object.keys(SOURCE_TOOL_ALIASES), 'web_fetch'] as const
+export const SOURCE_TOOL_VIEW_TARGETS = [...Object.keys(SOURCE_TOOL_ALIASES)] as const
 
 function sourceInput(block: ToolCallBlock): Record<string, unknown> {
     const raw = 'kind' in block ? block.call?.argsRaw ?? '' : block.phase === 'start' ? block.argsRaw : ''
@@ -199,7 +204,8 @@ export function sourceToolView(block: ToolCallBlock, target: string): { renderer
     if (block.name === 'codex.collabAgentToolCall') {
         const tools: Record<string, string> = { spawnAgent: 'spawn_teammate', sendInput: 'send_message', sendMessage: 'send_message',
             wait: 'wait_agent', interruptAgent: 'interrupt_agent', listAgents: 'list_agents' }
-        return { renderer: 'subagent', toolName: tools[String(input.tool)] ?? 'subagent' }
+        const toolKey = String(input.tool)
+        return { renderer: 'subagent', toolName: Object.hasOwn(tools, toolKey) ? tools[toolKey]! : 'subagent' }
     }
     if (block.name === 'codex.functionCallOutput') return { renderer: 'subagent', toolName: dynamicToolName(input) }
     if (block.name === 'codex.mcpToolCall') {
@@ -238,7 +244,7 @@ function nativeDiffHunks(path: string, diff: unknown): SourceDiffHunk[] {
         hunks.push({ path, oldText: oldLines.length ? oldLines.join('\n') + (oldNewline ? '\n' : '') : null,
             newText: newLines.join('\n') + (newLines.length && newNewline ? '\n' : '') })
     }
-    for (const line of diff.split('\n')) {
+    for (const line of diff.split(/\r?\n/)) {
         const header = /^@@ -\d+(?:,(\d+))? \+\d+(?:,(\d+))? @@/.exec(line)
         if (header) {
             finish(); oldLines = []; newLines = []; oldNewline = true; newNewline = true; previous = ''

@@ -47,15 +47,27 @@ export async function shareFromFragment(fields: ShareFields, signal: AbortSignal
         if (!['https:', 'http:'].includes(url.protocol) || url.username || url.password) throw new Error('A shared file must use an HTTP(S) URL without embedded credentials.');
         const response = await fetcher(url, { signal, credentials: 'omit', mode: 'cors', referrerPolicy: 'no-referrer' });
         if (!response.ok) throw new Error(`The shared file could not be read (HTTP ${response.status}).`);
-        if (Number(response.headers.get('content-length')) > SHARE_FILE_LIMIT) { await response.body?.cancel(); throw new Error('The shared file exceeds 50 MiB.'); }
+        if (Number(response.headers.get('content-length')) > SHARE_FILE_LIMIT) { await response.body?.cancel().catch(() => {}); throw new Error('The shared file exceeds 50 MiB.'); }
         const chunks: Uint8Array[] = []; let size = 0;
         if (response.body) {
             const reader = response.body.getReader();
+            const onAbort = () => { void reader.cancel().catch(() => {}); };
+            signal.addEventListener('abort', onAbort, { once: true });
             try { for (;;) {
-                signal.throwIfAborted(); const next = await reader.read(); if (next.done) break;
+                signal.throwIfAborted();
+                const next = await new Promise<ReadableStreamReadResult<Uint8Array>>((resolve, reject) => {
+                    const abort = () => reject(signal.reason ?? new DOMException('Aborted', 'AbortError'));
+                    if (signal.aborted) { abort(); return; }
+                    signal.addEventListener('abort', abort, { once: true });
+                    reader.read().then(
+                        value => { signal.removeEventListener('abort', abort); resolve(value); },
+                        error => { signal.removeEventListener('abort', abort); reject(error); },
+                    );
+                });
+                if (next.done) break;
                 size += next.value.byteLength; if (size > SHARE_FILE_LIMIT) throw new Error('The shared file exceeds 50 MiB.');
                 chunks.push(next.value);
-            } } catch (error) { await reader.cancel().catch(() => {}); throw error; } finally { reader.releaseLock(); }
+            } } catch (error) { await reader.cancel().catch(() => {}); throw error; } finally { signal.removeEventListener('abort', onAbort); reader.releaseLock(); }
         }
         const type = fields.fileType?.trim() || response.headers.get('content-type')?.split(';')[0]?.trim() || 'application/octet-stream';
         const leaf = url.pathname.split('/').filter(Boolean).at(-1);
@@ -72,11 +84,12 @@ export class BrowserShareTransfers {
             const request = indexedDB.open(SHARE_DATABASE, 1);
             request.onupgradeneeded = () => { if (!request.result.objectStoreNames.contains(SHARE_STORE)) request.result.createObjectStore(SHARE_STORE, { keyPath: 'id' }); };
             request.onerror = () => reject(request.error ?? new Error('Share storage is unavailable.'));
+            request.onblocked = () => reject(new Error('Share storage is blocked by another open tab.'));
             request.onsuccess = () => resolve(request.result);
         });
     }
     async read(id: string): Promise<ShareRecord | null> {
-        return this.transaction('readonly', store => store.get(id));
+        return (await this.transaction('readonly', store => store.get(id))) ?? null;
     }
     async put(payload: SharePayload): Promise<string> {
         validateSharePayload(payload); const id = randomId();
@@ -86,21 +99,25 @@ export class BrowserShareTransfers {
     async update(id: string, change: (record: ShareRecord) => ShareRecord): Promise<ShareRecord> {
         const db = await this.open();
         return new Promise((resolve, reject) => {
-            const tx = db.transaction(SHARE_STORE, 'readwrite'), store = tx.objectStore(SHARE_STORE), request = store.get(id); let result: ShareRecord; let failure: unknown;
-            request.onsuccess = () => { try {
-                if (!request.result) throw new Error('The shared content is no longer available.');
-                result = change(request.result as ShareRecord); store.put(result);
-            } catch (error) { failure = error; tx.abort(); } };
-            tx.oncomplete = () => { db.close(); resolve(result); };
-            tx.onerror = tx.onabort = () => { db.close(); reject(failure ?? tx.error ?? new Error('The share hand-off could not be saved.')); };
+            try {
+                const tx = db.transaction(SHARE_STORE, 'readwrite'), store = tx.objectStore(SHARE_STORE), request = store.get(id); let result: ShareRecord; let failure: unknown;
+                request.onsuccess = () => { try {
+                    if (!request.result) throw new Error('The shared content is no longer available.');
+                    result = change(request.result as ShareRecord); store.put(result);
+                } catch (error) { failure = error; tx.abort(); } };
+                tx.oncomplete = () => { db.close(); resolve(result); };
+                tx.onerror = tx.onabort = () => { db.close(); reject(failure ?? tx.error ?? new Error('The share hand-off could not be saved.')); };
+            } catch (error) { db.close(); reject(error); }
         });
     }
     private async transaction<T>(mode: IDBTransactionMode, action: (store: IDBObjectStore) => IDBRequest<T>): Promise<T> {
         const db = await this.open();
         return new Promise((resolve, reject) => {
-            const tx = db.transaction(SHARE_STORE, mode), request = action(tx.objectStore(SHARE_STORE));
-            tx.oncomplete = () => { db.close(); resolve(request.result); };
-            tx.onerror = tx.onabort = () => { db.close(); reject(tx.error ?? new Error('Share storage is unavailable.')); };
+            try {
+                const tx = db.transaction(SHARE_STORE, mode), request = action(tx.objectStore(SHARE_STORE));
+                tx.oncomplete = () => { db.close(); resolve(request.result); };
+                tx.onerror = tx.onabort = () => { db.close(); reject(tx.error ?? new Error('Share storage is unavailable.')); };
+            } catch (error) { db.close(); reject(error); }
         });
     }
 }

@@ -1,7 +1,8 @@
+import { userErrorText } from '../error-policy.ts'
 /** Compose mobile actions around the original DSH terminal body, retaining its owner. */
 import { createElement, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { TerminalViewState } from '@deepseek-ai/dsh-api-terminal-controller/client'
 import type {} from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
@@ -9,6 +10,7 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '../pane-navigation.ts'
 import { TerminalInputControls, type TerminalPublicView } from './input.ts'
 import { TerminalPreferences } from './preferences.ts'
+import { followTerminalStyles, terminalPackage } from './module-styles.ts'
 import { TouchBar } from './TouchBar.tsx'
 import { KeyEditor } from './KeyEditor.tsx'
 import { TerminalDialog } from './dialog.tsx'
@@ -70,6 +72,12 @@ type CopyState = { state: 'loading' } | { state: 'ready'; snapshot: TerminalText
 export function composedTerminalBody(ctx: Context, Official: ComponentType<TerminalBodyFace>, t: TerminalTranslate): (props: TerminalBodyFace) => ReactNode {
   function ComposedTerminal(props: TerminalBodyFace) {
     const { tab } = props.useTabInfo(), original = props.view(tab.id)
+    const terminalSheet = useRef<HTMLStyleElement>(null)
+    useLayoutEffect(() => {
+      const node = terminalSheet.current
+      const modules = ctx.get('modules')
+      if (node && modules) return followTerminalStyles(modules, node)
+    }, [])
     const controls = useMemo(() => new TerminalInputControls(original), [original])
     useEffect(() => () => controls.dispose(), [controls])
     const face = useMemo(() => (key: string): TerminalPublicView => key === tab.id ? controls.view : props.view(key), [tab.id, controls, props.view])
@@ -159,7 +167,10 @@ export function composedTerminalBody(ctx: Context, Official: ComponentType<Termi
       {props.hapiTerminalActions?.toolbar?.({ view: original, state, fontSize: localFont, visible: tab.visible,
         setFontSize: size => { if (Number.isFinite(size)) setPinchFont({ base: baseFont, size: Math.max(9, Math.min(28, size)) }) },
       })}
-      <div className="hapi-terminal-official" ref={officialBody}>{createElement(Official, { ...props, view: face, useTheme: useOccurrenceTheme })}</div>
+      <div className="hapi-terminal-official" data-plugin={terminalPackage} ref={officialBody}>
+        <style ref={terminalSheet} data-hapi-terminal-sheet=""/>
+        {createElement(Official, { ...props, view: face, useTheme: useOccurrenceTheme })}
+      </div>
       {!controls.modes.alternateBuffer && controls.modes.mouseWheelReporting && <p className="hapi-terminal-hint" data-hapi-terminal-touch-unavailable>{t('terminal.gesture.mouseCapture')}</p>}
       {commandMode && <form className="hapi-terminal-command" onSubmit={event => {
         event.preventDefault(); if (!writable || !command || composing.current || compositionKey.current) return; if (controls.command(command)) setCommand('')
@@ -175,8 +186,8 @@ export function composedTerminalBody(ctx: Context, Official: ComponentType<Termi
         onSnippets={() => { setSnippets(true); blur() }} onMoreKeys={() => { setMore(true); blur() }} onCustomize={() => { setCustomize(true); blur() }}
         onCopy={readCopy} onPaste={readPaste}
         onKeyboard={() => { if (commandMode) setCommandMode(false); const input = terminalTextInput(root.current); if (input === document.activeElement) input?.blur(); else input?.focus({ preventScroll: true }) }}/>
-      {saved.error && <p className="hapi-terminal-preference-error" role="alert">{saved.error}</p>}
-      <KeyEditor t={t} error={saved.error} open={customize} keys={saved.keys} settings={saved.settings} onChange={keys => { preferences.updateKeys(keys) }} onSettingsChange={settings => { preferences.updateSettings(settings) }} onClose={() => { setCustomize(false); focus() }}/>
+      {saved.error && <p className="hapi-terminal-preference-error" role="alert">{userErrorText(saved.error, ctx.locale.getSnapshot().active)}</p>}
+      <KeyEditor t={t} error={saved.error ? userErrorText(saved.error, ctx.locale.getSnapshot().active) : null} open={customize} keys={saved.keys} settings={saved.settings} onChange={keys => { preferences.updateKeys(keys) }} onSettingsChange={settings => { preferences.updateSettings(settings) }} onClose={() => { setCustomize(false); focus() }}/>
       <TerminalDialog open={more} title={t('terminal.keys.more')} closeLabel={t('button.close')} onClose={() => { setMore(false); focus() }}>
         <div className="hapi-terminal-more">{BUILTIN_KEYS.filter(key => key.send && !saved.keys.some(saved => saved.row !== 0 && saved.send === key.send && !saved.action && !saved.modifier)).map(key =>
           <button type="button" key={key.id} disabled={!writable} onClick={() => controls.press(key.send)}>{key.label}</button>)}</div>
@@ -187,7 +198,7 @@ export function composedTerminalBody(ctx: Context, Official: ComponentType<Termi
       </TerminalDialog>
       <TerminalDialog open={copy !== null} title={t('terminal.copy.title')} closeLabel={t('button.close')} onClose={() => { copyRequest.current?.abort(); copyRequest.current = null; setCopy(null); focus() }}>
         {copy?.state === 'loading' && <p role="status">{t('terminal.copy.loading')}</p>}
-        {copy?.state === 'failed' && <><p role="alert">{t('terminal.copy.readFailed')} {copy.error}</p><button type="button" onClick={readCopy}>{t('terminal.copy.retry')}</button></>}
+        {copy?.state === 'failed' && <><p role="alert">{userErrorText(copy.error, ctx.locale.getSnapshot().active, t('terminal.copy.readFailed'), t('terminal.copy.readFailed'))}</p><button type="button" onClick={readCopy}>{t('terminal.copy.retry')}</button></>}
         {copy?.state === 'ready' && <CopyText snapshot={copy.snapshot} t={t}/>}
       </TerminalDialog>
       <TerminalDialog open={paste !== null} title={t('terminal.paste.fallbackTitle')} description={t('terminal.paste.fallbackDescription')} closeLabel={t('button.close')} onClose={() => { setPaste(null); focus() }}>

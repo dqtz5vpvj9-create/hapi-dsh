@@ -3,7 +3,7 @@ import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SessionInput, TokenSpan } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { WorkspaceUiScope } from '../workspace-ui.ts'
 import { useWorkspacePane } from '../surface/pane-context.tsx'
@@ -11,17 +11,16 @@ import { assertVoiceBinding } from './context.ts'
 import { dictationErrorText, supportsDictation, useSourceDictation } from './dictation.ts'
 import { VoicePreferencesPanel, useVoicePreferences, words } from './settings.tsx'
 import { useComposerIdentity, type ComposerIdentity } from '../composer-identity.ts'
-import { accountComposerDraftKey, readComposerRecoveries, writeComposerRecoveries, subscribeComposerRecoveries, notifyComposerRecoveries, type RecoveredComposerDraft } from '../composer-autosave.ts'
+import { accountComposerDraftKey } from '../composer-autosave.ts'
+import { readTranscripts, subscribeTranscripts, writeTranscripts, type DictationTranscript } from './transcripts.ts'
 import { randomId } from '../random-id.ts'
 
 type ComposerProps = PropsRuntime<'conversation.input.left'>
 type VoiceUi = Pick<WorkspaceUiScope, 'voice' | 'preferences' | 'application'>
 interface CapturedDictation { span: TokenSpan; binding: SessionBinding; actions: ComposerProps['inputActions']; identity: ComposerIdentity; key: string; id: string; input: Pick<SessionInput, 'state'> }
-type DictationCopy = RecoveredComposerDraft & { retention: NonNullable<RecoveredComposerDraft['retention']> }
-const isDictationCopy = (copy: RecoveredComposerDraft): copy is DictationCopy => copy.retention?.kind === 'dictation'
 function Dialog({ title, close, children }: { title: string; close(): void; children: ReactNode }) {
     const ref = useRef<HTMLDialogElement>(null), id = useId()
-    useEffect(() => { const dialog = ref.current!; dialog.showModal(); return () => dialog.close() }, [])
+    useEffect(() => { const dialog = ref.current!; if (!dialog.open) dialog.showModal(); return () => { if (dialog.open) dialog.close() } }, [])
     return <dialog ref={ref} className="hapi-voice-dialog" aria-labelledby={id} onCancel={event => { event.preventDefault(); close() }}>
         <header><h2 id={id}>{title}</h2><button type="button" onClick={close} aria-label={title.startsWith('本机') ? '关闭听写' : 'Close dictation'}>×</button></header>{children}
     </dialog>
@@ -36,20 +35,20 @@ export function VoiceComposer({ ctx, ui, language, binding, composer, initialOpe
     const identity = useComposerIdentity(ctx, binding.sessionId, ui.application)
     const lifecycleSignal = useMemo(() => identity && signal ? AbortSignal.any([identity.signal, signal]) : identity?.signal ?? signal, [identity, signal])
     const key = identity && !identity.signal.aborted ? accountComposerDraftKey(identity.scope, navigation?.hostId ?? 'local', binding.sessionId) : null
-    const [open, setOpen] = useState(initialOpen), [retained, setRetained] = useState<{ key: string; copies: DictationCopy[] }>(), [notice, setNotice] = useState('')
+    const [open, setOpen] = useState(initialOpen), [retained, setRetained] = useState<{ key: string; copies: DictationTranscript[] }>(), [notice, setNotice] = useState('')
     const pending = retained?.key === key ? retained.copies : []
     const insertion = useRef<CapturedDictation | null>(null), latest = useRef(composer); latest.current = composer
     const preservationFailed = useRef(false)
     const forget = (copyKey: string, ids: readonly string[]) => {
-        const all = readComposerRecoveries(localStorage, copyKey), next = all.filter(copy => !copy.retention || !ids.includes(copy.retention.id))
-        if (next.length !== all.length) writeComposerRecoveries(localStorage, copyKey, next)
+        const all = readTranscripts(localStorage, copyKey), next = all.filter(copy => !copy.retention || !ids.includes(copy.retention.id))
+        if (next.length !== all.length) writeTranscripts(localStorage, copyKey, next)
         setRetained(value => value?.key === copyKey ? { key: copyKey, copies: value.copies.filter(copy => !ids.includes(copy.retention.id)) } : value)
     }
     const keep = (text: string, captured: CapturedDictation, detached: boolean, insertedDraft?: string) => {
-        const copy: DictationCopy = { text, references: [], retention: { kind: 'dictation', id: captured.id, ...(insertedDraft === undefined ? {} : { insertedDraft }) } }
+        const copy: DictationTranscript = { text, retention: { kind: 'dictation', id: captured.id, ...(insertedDraft === undefined ? {} : { insertedDraft }) } }
         try {
-            const all = readComposerRecoveries(localStorage, captured.key)
-            writeComposerRecoveries(localStorage, captured.key, [...all.filter(value => value.retention?.id !== captured.id), copy])
+            const all = readTranscripts(localStorage, captured.key)
+            writeTranscripts(localStorage, captured.key, [...all.filter(value => value.retention?.id !== captured.id), copy])
             preservationFailed.current = false
         } catch {
             preservationFailed.current = true
@@ -60,23 +59,23 @@ export function VoiceComposer({ ctx, ui, language, binding, composer, initialOpe
     }
     useLayoutEffect(() => {
         if (!key) return
-        const refresh = () => {
+        const refresh = () => { if (preservationFailed.current) return
             try {
-                const all = readComposerRecoveries(localStorage, key)
+                const all = readTranscripts(localStorage, key)
                 // A detached view may have lost its store writer just before
                 // insertion. Keep its backup until the new editor proves that
                 // exact inserted document was restored by its native owner.
                 let draft: string | undefined
                 try { draft = ctx.conversation.input.for(binding.ctx).state.getSnapshot().draft } catch { /* Retain every copy while its input is unavailable. */ }
-                const settled = all.filter(copy => isDictationCopy(copy) && copy.retention.insertedDraft !== undefined && copy.retention.insertedDraft === draft)
+                const settled = all.filter(copy => copy.retention.insertedDraft !== undefined && copy.retention.insertedDraft === draft)
                 const copies = all.filter(copy => !settled.includes(copy))
-                if (settled.length) writeComposerRecoveries(localStorage, key, copies)
-                const next = copies.filter(isDictationCopy)
+                if (settled.length) writeTranscripts(localStorage, key, copies)
+                const next = copies
                 setRetained(value => value?.key === key && JSON.stringify(value.copies) === JSON.stringify(next) ? value : { key, copies: next })
             } catch { setNotice(tr('The saved transcript could not be read. Its original copy has been kept.', '无法读取已保存转录，原副本仍保留。')) }
         }
         refresh()
-        return subscribeComposerRecoveries(key, refresh)
+        return subscribeTranscripts(key, refresh)
     }, [key, binding, ctx])
     const dictation = useSourceDictation((text, interrupted, lifecycle, detached) => {
         if (!text) return
@@ -111,13 +110,12 @@ export function VoiceComposer({ ctx, ui, language, binding, composer, initialOpe
         const unbind = binding.session.subscribe(() => { if (binding.session.getSnapshot().removed) interrupt() })
         return () => { window.removeEventListener('pagehide', interrupt); unsubscribe?.(); unbind(); interrupt() }
     }, [binding, navigation])
-    const visibleIds = JSON.stringify(pending.map(copy => copy.retention.id))
-    useEffect(() => { if (key) { notifyComposerRecoveries(key); return () => notifyComposerRecoveries(key) } }, [open, key, visibleIds])
     useEffect(() => navigation?.registerCloseGuard(() => {
         current.current.interrupt()
         return !preservationFailed.current
     }), [navigation])
     const begin = async () => {
+        preservationFailed.current = false
         if (pending.length) return
         setNotice('')
         try {
@@ -136,20 +134,21 @@ export function VoiceComposer({ ctx, ui, language, binding, composer, initialOpe
             if (!key || !identity?.current()) return
             assertVoiceBinding(ctx, binding)
             if (!latest.current.inputActions.insertText(pending.map(copy => copy.text).join('\n\n'), latest.current.inputActions.captureInsertion())) return
-            latest.current.inputActions.persistDraft(); forget(key, pending.map(copy => copy.retention.id))
+            latest.current.inputActions.persistDraft(); forget(key, pending.map(copy => copy.retention.id)); preservationFailed.current = false
             setNotice(tr('Transcript inserted. Review the draft before sending.', '转录已插入，请检查草稿后再发送。'))
         } catch { /* Keep the transcript for explicit insertion when the binding is editable. */ }
     }
     const discard = () => {
         dictation.cancel()
-        try { if (key && identity?.current()) forget(key, pending.map(copy => copy.retention.id)) }
+        try { if (key && identity?.current()) { forget(key, pending.map(copy => copy.retention.id)); preservationFailed.current = false } }
         catch { setNotice(tr('The saved transcript could not be removed. Its original copy has been kept.', '无法移除已保存转录，原副本仍保留。')) }
     }
+    const unavailable = !supported && !navigator.mediaDevices?.getUserMedia && !pending.length
     const status = ({ idle: tr('Ready to dictate', '准备听写'), connecting: tr('Checking local speech recognition…', '正在检查本机语音识别…'),
         listening: tr('Listening', '正在听写'), processing: tr('Finishing dictation…', '正在完成听写…'),
         error: dictationErrorText(dictation.error, tr) })[dictation.status]
     return <div className="hapi-voice-seat"><button type="button" className={active ? 'hapi-voice-trigger hapi-voice-live' : 'hapi-voice-trigger'}
-        aria-haspopup="dialog" aria-label={tr('Local dictation', '本机听写')} title={tr('Local dictation', '本机听写')}
+        aria-haspopup="dialog" aria-label={tr('Local dictation', '本机听写')} disabled={unavailable} title={unavailable ? tr('Voice input is unavailable in this browser', '当前浏览器环境不支持语音输入') : tr('Local dictation', '本机听写')}
         onMouseDown={event => event.preventDefault()} onClick={() => setOpen(true)}>
         <svg viewBox="0 0 20 20" width="17" height="17" aria-hidden="true"><rect x="7" y="2" width="6" height="10" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5"/><path d="M4.5 9a5.5 5.5 0 0 0 11 0M10 14.5V18M6.5 18h7" fill="none" stroke="currentColor" strokeWidth="1.5"/></svg>
         {active ? <span>{tr('Listening', '正在听写')}</span> : pending.length ? <span>{tr('Transcript ready', '转录待插入')}</span> : null}</button>

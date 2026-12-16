@@ -1,7 +1,7 @@
 /** Decode and prepare source images on the submitting device, before any upload begins. */
 import type { SourceOperation } from '../remote/protocol.ts'
 import { SOURCE_IMAGE_BASE64_LIMIT, SOURCE_INPUT_IMAGE_LIMITS } from '../shared/source-image-limits.ts'
-import { bytesToBase64 } from '@deepseek-ai/dsh-util-crypto'
+import { bytesToBase64, decodeBase64Bytes } from './workbench-model.ts'
 
 type Image = NonNullable<SourceOperation['images']>[number]
 export type SourceImageEncoder = (image: Image, base64Budget: number, signal?: AbortSignal) => Promise<Image>
@@ -60,9 +60,13 @@ async function canvasSrgbWebp(blob: Blob): Promise<Blob> {
 /** Binary attachment uploads do not make a base64 copy of the selected file. */
 export async function prepareSourceImageBlob(input: Blob, signal?: AbortSignal, byteBudget = SOURCE_INPUT_IMAGE_LIMITS.maxImageBytes): Promise<PreparedSourceImage> {
   signal?.throwIfAborted()
+  if (!Number.isFinite(byteBudget) || byteBudget <= 0) throw new Error('The image budget is invalid. Your original attachment has been kept.')
   const bitmap = await createImageBitmap(input)
   try {
     signal?.throwIfAborted()
+    if (!Number.isFinite(bitmap.width) || !Number.isFinite(bitmap.height) || bitmap.width <= 0 || bitmap.height <= 0) {
+      throw new Error('The image dimensions are invalid. Your original attachment has been kept.')
+    }
     const scale = Math.min(1, SOURCE_INPUT_IMAGE_LIMITS.maxImageDimension / Math.max(bitmap.width, bitmap.height), Math.sqrt(SOURCE_INPUT_IMAGE_LIMITS.maxImagePixels / (bitmap.width * bitmap.height)))
     if (scale === 1 && input.size <= byteBudget && SOURCE_INPUT_IMAGE_LIMITS.mediaTypes.includes(input.type as Image['mediaType'])) {
       return { blob: input, width: bitmap.width, height: bitmap.height, mediaType: input.type as Image['mediaType'] }
@@ -94,7 +98,9 @@ export async function prepareSourceImageBlob(input: Blob, signal?: AbortSignal, 
   } finally { bitmap.close() }
 }
 async function encodeOnDevice(image: Image, budget: number, signal?: AbortSignal): Promise<Image> {
-  const bytes = Uint8Array.from(atob(image.data), char => char.charCodeAt(0)), original = new Blob([bytes], { type: image.mediaType })
+  const bytes = decodeBase64Bytes(image.data)
+  if (!bytes) throw new Error('The attachment contains invalid image data.')
+  const original = new Blob([bytes], { type: image.mediaType })
   const prepared = await prepareSourceImageBlob(original, signal, Math.floor(budget / 4) * 3)
   if (prepared.blob === original) return image
   const data = bytesToBase64(new Uint8Array(await prepared.blob.arrayBuffer()))

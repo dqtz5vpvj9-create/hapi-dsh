@@ -126,7 +126,11 @@ async function checkBrowserLocalSpeechAvailability(options: {
             callback()
         }
         const timeout = setTimeout(() => {
-            finish(() => reject(new Error('On-device speech recognition availability check timed out')))
+            finish(() => {
+                const probes = browserLocalProbeMap(options.constructor)
+                if (probes.get(probe.language) === probe && probe.subscribers.size === 0) probes.delete(probe.language)
+                reject(new Error('On-device speech recognition availability check timed out'))
+            })
         }, BROWSER_LOCAL_AVAILABILITY_TIMEOUT_MS)
         const onAbort = () => finish(() => reject(abortError(options.signal!)))
         if (options.signal?.aborted) {
@@ -224,7 +228,8 @@ export async function startBrowserLocalTranscription(options: {
         stop: async () => {
             if (finished || stopping) return
             stopping = true
-            recognition.stop()
+            try { recognition.stop() }
+            catch (error) { finished = true; releaseRecognition(); throw error }
             await new Promise<void>((resolve) => {
                 const timeout = setTimeout(() => {
                     clearInterval(check)

@@ -8,8 +8,8 @@ export function TerminalDialog({ open, title, description, closeLabel, onClose, 
   useEffect(() => {
     const element = dialog.current
     if (!element || !open) return
-    element.showModal()
-    return () => { element.close() }
+    if (!element.open) element.showModal()
+    return () => { if (element.open) element.close() }
   }, [open])
   if (!open) return null
   return <dialog ref={dialog} className="hapi-terminal-dialog" aria-labelledby={titleId} aria-describedby={description ? descriptionId : undefined}

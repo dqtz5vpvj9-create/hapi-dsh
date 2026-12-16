@@ -6,7 +6,7 @@
  */
 import type { HapiRemoteApi } from '../../client-api.ts'
 import { installBrowserCapture } from './capture.ts'
-import { instrumentHapiApi, setDiagnosticIdentity } from './api.ts'
+import { instrumentHapiApi } from './api.ts'
 import { diagnosticsCore, safeIdentity, type DiagnosticIdentity, type DiagnosticInput } from './state.ts'
 import { mountDiagnosticsOverlay } from './overlay.tsx'
 
@@ -14,12 +14,14 @@ export { DIAGNOSTICS_LIMIT, diagnosticsBuildContext, diagnosticsCore, safeIdenti
 export type { DiagnosticEntry, DiagnosticEvent, DiagnosticIdentity, DiagnosticInput, DiagnosticSource, DiagnosticsSnapshot } from './state.ts'
 export { setDiagnosticIdentity } from './api.ts'
 export { translate } from './localize.ts'
+export { causalTraceRuntime, installCausalTraceRuntime } from './causal-runtime.ts'
 
 /** Install page-global capture plus this graph's remote instrumentation. */
-export function installDiagnostics(api: HapiRemoteApi): () => void {
+export function installDiagnostics(api?: HapiRemoteApi): () => void {
   if (typeof window === 'undefined') return () => {}
   const core = diagnosticsCore()
-  const disposers = [installBrowserCapture(core), instrumentHapiApi(api, core)]
+  const disposers = [installBrowserCapture(core)]
+  if (api) disposers.push(instrumentHapiApi(api, core))
   mountDiagnosticsOverlay(core)
   return () => { for (const dispose of disposers.reverse()) dispose() }
 }
@@ -62,6 +64,29 @@ export function recordConnection(sessionId: string, connection: 'connected' | 'd
   const clean = safeIdentity({ ...identity, sessionId })
   diagnosticsCore().add({ source: 'connection', event: 'connection.changed', connection,
     key: `connection:${sessionId}:${connection}`, ...(clean ? { identity: clean } : {}) })
+}
+
+/** Abnormal non-user state mutation (e.g. unexpected modelSelection revert). */
+export function recordStateDrift(
+  sessionId: string,
+  field: string,
+  expected: string,
+  actual: string,
+  identity?: DiagnosticIdentity,
+): void {
+  if (typeof window === 'undefined') return
+  const clean = safeIdentity({ ...identity, sessionId })
+  const rawKey = `drift:${sessionId}:${field}:${expected}:${actual}`
+    .replace(/[^A-Za-z0-9._:@/+=-]/g, '_')
+    .slice(0, 160)
+  diagnosticsCore().add({
+    source: 'source',
+    event: 'state.drift',
+    target: field,
+    message: `${expected} -> ${actual}`,
+    key: rawKey,
+    ...(clean ? { identity: clean } : {}),
+  })
 }
 
 /** Pagination diagnostics for the empty/late-history incident: direction, cursors,

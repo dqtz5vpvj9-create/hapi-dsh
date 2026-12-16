@@ -1,7 +1,6 @@
 import { createWorkspaceUiPreferences, type WorkspaceUiPreferences } from './ui-preferences.ts'
 import { WorkspaceShareInbox } from './share-inbox-state.ts'
 import { createWorkspaceUpdatePreparations, type WorkspaceUpdatePreparations } from './update-preparation.ts'
-import { WorkspaceDraftHandoffs } from './draft-handoff.ts'
 import { createSourceFileMutations, type SourceFileMutationJournal } from './source-file-mutation-journal.ts'
 import { WorkspaceApplicationIdentity } from './application-identity.ts'
 import { SourceReadCommits } from './source-reading-commit.ts'
@@ -26,7 +25,6 @@ export interface WorkspaceUiScope {
     readonly preferences: WorkspaceUiPreferences
     readonly voice: WorkspaceVoice
     readonly shareInbox: WorkspaceShareInbox
-    readonly handoffs: WorkspaceDraftHandoffs
     readonly sourceFileMutations: SourceFileMutationJournal
     readonly updates: WorkspaceUpdatePreparations
 }
@@ -108,13 +106,11 @@ export function createWorkspaceUiBridge(storage?: Pick<Storage, 'getItem' | 'set
     const application = new WorkspaceApplicationIdentity()
     const readCommits = new SourceReadCommits()
     const updates = createWorkspaceUpdatePreparations()
-    const handoffs = new WorkspaceDraftHandoffs(shareInbox.owner, undefined, () => updates.checkpoint())
     const sourceFileMutations = createSourceFileMutations({ ...(events ? { events } : {}) })
-    updates.register('Conversation draft transfer', () => handoffs.checkpoint())
-    const createScope = (): WorkspaceUiLease => ({ reportUploadFailure, application, readCommits, preferences, shareInbox, handoffs, sourceFileMutations, updates, ...coordinator.createScope() })
+    const createScope = (): WorkspaceUiLease => ({ reportUploadFailure, application, readCommits, preferences, shareInbox, sourceFileMutations, updates, ...coordinator.createScope() })
     const root = createScope()
     return { root, createScope, async dispose(): Promise<void> {
-        try { await coordinator.dispose() } finally { application.dispose(); readCommits.dispose(); updates.dispose(); handoffs.dispose(); shareInbox.dispose(); sourceFileMutations.dispose(); preferences.dispose() }
+        try { await coordinator.dispose() } finally { application.dispose(); readCommits.dispose(); updates.dispose(); shareInbox.dispose(); sourceFileMutations.dispose(); preferences.dispose() }
     } }
 }
 

@@ -32,7 +32,7 @@ export function explicitEffort(value: string | null): string | null {
     return value && value !== 'default' ? value : null
 }
 export function visibleServiceTier(value: string | null): string | null {
-    return value && value !== 'standard' ? value : null
+    return value && value !== 'standard' && value !== 'default' ? value : null
 }
 /** Capability belongs to the source; connection/read-only is a separate lock.
  * A locked but supported permission picker can still show the current value. */

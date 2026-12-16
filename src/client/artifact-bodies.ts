@@ -1,6 +1,6 @@
 /** Reuse inspected official document registrations without taking ownership of their stores. */
 import type { Context } from '@deepseek-ai/cordis'
-import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+import type { StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 
 export const DOCUMENT_PREFIX = '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/'
 const BODY_IDS = new Set([`${DOCUMENT_PREFIX}pdf`, `${DOCUMENT_PREFIX}text`, `${DOCUMENT_PREFIX}html`])

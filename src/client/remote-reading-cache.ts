@@ -23,7 +23,7 @@ export interface SourceReadingCheckpoint {
 interface SavedReading extends SourceReadingCheckpoint { positions: Record<string, SavedPosition> }
 interface IndexEntry { id: string; used: number; bytes: number; session?: SourceSession | undefined; reading?: { epoch: string; positions: Record<string, SavedPosition> } | undefined }
 export interface SourceReadingStorage { storage: Storage; scope: string }
-const MAX_SESSIONS = 8, MAX_BYTES = 4 * 1024 * 1024, MAX_SESSION_BYTES = 1024 * 1024, MAX_WINDOWS = 8
+const MAX_SESSIONS = 8, MAX_BYTES = 1536 * 1024, MAX_SESSION_BYTES = 1024 * 1024, MAX_WINDOWS = 8
 const seq = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER), key = z.string().min(1).max(2048)
 const event = z.object({ type: z.literal('event'), event: z.object({ type: key, seq, time: z.number().finite(), data: z.unknown() }).passthrough() }) as unknown as z.ZodType<SourceEntry>
 const page = z.object({ session: sourceSessionSchema, epoch: key, version: seq, entries: z.array(event).max(20_000), before: seq.nullable(), after: seq.nullable(),

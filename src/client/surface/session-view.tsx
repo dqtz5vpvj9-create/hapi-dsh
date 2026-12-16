@@ -1,3 +1,4 @@
+import { userErrorText } from '../error-policy.ts'
 /**
  * One official AppFrame hosts every explicit Session view of its Host.
  *
@@ -10,19 +11,18 @@
 import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { installSharedMountedChatConsumer, resolveMountedChatForPane } from '../mounted-chat-control.ts'
-import { Component, createContext, memo, useContext, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
+import { Component, createContext, lazy, memo, Suspense, useContext, useLayoutEffect, useRef, useSyncExternalStore, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
-import type { ConversationViewsProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
+import type { ConversationContentInputProps, ConversationViewsProps } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { ChatConversationViewNode, ChatNode, ChatSnapshot, ToolCallBlock } from '@deepseek-ai/dsh-client-ui-chat/client'
-import type { PropsRenderFactories, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRenderFactories, PropsRenderSlots, PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { WorkspacePaneNavigation } from '../pane-navigation.ts'
 import { WorkspacePaneProvider } from './pane-context.tsx'
 import { installSharedRightbar } from './shared-rightbar.tsx'
 import { installSourceWindowNavigation } from './source-window-navigation.tsx'
-import { SourceTurnTimeline } from '../turn-timeline-scrubber.tsx'
 import { bindPaneReading } from '../reading-view.ts'
 import { bindRemotePaneReading } from '../remote-reading.ts'
 import { bindSourceReadingCommits, type SourceReadingCommitListener } from '../source-reading-commit.ts'
@@ -30,14 +30,16 @@ import { isSourceSessionId } from '../../remote/protocol.ts'
 import type { RemotePaneSession } from '../remote-reading-session.ts'
 import type { SourcePreparationReference, SourceViewportSession, SourceWindowViewport } from '../source-session-types.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+const SourceTurnTimeline = lazy(async () => ({ default: (await import('../turn-timeline-scrubber.tsx')).SourceTurnTimeline }))
+
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     interface SlotMap {
         'hapi.workspace.session-view': { kind: 'single'; scope: 'session' }
-        'hapi.workspace.shared-rightbar': { kind: 'single'; scope: 'session' }
     }
 }
 
 /** Public payload dependencies can extend beyond a row's ordering anchor. */
+const maxSpanNodes = 4096
 function nodeSourceSpan(value: ChatConversationViewNode, lastSeq: number): [number, number] | undefined {
     const node = value as ChatNode
     // Process controls are placed just before their real event (seq - 0.1).
@@ -59,15 +61,13 @@ function nodeSourceSpan(value: ChatConversationViewNode, lastSeq: number): [numb
         case 'tool-call': {
             const pending: ToolCallBlock[] = [node.data.root]
             let seen = 0
-            while (pending.length) {
-                // A huge nested tool tree stays intact until its dependencies
-                // can be determined without work proportional to the archive.
-                if (++seen > 256) return undefined
+            while (pending.length && seen < maxSpanNodes) {
+                seen++
                 const call = pending.pop()!
                 if ('kind' in call) include(call.seq)
                 else if (!step()) return undefined
-                if (pending.length + call.subCalls.length > 256) return undefined
-                pending.push(...call.subCalls)
+                const count = Math.min(call.subCalls.length, maxSpanNodes - seen - pending.length)
+                for (let index = count - 1; index >= 0; index--) pending.push(call.subCalls[index]!)
             }
             break
         }
@@ -75,7 +75,9 @@ function nodeSourceSpan(value: ChatConversationViewNode, lastSeq: number): [numb
             if (node.data.finalNode) include(node.data.finalNode.seq)
             else if (!step()) return undefined
             break
-        case 'compaction': include(node.data.seq); include(node.data.summaryEventSeq); break
+        case 'compaction':
+            if (!('seq' in node.data)) return undefined
+            include(node.data.seq); include(node.data.summaryEventSeq); break
         case 'manual-compaction':
             include(node.data.command.seq); include(node.data.command.outcome?.sourceEventSeq)
             include(node.data.compaction?.seq); include(node.data.compaction?.summaryEventSeq)
@@ -86,8 +88,8 @@ function nodeSourceSpan(value: ChatConversationViewNode, lastSeq: number): [numb
             if (!step()) return undefined
             break
         case 'model-retry':
-            if (node.data.attempts.length > 256) return undefined
-            for (const attempt of node.data.attempts) include(attempt.seq)
+            for (const attempt of node.data.attempts.slice(0, maxSpanNodes)) include(attempt.seq)
+            include(node.data.attempts.at(-1)?.seq)
             break
         case 'turn-tail': include(node.data.seq); include(node.data.closing?.finalNode.seq); break
         case 'turn-process':
@@ -476,6 +478,7 @@ export interface SessionViewHandle {
 interface ViewLifetime { mounted: boolean; readingRetired?: boolean; stopReadingObservers?: (() => void) | undefined; removed?: (() => void) | undefined }
 
 interface Entry extends SessionViewMount {
+    readonly canonicalReference: SessionReference
     readonly key: number
     readonly lifetime: ViewLifetime
     readonly phase: 'loading' | 'measuring' | 'ready' | 'error'
@@ -492,7 +495,7 @@ interface PreparationEntry {
     readonly onError: () => void
 }
 
-type HostProps = PropsRuntime<'shell.overlay'> & PropsRenderSlots<'hapi.workspace.session-view' | 'hapi.workspace.shared-rightbar'>
+type HostProps = PropsRuntime<'shell.overlay'> & PropsRenderSlots<'hapi.workspace.session-view'>
 type ContentProps = PropsRuntime<'hapi.workspace.session-view'> & PropsRenderFactories
 const PreparationContext = createContext<PreparationEntry | undefined>(undefined)
 
@@ -502,7 +505,7 @@ function PreparationOccurrence({ entry, SessionProvider, renderSlot }:
         entry.lifetime.mounted = true
         return () => { entry.lifetime.mounted = false; entry.lifetime.removed?.() }
     }, [entry.lifetime])
-    return <ViewBoundary onError={entry.onError}>
+    return <ViewBoundary onError={entry.onError} chinese={entry.target.ownerDocument.documentElement.lang.startsWith('zh')}>
         <SessionProvider session={entry.reference}>
             <div data-conversation-scroll="" style={{ width: '100%', height: '100%', overflowY: 'auto' }}>
                 {renderSlot('conversation.session', { view: 'chat' })}
@@ -520,7 +523,7 @@ function ChatViews({ renderSlot, SessionProvider }: ConversationViewsProps): Rea
 }
 
 /** Same public binding and phase inputs as the official embedded child chat. */
-export function SessionContent({ sessionId, useSession, useConversation, useSessions, renderFactorySlot }: ContentProps): ReactNode {
+export function SessionContent({ sessionId, useSession, useConversation, useSessions, renderFactorySlot, onWorkspaceSelected }: ContentProps & Pick<ConversationContentInputProps, 'onWorkspaceSelected'>): ReactNode {
     const activeTargets = useConversation(value => value.activeTargets.size > 0)
     const summaryBlank = useSessions(state => state.byId[sessionId]?.blank)
     const sourceWorkspace = useSessions(state => {
@@ -532,15 +535,14 @@ export function SessionContent({ sessionId, useSession, useConversation, useSess
     const phase = useSession(session => {
         const active = activeTargets || (!session.blank && !session.awaitingFirstTurn) || session.running
         const blank = !active && !session.promptAttempted
-        const parentPending = session.subagent?.address.mode === 'continuable' && session.subagent.parentAvailable === undefined
-        if ((blank && session.openState === 'loading' && summaryBlank !== true) || parentPending) return 'settling'
+        if (blank && session.openState === 'loading' && summaryBlank !== true) return 'settling'
         // A native thread already owns its source cwd. The ordinary empty-session
         // workspace picker cannot establish membership for this remote identity.
         if (sourceWorkspace) return 'active'
         return blank && (session.openState === 'open' || summaryBlank === true) ? 'hero' : 'active'
     })
     return renderFactorySlot('conversation.content', {
-        variant: 'embedded', phase, hero: phase === 'hero',
+        variant: 'embedded', phase, hero: phase === 'hero', onWorkspaceSelected,
     }, { slots: { views: ChatViews } })
 }
 
@@ -549,8 +551,8 @@ function paneLanguage(ctx: Context, target: HTMLElement): string {
 }
 
 function Failure({ error, retry, chinese }: { chinese?: boolean; error: unknown; retry?: (() => void) | undefined }): ReactNode {
-    return <div className="hapi-empty" role="alert"><p>{error instanceof Error ? error.message : String(error)}</p>
-        {retry && <button type="button" onClick={retry}>{chinese ? '重试打开' : 'Retry opening'}</button>}</div>
+    return <div className="hapi-empty" role="alert"><p role="status">{userErrorText(error, chinese ? 'zh' : 'en', '暂时无法打开这个会话，请重试。', 'Could not open this conversation. Try again.')}</p>
+        {retry && <button type="button" data-hapi-trace-retry="" onClick={retry}>{chinese ? '重试' : 'Retry'}</button>}</div>
 }
 
 class ViewBoundary extends Component<{ chinese?: boolean; retry?: (() => void) | undefined; onError?: ((error: unknown) => void) | undefined; children: ReactNode }, { error?: unknown }> {
@@ -569,6 +571,16 @@ function ViewFrame({ entry, children, chinese }: { chinese: boolean; entry: Entr
     useLayoutEffect(() => {
         if (entry.phase === 'ready' && !announced.current) { announced.current = true; entry.onReady?.() }
     }, [entry.phase, entry.onReady])
+    useLayoutEffect(() => {
+        const retry = entry.retryAdmission ?? entry.retryOpen
+        const view = entry.target.ownerDocument.defaultView
+        if (entry.phase !== 'error' || !view || !retry) return
+        const wake = () => {
+            if (view.document.visibilityState !== 'hidden' && view.navigator.onLine !== false) retry()
+        }
+        view.addEventListener('online', wake); view.addEventListener('pageshow', wake)
+        return () => { view.removeEventListener('online', wake); view.removeEventListener('pageshow', wake) }
+    }, [entry.phase, entry.target, entry.retryAdmission, entry.retryOpen])
     const settling = entry.phase === 'loading' || entry.phase === 'measuring'
     return <div data-hapi-session-view={entry.reference.sessionId} data-hapi-session-pane={entry.paneId}
         style={{ display: 'flex', flexDirection: 'column', minHeight: 0, height: '100%', width: '100%', overflow: 'hidden', position: 'relative' }}>
@@ -620,11 +632,10 @@ const SessionOccurrence = memo(function SessionOccurrence({ ctx, entry, candidat
                         visibility: entry.phase === 'ready' ? 'visible' : 'hidden', pointerEvents: entry.phase === 'ready' ? 'auto' : 'none' }}>
                     <SessionProvider session={entry.reference}>
                         {renderSlot('hapi.workspace.session-view', {})}
-                        {renderSlot('hapi.workspace.shared-rightbar', {})}
                     </SessionProvider>
                 </div>}
                 {entry.phase === 'ready' && isSourceSessionId(entry.reference.sessionId) &&
-                    <SourceTurnTimeline ctx={ctx} reference={entry.reference} owner={entry.target}/>}
+                    <Suspense fallback={null}><SourceTurnTimeline ctx={ctx} reference={entry.reference} owner={entry.target}/></Suspense>}
             </ViewFrame>
         </ViewBoundary>
         </PreparationContext.Provider>
@@ -718,11 +729,31 @@ export function installSessionViewHost(ctx: Context, options: { onReadCommit?: S
             name: 'shell.overlay', id: 'hapi.workspace.session-views',
             children: {
                 'hapi.workspace.session-view': { kind: 'single', scope: 'session' },
-                'hapi.workspace.shared-rightbar': { kind: 'single', scope: 'session' },
             },
         }, Host)))
-        disposers.push(ctx.slots.inject('hapi.workspace.session-view', () => ctx.slots.register({ name: 'hapi.workspace.session-view' }, SessionContent)))
-        disposers.push(installSharedRightbar(ctx))
+        disposers.push(ctx.slots.inject('hapi.workspace.session-view', () => {
+            const select: ConversationContentInputProps['onWorkspaceSelected'] = (workspaceId, adopt) => {
+                const navigation = ctx.get('uiWorkspace') as { openWorkspace: ConversationContentInputProps['onWorkspaceSelected'] }
+                return navigation.openWorkspace(workspaceId, adopt)
+            }
+            return ctx.slots.register({ name: 'hapi.workspace.session-view' },
+                (props: ContentProps) => <SessionContent {...props} onWorkspaceSelected={select}/>)
+        }))
+        disposers.push(installSharedRightbar(ctx, sessionId => {
+            const list = [...entries.values()]
+            const matches = (entry: Entry) => !sessionId || entry.reference.sessionId === sessionId || entry.canonicalReference.sessionId === sessionId
+            const focusedMatch = list.find(entry => {
+                const state = entry.navigation.state.getSnapshot()
+                return state.focused && state.visible && matches(entry)
+            })
+            if (focusedMatch) return focusedMatch.navigation
+            if (sessionId) {
+                const visibleMatch = list.find(entry => entry.navigation.state.getSnapshot().visible && matches(entry))
+                return (visibleMatch ?? list.find(matches))?.navigation
+            }
+            const visibleList = list.filter(entry => entry.navigation.state.getSnapshot().visible)
+            return visibleList.length === 1 ? visibleList[0]!.navigation : undefined
+        }))
         disposers.push(installSourceWindowNavigation(ctx))
     } catch (error) { for (const dispose of disposers.reverse()) dispose(); throw error }
     return {
@@ -730,6 +761,7 @@ export function installSessionViewHost(ctx: Context, options: { onReadCommit?: S
             if (disposed) throw new Error('The Host session-view surface is disposed')
             const identity = options.instanceId ?? options.paneId
             if (entries.has(identity)) throw new Error(`Pane ${options.paneId} already has a session view on this Host`)
+            const canonicalReference = options.reference
             if (isSourceSessionId(options.reference.sessionId)) {
                 const reference = (ctx.get('hhpiSessions') ?? ctx.sessions).openReadingView?.(options.reference, identity)
                 if (!reference) throw new Error('This Host has no independent official source reader.')
@@ -745,7 +777,7 @@ export function installSessionViewHost(ctx: Context, options: { onReadCommit?: S
                 readingReferences.set(identity, reference)
                 options = { ...options, reference }
             }
-            let entry: Entry = { ...options, key: ++sequence, lifetime: { mounted: false }, phase: 'loading',
+            let entry: Entry = { ...options, canonicalReference, key: ++sequence, lifetime: { mounted: false }, phase: 'loading',
                 onRenderError: error => fail(error) }
             const preparation = new WindowPreparationCoordinator(options.navigation.state)
             preparations.set(entry.key, preparation)
@@ -812,7 +844,7 @@ export function installSessionViewHost(ctx: Context, options: { onReadCommit?: S
                     const ok = await prepareInitialViewport(options.target, options.reference, entry.navigation, alive, lifetime)
                     if (!live || disposed || lifetime.aborted) return
                     if (!ok) {
-                        const error = new Error(paneLanguage(ctx, options.target).startsWith('zh') ? '无法定位会话的初始阅读位置。' : 'The source conversation could not position its first history viewport.')
+                        const error = new Error(paneLanguage(ctx, options.target).startsWith('zh') ? '无法定位会话的初始阅读位置。' : 'Could not restore the reading position.')
                         // Keep the original editor and reading owner. Only an
                         // explicit user retry starts another admission budget;
                         // source/renderer failures still use the terminal path.

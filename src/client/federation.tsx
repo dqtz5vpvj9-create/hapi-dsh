@@ -1,8 +1,9 @@
+import { SharedResourcePane } from './surface/shared-resource-pane.tsx'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 import type {} from './source-workspace-client.ts'
 import { taggedRemote } from '../client-api.ts'
 import { CatalogRefresh } from './catalog-refresh.ts'
-import { catalogFailureText, noticeText } from './error-policy.ts'
+import { catalogFailureText, classifyClientError, userErrorText } from './error-policy.ts'
 import { sameSourceGeneration, canReuseGenerationSurface, replacementReady, stageGenerationSurface, revealGenerationSurface } from './surface/generation-handoff.ts'
 import { RecentViews } from './surface/recent-views.ts'
 /** Official DSH Client graphs, isolated by Host and editable pane. */
@@ -18,8 +19,8 @@ import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type {} from '@deepseek-ai/dsh-client-ui-workspace/client'
 import { z } from 'zod'
-import { remoteValue, type FederationHost } from '../client-api.ts'
-import { parseSessionResourceId, sessionResourceId, type WorkspaceController, type WorkspaceRenderOptions } from './controller.ts'
+import { remoteValue, type CatalogMachine, type FederationHost } from '../client-api.ts'
+import { sessionResourceId, type WorkspaceController, type WorkspaceRenderOptions } from './controller.ts'
 import { panes, type PaneResource } from './model.ts'
 import { mountPaneNative } from './pane-native.ts'
 import { installPaneMountedChatConsumer } from './mounted-chat-control.ts'
@@ -36,6 +37,8 @@ import { installTurnSharing } from './turn-share.tsx'
 import { installShareReceiver } from './share-receiver.tsx'
 import { installSourceComposerBridge } from './source-composer.tsx'
 import { installSourceConversation, SOURCE_CONVERSATION_SERVICES } from './source-conversation.ts'
+import { installSourceTranscript } from './source-transcript.tsx'
+import { fileAddressFor } from '@deepseek-ai/dsh-util-workspace-path'
 import { createAppTargetNavigation } from './app-target-navigation.ts'
 import { createSourceReadHead } from './source-reading-head.ts'
 import { createSessionSourceExporter } from './source-export-state.ts'
@@ -53,17 +56,18 @@ import { canReleaseHistory } from './surface/history-retention.ts'
 import type { UserQuestionProjectionView } from '@deepseek-ai/dsh-user-questions/types'
 import { resolveOriginalSession } from './source-session-resolver.ts'
 import { createGraphStore, graphStorage, GRAPH_STORE_MODULE } from './runtime-store.ts'
-import { createGraphSlots, GRAPH_SLOTS_MODULE } from './runtime-slots.ts'
+import { graphPlatform } from './runtime-slots.ts'
 import type { WorkspacePaneNavigation } from './pane-navigation.ts'
 import type {} from './native-integration.tsx'
-import { createPaneInputRouter } from './pane-input.ts'
-import { createPaneRetention } from './pane-retention.ts'
-import { isSourceSessionId, parseSourceSessionId } from '../remote/protocol.ts'
+import { createPaneInputRouter, currentDropPaneScope, isDragEventType, resolveDragTargetPane, runWithoutNativeDropScope, type DropPaneScope } from './pane-input.ts'
+import { createPaneStop } from './pane-retention.ts'
+import { parseCanonicalWorkspaceSession } from '../shared/session-resource-id.ts'
+import { isSourceSessionId } from '../remote/protocol.ts'
 import { isPluginEventsRequest, pluginEventsOverWebSocket, SharedPluginEvents } from './plugin-events.ts'
 import { documentPaneTarget } from '../workspace/artifacts.ts'
 import { createWorkspaceUiBridge } from './workspace-ui.ts'
 import { browserValue } from './browser-value.ts'
-import { createGraphModules, graphStyleQueries, graphAssetResolver } from './graph-document.ts'
+import { createGraphHeadFacade, createGraphModules, graphStyleQueries, graphAssetResolver } from './graph-document.ts'
 import { installSessionViewHost, type SessionViewHandle } from './surface/session-view.tsx'
 import { createSessionWarmup } from './surface/session-warmup.ts'
 import { HostOpeningTiming, observePaneOpening } from './surface/pane-opening.ts'
@@ -74,25 +78,40 @@ import { installDeferredPlugins, workspaceDeferredDemand, type DeferredPluginDem
 import { withOpeningHistory } from './session-opening-stream.ts'
 import { sourceInitialNavigation, sourceSessionsContext, sourceSessionsLoader, prepareSourceSession } from './source-sessions-composition.ts'
 
-const PLATFORM_MODULES = [
-    'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis',
-    'zod', '@tanstack/react-virtual',
-    '@deepseek-ai/dsh-client-ui-slots', '@deepseek-ai/dsh-client-ui-primitives', '@deepseek-ai/dsh-client-ui-dockkit',
-] as const
 const MODULES_ID = '@deepseek-ai/dsh-client-modules'
 const bootstrapSchema = z.object({
-    dshVersion: z.literal('0.2.2-rc.1'), graph: z.object({
+    dshVersion: z.literal('0.3.0-rc.2'), hostBuildId: z.string().optional(), graph: z.object({
         rev: z.string(), entries: z.array(z.object({ id: z.string(), url: z.string(), rev: z.string() }).passthrough()),
         batches: z.array(z.object({ phase: z.enum(['bootstrap', 'application']), url: z.string(), rev: z.string(), entries: z.array(z.string()) })),
-        release: z.object({ version: z.literal('0.2.2-rc.1'), commit: z.string().optional() }).optional(),
+        release: z.object({ version: z.literal('0.3.0-rc.2'), commit: z.string().optional() }).optional(),
     }), globals: z.record(z.string(), z.json()),
 })
 type Bootstrap = z.infer<typeof bootstrapSchema>
+const reportedBuildDrift = new Set<string>()
+
+// Upstream @deepseek-ai/dsh-client-ui-sidebar-files calls `void root.close()` on unmount,
+// which aborts in-flight directory reads and rejects `Promise.all([this.reading, ...])` with AbortError.
+if (typeof window !== 'undefined') {
+    window.addEventListener('unhandledrejection', (event) => {
+        const reason = event.reason
+        if (reason && typeof reason === 'object' && (reason as { name?: unknown }).name === 'AbortError'
+            && typeof (reason as { stack?: unknown }).stack === 'string'
+            && (reason as { stack: string }).stack.includes('DirectoryNode.close')) {
+            event.preventDefault()
+        }
+    })
+}
 
 export function hostRequestUrl(basePath: string, input: string, origin: string): string {
-    if (basePath === '/') return new URL(input, `${origin}/`).href
-    if (!basePath.startsWith('/hapi-dsh/machine/') || !basePath.endsWith('/')) throw new Error('Invalid federated Host base path')
     const url = new URL(input, `${origin}/`)
+    // The DSH review tab uses document-relative, authenticated owner routes.
+    // Only native session coordinates belong to the source recorder.
+    if (url.origin === origin && (url.pathname === '/api/changes.summary' || url.pathname === '/api/changes.diff')
+        && isSourceSessionId(url.searchParams.get('sessionId') ?? '')) {
+        url.pathname = url.pathname.replace('/api/', '/api/hhpi/')
+    }
+    if (basePath === '/') return url.href
+    if (!basePath.startsWith('/hapi-dsh/machine/') || !basePath.endsWith('/')) throw new Error('Invalid federated Host base path')
     if (url.origin !== origin) return url.href
     if (url.pathname.startsWith(basePath)) return url.href
     return new URL(`${basePath}${url.pathname.replace(/^\//, '')}${url.search}`, origin).href
@@ -100,15 +119,18 @@ export function hostRequestUrl(basePath: string, input: string, origin: string):
 
 interface KeyboardRegistration { listener: EventListenerOrEventListenerObject; capture: boolean; target: 'window' | 'document' }
 interface GraphRuntime { releasePreparation?(id: SessionId): void; ctx: Context; dispatch(event: KeyboardEvent, capture: boolean): void; revoke(): void; stop(): Promise<void> }
-interface HostRuntime { revoke(): void; stop(): Promise<void> }
+interface HostRuntime { recovered(): void; revoke(): void; stop(): Promise<void> }
 // Shared official primitives deliberately coordinate modal/focus ownership on
 // element.ownerDocument. Their document listeners must receive pane events;
 // only the primary application's later window shortcuts should be excluded.
 const remoteKeyboardEvents = new WeakSet<KeyboardEvent>()
 interface HostResources {
+    lifetime: AbortSignal
     /** Refreshed before every pane boot so a later graph revision is not stale. */
     payload: Bootstrap
-    staticModules: Record<string, unknown>
+    /** Timestamp of the last successful bootstrap fetch, avoiding redundant HTTP round-trips on every file open. */
+    payloadFetchedAt: number
+    staticModules: Awaited<ReturnType<typeof graphPlatform>>
     /** Share immutable bytes, never factories, Contexts, references, or browser globals. */
     artifacts: Map<string, Promise<string>>
     /**
@@ -122,11 +144,11 @@ interface HostResources {
 }
 
 function transport(host: FederationHost, signal: AbortSignal): typeof fetch {
-    const native = window.fetch.bind(window)
     return (input, init) => {
         const mapped = hostRequestUrl(host.basePath, input instanceof Request ? input.url : String(input), window.location.origin)
         const request = input instanceof Request ? new Request(mapped, input) : mapped
-        return native(request, { ...init, signal: AbortSignal.any([signal, ...(init?.signal ? [init.signal] : [])]) })
+        const caller = init?.signal ?? (input instanceof Request ? input.signal : undefined)
+        return window.fetch(request, { ...init, signal: caller ? AbortSignal.any([signal, caller]) : signal })
     }
 }
 
@@ -138,26 +160,44 @@ function immutableBundlePath(host: FederationHost, input: string): string | unde
     return path.startsWith('/plugins/') ? path + url.search : undefined
 }
 function recordLocalGraph(graph: Pick<WebBootGraph, 'entries' | 'batches'>): void { localBundles = new Set([...graph.entries, ...graph.batches].flatMap(row => immutableBundlePath(localHostRef, row.url) ?? [])) }
-function hasLocalBundle(path: string): boolean { const boot = (window as { __DSH_BOOT__?: WebBootGraph }).__DSH_BOOT__; if (!localBundles.size && boot?.entries?.length) recordLocalGraph(boot); return localBundles.has(path) }
+function resolveLocalBundlePath(path: string): string | undefined {
+    const boot = (window as { __DSH_BOOT__?: WebBootGraph }).__DSH_BOOT__
+    if (!localBundles.size && boot?.entries?.length) recordLocalGraph(boot)
+    return localBundles.has(path) ? path : undefined
+}
+let localHostBuildId: string | undefined
 async function readBootstrap(host: FederationHost, signal: AbortSignal): Promise<Bootstrap> {
     const response = await transport(host, signal)('hapi-dsh/bootstrap', { cache: 'no-store' })
     if (!response.ok) throw new Error(`${host.label}: DSH bootstrap returned HTTP ${response.status}`)
     const payload = bootstrapSchema.parse(await response.json())
-    if (host.id === 'local') recordLocalGraph(payload.graph)
-    else if (payload.graph.entries.some(row => row.id === 'hapi-dsh')) throw new Error('A Runner must use the Host-only hapi-dsh-runner bundle')
+    if (host.id === 'local') {
+        localHostBuildId = payload.hostBuildId
+        recordLocalGraph(payload.graph)
+    } else {
+        if (payload.graph.entries.some(row => row.id === 'hapi-dsh')) throw new Error('A Runner must use the Host-only hapi-dsh-runner bundle')
+        if (localHostBuildId && payload.hostBuildId && payload.hostBuildId !== localHostBuildId) {
+            const key = `${host.id}:${payload.hostBuildId}->${localHostBuildId}`
+            if (!reportedBuildDrift.has(key)) {
+                reportedBuildDrift.add(key)
+                if (typeof document !== 'undefined') document.documentElement?.setAttribute('data-federation-build-drift', key)
+                console.warn(`[hapi-dsh] Federated runner ${host.label} (${host.id}) build (${payload.hostBuildId}) differs from Hub (${localHostBuildId})`)
+            }
+        }
+    }
     return payload
 }
 
 async function loadHostResources(root: Context, host: FederationHost, signal: AbortSignal): Promise<HostResources> {
     const payload = await readBootstrap(host, signal)
-    const staticModules = Object.fromEntries(await Promise.all(PLATFORM_MODULES.map(async id => [id, await root.modules.import(id, '', {})])))
-    staticModules[GRAPH_SLOTS_MODULE] = createGraphSlots()
+    const staticModules = await graphPlatform(root)
     const eventsUrl = new URL('/hapi-dsh/plugin-events', window.location.origin)
     eventsUrl.protocol = eventsUrl.protocol === 'https:' ? 'wss:' : 'ws:'
     eventsUrl.searchParams.set('host', host.id)
     const eventsFetch: typeof fetch = (_input, init) => pluginEventsOverWebSocket(eventsUrl, init?.signal)
-    return { payload, staticModules, artifacts: new Map(), compiled: new Map(), events: new SharedPluginEvents(eventsFetch, 'plugins/events', signal) }
+    return { lifetime: signal, payload, payloadFetchedAt: Date.now(), staticModules, artifacts: new Map(), compiled: new Map(), events: new SharedPluginEvents(eventsFetch, 'plugins/events', signal) }
 }
+
+const BOOTSTRAP_FRESH_MS = 120_000
 
 /**
  * Refresh the cached Host bootstrap before binding a new pane. The graph rows a
@@ -166,9 +206,11 @@ async function loadHostResources(root: Context, host: FederationHost, signal: Ab
  * snapshot stays usable when the refresh fails; the pane boot then fails on its
  * own if the Host is genuinely unreachable.
  */
-async function refreshBootstrap(host: FederationHost, resources: HostResources, signal: AbortSignal): Promise<void> {
+async function refreshBootstrap(host: FederationHost, resources: HostResources, signal: AbortSignal, force = false): Promise<void> {
+    if (!force && Date.now() - resources.payloadFetchedAt < BOOTSTRAP_FRESH_MS) return
     try {
         resources.payload = await readBootstrap(host, signal)
+        resources.payloadFetchedAt = Date.now()
     } catch { /* Keep the last known graph; a failing Host surfaces on the pane itself. */ }
 }
 
@@ -185,12 +227,15 @@ async function refreshBootstrap(host: FederationHost, resources: HostResources, 
  * by the longest serial arrival chain. The loader still owns compilation
  * (`resources.compiled` is unchanged and one wrapper per Host URL).
  */
+function browserStorage(): Storage | undefined { try { return window.localStorage } catch { return undefined } }
+
 async function bootGraph(root: Context, host: FederationHost, resources: HostResources, boot: WebBootGraph, surface: HTMLElement, instanceId: string, signal: AbortSignal, navigation?: WorkspacePaneNavigation, pluginEvents = true, projectEvents = false, prefetchBundles = false, sharedHost = false, initialSession?: SessionId, deferredDemand?: DeferredPluginDemand, preparation?: Parameters<typeof prepareSourceSession>[1]): Promise<GraphRuntime> {
     const origin = window.location.origin
     const baseUrl = new URL(host.basePath, origin).href
     const directFetch = transport(host, signal)
     let releaseInitialCatalog = (): void => {}
-    const initialCatalog = initialSession ? new Promise<void>(resolve => { releaseInitialCatalog = resolve }) : undefined
+    const initialTarget = initialSession ?? (sharedHost ? preparation : undefined)
+    const initialCatalog = initialTarget ? new Promise<void>(resolve => { releaseInitialCatalog = resolve }) : undefined
     const initialLifetime = new AbortController()
     const hostFetch: typeof fetch = (input, init) => isPluginEventsRequest(input, init, origin)
         ? (pluginEvents
@@ -205,21 +250,28 @@ async function bootGraph(root: Context, host: FederationHost, resources: HostRes
     const keyboard: KeyboardRegistration[] = []
     const captured = new WeakSet<KeyboardEvent>()
     const bubbled = new WeakSet<KeyboardEvent>()
-    const registrations: Array<{ target: EventTarget; type: string; listener: EventListenerOrEventListenerObject; installed: EventListenerOrEventListenerObject; options?: boolean | AddEventListenerOptions }> = []
+    const registrations: Array<{ target: EventTarget; type: string; listener: EventListenerOrEventListenerObject; installed: EventListenerOrEventListenerObject; options?: boolean | AddEventListenerOptions; dropScope?: DropPaneScope }> = []
+    const isOwnedSharedPane = (pane: HTMLElement | null): boolean =>
+        pane?.dataset.hapiHost === host.id && pane.dataset.hapiGraph === 'shared' && pane.dataset.hapiVisible === 'true'
     const inputSurface = sharedHost ? Object.assign(new EventTarget(), { contains(node: Node | null): boolean {
         if (surface.contains(node)) return true
         const element = node instanceof Element ? node : node?.parentElement
-        const pane = element?.closest<HTMLElement>('[data-hapi-host]')
-        return pane?.dataset.hapiHost === host.id && pane.dataset.hapiGraph === 'shared' && pane.dataset.hapiVisible === 'true'
+        return isOwnedSharedPane(element?.closest<HTMLElement>('[data-hapi-host]') ?? null)
     } }) : surface
     const input = createPaneInputRouter({
         surface: inputSurface, visible: () => navigation?.state.getSnapshot().visible !== false && !surface.hidden,
         activeElement: () => document.activeElement,
+        ...(sharedHost ? {
+            acceptsDrag(event: Event): boolean {
+                const targetPane = resolveDragTargetPane(event, document)
+                return isOwnedSharedPane(targetPane)
+            },
+        } : {}),
         resetDrag() {
             // The original plugin owns the cleanup callback. Invoke only this
-            // graph's global drag-end listeners when its drag leaves the pane.
+            // graph's non-pane-scoped global drag-end listeners when its drag leaves the pane.
             const event = new Event('dragend')
-            for (const entry of [...registrations]) if (entry.target === window && entry.type === 'dragend') {
+            for (const entry of [...registrations]) if (entry.target === window && entry.type === 'dragend' && !entry.dropScope) {
                 if (typeof entry.listener === 'function') entry.listener.call(window, event)
                 else entry.listener.handleEvent(event)
             }
@@ -231,13 +283,16 @@ async function bootGraph(root: Context, host: FederationHost, resources: HostRes
     const addEvent = (eventTarget: Window | Document, targetName: 'window' | 'document', type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions): void => {
         const capture = typeof options === 'boolean' ? options : options?.capture === true
         if (type === 'keydown') { keyboard.push({ listener, capture, target: targetName }); return }
+        const dropScope = sharedHost && ((targetName === 'document' && isDragEventType(type)) || (targetName === 'window' && type === 'dragend'))
+            ? currentDropPaneScope() : undefined
+        if (dropScope && targetName === 'window' && type === 'dragend') dropScope.addDragEnd(listener)
         const installed = targetName === 'document' ? (event: Event): void => {
-            if (!input.accepts(event)) return
+            if (dropScope ? !dropScope.accepts(event) : !input.accepts(event)) return
             if (typeof listener === 'function') listener.call(documentFacade, event)
             else listener.handleEvent(event)
         } : listener
-        eventTarget.addEventListener(type, installed, options)
-        registrations.push({ target: eventTarget, type, listener, installed, ...(options === undefined ? {} : { options }) })
+        runWithoutNativeDropScope(() => eventTarget.addEventListener(type, installed, options))
+        registrations.push({ target: eventTarget, type, listener, installed, ...(options === undefined ? {} : { options }), ...(dropScope ? { dropScope } : {}) })
     }
     const removeEvent = (eventTarget: Window | Document, targetName: 'window' | 'document', type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions): void => {
         const capture = typeof options === 'boolean' ? options : options?.capture === true
@@ -247,19 +302,26 @@ async function bootGraph(root: Context, host: FederationHost, resources: HostRes
             return
         }
         const index = registrations.findIndex(entry => entry.target === eventTarget && entry.type === type && entry.listener === listener)
-        if (index !== -1) { eventTarget.removeEventListener(type, registrations[index]!.installed, options); registrations.splice(index, 1) }
+        if (index !== -1) {
+            const entry = registrations[index]!
+            if (entry.dropScope && targetName === 'window' && type === 'dragend') entry.dropScope.removeDragEnd(listener)
+            runWithoutNativeDropScope(() => eventTarget.removeEventListener(type, entry.installed, options))
+            registrations.splice(index, 1)
+        }
     }
-    const localStorageFacade = graphStorage(window.localStorage, host.id, instanceId)
+    const localStorageFacade = graphStorage(instanceId === 'shared' || instanceId === 'catalog' ? browserStorage() : undefined, host.id, instanceId)
     const stopCheckpoint = navigation?.updates.register(`${host.label} · ${instanceId}`, async () => {
         await new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve())))
         localStorageFacade.checkpoint()
     }, 'verify')
     // Keep browser-owned theme/title writes local. Disposing a remote theme
     // presenter must not retract the main shell's variables or attributes.
-    const styleQueries = graphStyleQueries(document, surface)
+    const { head: headFacade, shadowStyles } = createGraphHeadFacade(document, surface)
+    const styleQueries = graphStyleQueries(document, surface, shadowStyles)
     const documentFacade = new Proxy(document, {
         get(current, property) {
-            if (property === 'body' || property === 'documentElement' || property === 'head') return surface
+            if (property === 'head') return headFacade
+            if (property === 'body' || property === 'documentElement') return surface
             if (property === 'querySelector' || property === 'querySelectorAll') return styleQueries[property]
             if (property === 'title') return host.label
             if (property === 'addEventListener') return (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => addEvent(document, 'document', type, listener, options)
@@ -268,6 +330,16 @@ async function bootGraph(root: Context, host: FederationHost, resources: HostRes
         },
         set(_current, property) { return property === 'title' },
     })
+    // WebIDL rejects DOM proxies. Styles for this graph live in the pane
+    // or its detached duplicate-style fragment, never in the main shell.
+    class GraphMutationObserver extends MutationObserver {
+        override observe(node: Node, options?: MutationObserverInit): void {
+            if (node === headFacade) {
+                super.observe(surface, options)
+                super.observe(shadowStyles, options)
+            } else super.observe(node === documentFacade ? surface : node, options)
+        }
+    }
     const modulesExport = createGraphModules(documentFacade)
     const openedHistories = new Set<string>()
     const socket = (input: string, protocols?: string | string[]): ConnectionWebSocket => {
@@ -288,7 +360,7 @@ async function bootGraph(root: Context, host: FederationHost, resources: HostRes
     }
     const overrides: Record<PropertyKey, unknown> = {
         ...resources.payload.globals, __ModuleLoader__: target, __DSH_BOOT__: boot, __HAPI_DSH_PANE__: true,
-        localStorage: localStorageFacade, fetch: hostFetch, document: documentFacade,
+        localStorage: localStorageFacade, fetch: hostFetch, document: documentFacade, MutationObserver: GraphMutationObserver,
         addEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | AddEventListenerOptions) => addEvent(window, 'window', type, listener, options),
         removeEventListener: (type: string, listener: EventListenerOrEventListenerObject, options?: boolean | EventListenerOptions) => removeEvent(window, 'window', type, listener, options),
     }
@@ -303,15 +375,33 @@ async function bootGraph(root: Context, host: FederationHost, resources: HostRes
     })
     const fetchBundle = async (url: string): Promise<string> => {
         const started = performance.now()
-        const path = host.id !== 'local' && immutableBundlePath(host, url)
-        const local = path && hasLocalBundle(path) ? await window.fetch(origin + path, { signal, redirect: 'error' }).catch(() => null) : null
-        signal.throwIfAborted()
-        const result = local?.ok ? local : await hostFetch(url)
+        const path = host.id !== 'local' ? immutableBundlePath(host, url) : undefined
+        const localPath = path ? resolveLocalBundlePath(path) : undefined
+        const local = localPath ? await window.fetch(origin + localPath, { signal: resources.lifetime, redirect: 'error' }).catch(() => null) : null
+        resources.lifetime.throwIfAborted()
+        const result = local?.ok ? local : await transport(host, resources.lifetime)(url)
         if (!result.ok) throw new Error(`${host.label}: plugin artifact returned HTTP ${result.status}`)
         const source = await result.text()
         recordDiagnostic({ source: 'performance', event: 'pane.opening', method: 'host.bundle.loaded',
             durationMs: performance.now() - started, identity: { hostId: host.id }, outcome: 'ready' })
         return source
+    }
+    let bundleSliceQueue: Promise<void> = Promise.resolve()
+    const yieldMacrotask = (): Promise<void> => typeof MessageChannel !== 'undefined'
+        ? new Promise<void>(resolve => {
+            const channel = new MessageChannel()
+            channel.port1.onmessage = () => resolve()
+            channel.port2.postMessage(null)
+        })
+        : Promise.resolve()
+    const runInBundleSlice = <T,>(work: () => T): Promise<T> => {
+        const next = bundleSliceQueue.then(async () => {
+            await yieldMacrotask()
+            signal.throwIfAborted()
+            return work()
+        })
+        bundleSliceQueue = next.then(() => undefined, () => undefined)
+        return next
     }
     const loadBundle = async (url: string): Promise<void> => {
         const key = new URL(url, baseUrl).href
@@ -325,10 +415,15 @@ async function bootGraph(root: Context, host: FederationHost, resources: HostRes
         signal.throwIfAborted()
         let execute = resources.compiled.get(key)
         if (execute === undefined) {
-            execute = new Function('window', 'globalThis', 'self', 'fetch', 'location', 'localStorage', 'document', `${source}\n//# sourceURL=${key}`) as (...args: unknown[]) => unknown
-            resources.compiled.set(key, execute)
+            execute = await runInBundleSlice(() => {
+                const compiled = new Function('window', 'globalThis', 'self', 'fetch', 'location', 'localStorage', 'document', 'MutationObserver', `${source}\n//# sourceURL=${key}`) as (...args: unknown[]) => unknown
+                resources.compiled.set(key, compiled)
+                return compiled
+            })
         }
-        execute(facade, facade, facade, hostFetch, window.location, localStorageFacade, documentFacade)
+        await runInBundleSlice(() => {
+            execute!(facade, facade, facade, hostFetch, window.location, localStorageFacade, documentFacade, GraphMutationObserver)
+        })
     }
     overrides.__DSH_TRANSPORT__ = { fetch: hostFetch, createWebSocket: socket, streamBaseUrl: baseUrl, loadBundle }
     if (prefetchBundles) {
@@ -347,7 +442,7 @@ async function bootGraph(root: Context, host: FederationHost, resources: HostRes
     // Its unmodified npm source is separately bundled and evaluated against
     // this graph's persistence facade; all plugin consumers get that instance.
     const modules: ClientModuleSystem = target.create({ boot,
-        staticModules: { ...resources.staticModules, [GRAPH_STORE_MODULE]: createGraphStore(localStorageFacade) }, loadBundle, resolveAsset: graphAssetResolver(baseUrl) })
+        staticModules: [...resources.staticModules, { id: GRAPH_STORE_MODULE, factory: () => createGraphStore(localStorageFacade) }], loadBundle, resolveAsset: graphAssetResolver(baseUrl) })
     const ctx = new Context()
     if (root.get('sourceSharing')) ctx.reflect.provide('sourceSharing', root.sourceSharing)
     ctx.reflect.provide('sourceWorkspaceTransport', { hostId: host.id, fetch: hostFetch })
@@ -357,7 +452,7 @@ async function bootGraph(root: Context, host: FederationHost, resources: HostRes
     // An explicit pane already has a session. Bind it as soon as the public
     // navigation service activates, before its catalog restoration chooses a
     // workspace blank and potentially resets that unrelated blank's preset.
-    const initialNavigation = initialSession ? sourceInitialNavigation(ctx, initialSession, signal, releaseInitialCatalog, sourceFacade) : undefined
+    const initialNavigation = initialTarget ? sourceInitialNavigation(ctx, initialTarget, signal, releaseInitialCatalog, sourceFacade) : undefined
     if (navigation) {
         ctx.reflect.provide('hapiWorkspacePane', navigation)
         ctx.reflect.provide('hapiWorkspaceUi', navigation)
@@ -388,8 +483,24 @@ async function bootGraph(root: Context, host: FederationHost, resources: HostRes
     try {
         const OfficialLoader = root.loader.constructor as typeof Loader
         await ctx.plugin(sourceSessionsLoader(OfficialLoader, sourceFacade))
-        ctx.loader.internal = modules as never
+        // Slice plugin import/materialization across macrotasks so cold remote-host boot never fuses into a >150ms freeze
+        const rawImport = modules.import.bind(modules)
+        const slicedModules = Object.assign(Object.create(Object.getPrototypeOf(modules) as object), modules, {
+            import: async (name: string) => {
+                const mod = await rawImport(name)
+                await yieldMacrotask()
+                signal.throwIfAborted()
+                return mod
+            },
+        })
+        ctx.loader.internal = slicedModules as never
         if (sourceFacade && preparation) prepared = prepareSourceSession(ctx, preparation, signal)
+        // RC2 immediate bundles can publish synchronous require() providers for
+        // other entries. Match the official web boot barrier before concurrent
+        // activation. The loader retries failed fetches and audits import errors.
+        await Promise.all(modules.manifest.plugins.filter(row => row.immediately)
+            .map(row => modules.prefetch(row.id).catch(() => undefined)))
+        signal.throwIfAborted()
         await modules.entries.start(ctx.loader, modules.manifest)
         await initialNavigation
         await ctx.loader.await()
@@ -400,12 +511,19 @@ async function bootGraph(root: Context, host: FederationHost, resources: HostRes
         }
         const viewContext = sourceFacade ? await sourceSessionsContext(ctx) : ctx
         if (!viewContext.get('sessions') || !viewContext.get('uiWorkspace') || !viewContext.get('uiRenderer')) throw new Error(`${host.label}: official DSH Client services did not activate`)
+        const initialFullGraph = resources.payload.graph as WebBootGraph
         if (sharedHost) stopDeferred = installDeferredPlugins(ctx, {
             signal,
             async loadGraph(requestSignal) {
-                const payload = await readBootstrap(host, AbortSignal.any([signal, requestSignal]))
-                resources.payload = payload
-                return payload.graph as WebBootGraph
+                try {
+                    const payload = await readBootstrap(host, AbortSignal.any([signal, requestSignal]))
+                    resources.payload = payload
+                    resources.payloadFetchedAt = Date.now()
+                    return payload.graph as WebBootGraph
+                } catch (error) {
+                    if (signal.aborted || requestSignal.aborted) throw error
+                    return initialFullGraph
+                }
             },
             preload: graph => prefetchPaneArtifacts({ entries: graph.batches, baseUrl,
                 artifacts: resources.artifacts, concurrency: 6, load: fetchBundle }),
@@ -441,13 +559,13 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
     // A local shared view uses the already activated primary graph. Fetch the
     // bootstrap only when a compatibility plugin-view graph actually needs it.
     let resourcesPromise: Promise<HostResources> | undefined
-    const resourcesForHost = (): Promise<HostResources> => resourcesPromise ??= loadHostResources(root, host, signal)
+    const resourcesForHost = (): Promise<HostResources> => resourcesPromise ??= loadHostResources(root, host, signal).catch(error => { resourcesPromise = undefined; throw error })
     const catalogSurface = document.createElement('div')
     catalogSurface.hidden = true; catalogSurface.dataset.hapiCatalogHost = host.id
     document.body.append(catalogSurface)
     let catalog: GraphRuntime | undefined
     let sessionViews: ReturnType<typeof installSessionViewHost> | undefined
-    let hostRenderer: ReturnType<typeof createRoot> | undefined
+    let unmountHostRenderer: (() => void) | undefined
     let renderHostRoot: (() => void) | undefined
     let warmup: ReturnType<typeof createSessionWarmup> | undefined
     let unwarmup: (() => void) | undefined
@@ -455,6 +573,9 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
     let warmTimer: ReturnType<typeof setTimeout> | undefined
     let warming = false
     let hostUiScope: ReturnType<Context['inject']> | undefined
+    let hostTranscriptScope: ReturnType<Context['inject']> | undefined
+    let hostSourceScope: ReturnType<Context['inject']> | undefined
+    let hostShortcutScope: ReturnType<Context['inject']> | undefined
     let unprovideHostUi: (() => void) | undefined
     let unhostChrome: (() => void) | undefined
     let uninitialCatalog = (): void => {}
@@ -476,8 +597,8 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
     const foregroundSource = (): SessionId | undefined => {
         const resource = workspace.store.focusedPane().resource
         try {
-            const raw = workspace.pendingStartupSourceId ?? (resource.kind === 'chat' ? parseSessionResourceId(resource.sessionId).sessionId : undefined)
-            if (raw && isSourceSessionId(raw) && parseSourceSessionId(raw).machineId === host.id) return raw as SessionId
+            const raw = workspace.pendingStartupSourceId ?? (resource.kind === 'chat' ? parseCanonicalWorkspaceSession(resource.sessionId).sessionId : undefined)
+            if (raw && parseCanonicalWorkspaceSession(raw).source?.machineId === host.id) return raw as SessionId
         } catch { /* Invalid links retain their existing error. */ }
     }
     // Pane roots outlive their position in the workspace React tree. Moving a
@@ -488,7 +609,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
     interface PaneRuntime {
         sourceId: string; resource: Resource; shared?: boolean; surface: HTMLDivElement
         update(resource: Resource, options: WorkspaceRenderOptions): void
-        activate(): void; park?(): boolean; stop(force?: boolean): Promise<void>
+        activate(): void; recovered?(): void; park?(): boolean; stop(): Promise<void>
         suspend?(): void; isSuspended?(): boolean; ready?(): boolean
         previous?: PaneRuntime | undefined
         cancelHandoff?: (() => void) | undefined
@@ -524,6 +645,57 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
     }
     const recentlyViewed: SessionId[] = []
     const sharedConversation = (resource: Resource): boolean => shared && (resource.kind === 'chat' || resource.kind === 'view' && resource.target.type === 'conversation')
+    const sharedTarget = (resource: Resource) => {
+        if (!shared) return
+        const target = resource.kind === 'document' ? resource.target ?? documentPaneTarget(parseCanonicalWorkspaceSession(resource.sessionId).sessionId,
+            resource.document, { sourceSessionId: resource.sourceSessionId ?? parseCanonicalWorkspaceSession(resource.sessionId).sessionId }) :
+            resource.kind === 'view' ? resource.target : undefined
+        if (target?.type === 'resource' && /^dsh-resource:\/\/(?:file\/session|artifact|hapi-artifact|hhpi-document|hapi-generated-media)\//.test(target.address)) return target
+    }
+    const isSharedResourceView = (resource: Resource) => !!sharedTarget(resource)
+    const paneKind = (resource: Resource) => sharedConversation(resource) ? 'chat' : isSharedResourceView(resource) ? 'resource' : 'isolated'
+    const createSharedResourcePane = (paneId: string, sourceId: string, resource: Resource): PaneRuntime => {
+        const context = catalog?.ctx ?? root
+        const surface = document.createElement('div')
+        surface.className = 'hapi-remote-pane hapi-shared-pane'
+        surface.dataset.hapiGraph = 'shared'; surface.dataset.hapiHost = host.id; surface.dataset.hapiPaneInstance = paneId
+        surface.style.height = '100%'
+        const renderer = createRoot(surface)
+        let retired = false, disposed = false
+        const stop = createPaneStop(() => {
+            retired = true
+            surface.hidden = true
+            surface.dataset.hapiFocused = 'false'
+            surface.dataset.hapiVisible = 'false'
+            parking.append(surface)
+        }, async () => {
+            if (disposed) return
+            disposed = true
+            try { renderer.unmount() } finally { surface.remove(); allPanes.delete(result) }
+        })
+        const result: PaneRuntime = { sourceId, resource, shared: true, surface, activate() {}, update(next, options) {
+            if (retired || disposed) return
+            result.resource = next
+            const visible = options.visible !== false
+            surface.hidden = !visible
+            surface.dataset.hapiFocused = String(Boolean(options.focused))
+            surface.dataset.hapiVisible = String(visible)
+            const target = sharedTarget(next)
+            if (!target) return
+            const line = target.params && typeof target.params === 'object' && 'line' in target.params ? target.params.line : undefined
+            renderer.render(<SharedResourcePane key={target.address} ctx={context} address={target.address} hostId={host.id} sessionId={sourceId}
+                focusConversation={() => focusConversation(next.sessionId)} guard={check => workspace.registerPaneCloseGuard(paneId, check)}
+                line={typeof line === 'number' ? line : undefined} open={(address, line) => workspace.openResource(address, {
+                    sessionId: next.sessionId, beside: 'horizontal', ...(line === undefined ? {} : { params: { line } }),
+                })}/>)
+        }, stop }
+        allPanes.add(result)
+        return result
+    }
+    const isResourceOnlyPane = (resource: Resource): boolean =>
+        resource.kind === 'document' || resource.kind === 'terminal'
+        || (resource.kind === 'view' && resource.target.type !== 'conversation')
+
     const warmRecent = (): void => {
         if (!warming || !warmup) return
         const context = catalog?.ctx ?? root
@@ -617,7 +789,6 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
             locate: target => { if (navigationAllowed()) workspace.locateInPane(paneId, resourceId, target) },
             registerCloseGuard: guard => workspace.registerPaneCloseGuard(paneId, guard),
             registerSourceRouteCheckpoint: checkpoint => workspace.registerSourceRouteCheckpoint(paneId, checkpoint),
-            retainForDraftTransfer: () => retention.retain(),
             focusConversation: target => { if (!navigationAllowed()) throw new Error('The original pane was replaced'); return focusConversation(resourceId, target) },
             openSession: (id, options) => { if (!navigationAllowed()) return; workspace.store.focus(paneId); workspace.openSession(sessionResourceId(host.id, id), options?.beside, options?.target) },
             revealConversation: () => { if (!navigationAllowed()) return; workspace.store.focus(paneId); workspace.updateView(paneId, { type: 'conversation' }, workspace.getSnapshot().catalog.byId[resourceId]?.displayTitle ?? 'Conversation') },
@@ -693,8 +864,8 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                         delete surface.dataset.hapiPaneBooting
                         surface.dataset.hapiPaneBootFailed = 'true'
                         const alert = document.createElement('div'), message = document.createElement('p'), retry = document.createElement('button')
-                        alert.className = 'hapi-empty'; alert.setAttribute('role', 'alert')
-                        message.textContent = noticeText(error, language())
+                        alert.className = 'hapi-empty'; alert.setAttribute('role', 'alert'); message.setAttribute('role', 'status'); retry.dataset.hapiTraceRetry = ''
+                        message.textContent = userErrorText(error, language())
                         retry.type = 'button'; retry.textContent = retryLabel()
                         retry.onclick = () => { alert.remove(); activate() }
                         alert.append(message, retry); surface.replaceChildren(alert)
@@ -716,7 +887,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
             else if (!view) surface.dataset.hapiPaneDeferred = 'true'
             if (!next.visible) scheduleHistoryRelease()
         }
-        const retention = createPaneRetention(() => {
+        const stop = createPaneStop(() => {
             clearHandoff(result)
             opening?.stop()
             retired = true; presentation = { focused: false, visible: false }
@@ -735,7 +906,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                 await ui.dispose()
             } finally { listeners.clear(); surface.remove(); allPanes.delete(result) }
         })
-        const result: PaneRuntime = { sourceId, resource, shared: true, surface, activate, update, stop: retention.stop,
+        const result: PaneRuntime = { sourceId, resource, shared: true, surface, activate, update, stop,
             isSuspended: () => suspended,
             suspend: () => {
                 if (suspended) return
@@ -813,10 +984,9 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
         const navigation: WorkspacePaneNavigation = {
             application: ui.application, readCommits: ui.readCommits, reportUploadFailure: ui.reportUploadFailure,
             paneId, hostId: host.id, preferences: ui.preferences, voice: ui.voice,
-            shareInbox: ui.shareInbox, handoffs: ui.handoffs, sourceFileMutations: ui.sourceFileMutations, updates: ui.updates,
+            shareInbox: ui.shareInbox, sourceFileMutations: ui.sourceFileMutations, updates: ui.updates,
             registerCloseGuard: guard => workspace.registerPaneCloseGuard(paneId, guard),
             registerSourceRouteCheckpoint: checkpoint => workspace.registerSourceRouteCheckpoint(paneId, checkpoint),
-            retainForDraftTransfer: () => retention.retain(),
             focusConversation: target => { if (!navigationAllowed()) throw new Error('The original pane was replaced'); return focusConversation(resourceId, target) },
             openSession: (id, options) => { if (!navigationAllowed()) return; workspace.store.focus(paneId); workspace.openSession(sessionResourceId(host.id, id), options?.beside, options?.target) },
             state: { getSnapshot: () => presentation, subscribe(listener) { presentationListeners.add(listener); return () => { presentationListeners.delete(listener) } } },
@@ -851,11 +1021,13 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                         ...(currentResource.sourceHubId ? { sourceHubId: currentResource.sourceHubId } : {}),
                         ...(currentResource.document.kind === 'file' && currentResource.document.machineId ? { machineId: currentResource.document.machineId } : {}),
                     } : undefined)
-                renderer.render(pane.renderView(reference, { target, ...presentation }))
+                    mount.hidden = false
+                    renderer.render(pane.renderView(reference, { target, ...presentation }))
                 delete surface.dataset.hapiPaneBootFailed
             } catch (error) {
                 surface.dataset.hapiPaneBootFailed = 'true'
-                renderer.render(<div className="hapi-empty" role="alert"><p>{noticeText(error, language())}</p>
+                mount.hidden = false
+                renderer.render(<div className="hapi-empty" role="alert"><p>{userErrorText(error, language())}</p>
                     <button type="button" onClick={draw}>{retryLabel()}</button></div>)
             }
         }
@@ -863,13 +1035,18 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
         const bubble = (event: KeyboardEvent): void => { runtime?.dispatch(event, false) }
         surface.addEventListener('keydown', capture, true)
         surface.addEventListener('keydown', bubble)
-        const release = async (): Promise<void> => {
+        let releasing: Promise<void> | undefined
+        const release = (): Promise<void> => releasing ??= Promise.resolve().then(disposePane).finally(() => { releasing = undefined })
+        let transientBootRetries = 0
+        let retryCleanup: (() => void) | undefined
+        const clearRetry = (): void => { retryCleanup?.(); retryCleanup = undefined }
+        const disposePane = async (): Promise<void> => {
+            clearRetry()
+            lifetime?.abort()
             await ui.stopOwnedVoice().catch(workspace.report)
-            lifetime?.abort(); unsubscribe?.(); unsubscribe = undefined
+            unsubscribe?.(); unsubscribe = undefined
             unshortcut?.(); unshortcut = undefined
             uninitialHistory?.(); uninitialHistory = undefined
-            // Unmount the rendered pane first: its React tree stops issuing
-            // calls before the Context contributions and the graph go away.
             pane?.dispose(); pane = undefined
             try { await nativeDispose?.() } catch (error) { workspace.report(error) }
             nativeDispose = undefined
@@ -882,36 +1059,59 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
             await graph?.stop()
         }
         const start = async (): Promise<void> => {
+            clearRetry()
             const currentGeneration = ++generation
             delete surface.dataset.hapiPaneBootFailed
-            renderer.render(<div className="hapi-loading" role="status">{host.label} · {language().startsWith('zh') ? '正在连接…' : 'Connecting…'}</div>)
+            const resourceOnly = isResourceOnlyPane(currentResource)
+                mount.hidden = false
+                const loadingText = resourceOnly
+                    ? (language().startsWith('zh') ? '正在打开文件…' : 'Opening file…')
+                    : (language().startsWith('zh') ? '正在连接…' : 'Connecting…')
+                renderer.render(<div className="hapi-loading" role="status">{host.label} · {loadingText}</div>)
             const attempt = new AbortController()
             const activeSignal = AbortSignal.any([signal, attempt.signal])
             const fail = (reason: unknown): void => {
                 if (disposed || currentGeneration !== generation || activeSignal.aborted) return
+                const offline = typeof navigator !== 'undefined' && navigator.onLine === false
+                if ((offline || classifyClientError(reason) === 'transient') && transientBootRetries < 5) {
+                    transientBootRetries += 1
+                    const delayMs = 450 * transientBootRetries
+                    let timer: ReturnType<typeof setTimeout> | undefined
+                    const trigger = (): void => {
+                        if (disposed || currentGeneration !== generation || activeSignal.aborted) return
+                        if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+                        clearRetry()
+                        void start()
+                    }
+                    const onOnline = (): void => {
+                        if (timer !== undefined) clearTimeout(timer)
+                        timer = setTimeout(trigger, 250)
+                    }
+                    window.addEventListener('online', onOnline)
+                    if (!offline) timer = setTimeout(trigger, delayMs)
+                    retryCleanup = () => {
+                        if (timer !== undefined) clearTimeout(timer)
+                        window.removeEventListener('online', onOnline)
+                    }
+                    activeSignal.addEventListener('abort', clearRetry, { once: true })
+                    return
+                }
                 surface.dataset.hapiPaneBootFailed = 'true'
-                renderer.render(<div className="hapi-empty" role="alert"><p>{noticeText(reason, language())}</p><button type="button" onClick={() => { if (boot.begin()) { surface.dataset.hapiPaneBooting = 'true'; void start() } }}>{retryLabel()}</button></div>)
+                mount.hidden = false
+                renderer.render(<div className="hapi-empty" role="alert"><p role="status">{userErrorText(reason, language())}</p><button type="button" onClick={() => { transientBootRetries = 0; if (boot.begin()) { surface.dataset.hapiPaneBooting = 'true'; void start() } }}>{retryLabel()}</button></div>)
             }
             try {
                 await release()
                 if (disposed || currentGeneration !== generation) return
                 lifetime = attempt
                 const resources = await resourcesForHost()
-                // Refresh the cached Host snapshot first: the rows a pane boots come
-                // from it, so a pane opened after a Host graph revision must not boot
-                // the stale revision fetched when the page started.
                 await refreshBootstrap(host, resources, activeSignal)
                 if (disposed || currentGeneration !== generation || activeSignal.aborted) return
-                // A pane boots the Host's chat-surface subset: chrome-only rows and
-                // this plugin's own bundle are excluded, and the shared plugin-event
-                // stream is projected onto the same subset (graph syncs rewritten,
-                // rebuilds of excluded rows dropped).
                 const graph = await bootGraph(root, host, resources, PANE_GRAPH_POLICY.transform(resources.payload.graph as WebBootGraph), surface, paneId, activeSignal, navigation, true, true, true, false, sourceId as SessionId)
                 if (disposed || currentGeneration !== generation || activeSignal.aborted) { await graph.stop(); return }
+                transientBootRetries = 0
                 runtime = graph
                 try { performance.mark(`hapi-dsh:pane:boot:${host.id}`) } catch { /* diagnostics are optional */ }
-                // Window-level chrome is owned once by the primary graph. Empty
-                // shadows remove the official sidebar and leading seats from the pane.
                 chromeDispose = installPaneChrome(graph.ctx)
                 if (shared) {
                     const navigationOwner = catalog?.ctx ?? root
@@ -925,11 +1125,6 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                     if (disposed || currentGeneration !== generation || activeSignal.aborted) { await disposeEntryNavigation(); return }
                     entryNavigationDispose = disposeEntryNavigation
                 }
-                // The pane graph excludes this plugin's own client bundle: the root
-                // graph installs the pane-only HAPI surfaces on this Context, so the
-                // ~4 MB bundle is evaluated once per page, not once per pane. The
-                // installer is generation-checked: a pane closed during the awaited
-                // install disposes it immediately instead of leaking it.
                 try { performance.mark(`hapi-dsh:pane:native-check:${host.id}:${graph.ctx.get('hapiPaneNative') ? 'has' : 'none'}`) } catch { /* diagnostics are optional */ }
                 if (Boolean(graph.ctx.get('hhpiSessions') && graph.ctx.get('sourceFiles')) && !graph.ctx.get('hapiPaneNative')) {
                     try { performance.mark('hapi-dsh:pane:native-install') } catch { /* diagnostics are optional */ }
@@ -937,17 +1132,25 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                     if (disposed || currentGeneration !== generation || activeSignal.aborted) { await disposeNative(); return }
                     nativeDispose = disposeNative
                 }
-                // Native installation owns its reader and readLatest callback.
-                // Plain remote DSH graphs need only the generic reader bridge.
                 if (!graph.ctx.get('mountedChatConsumer')) {
                     try { performance.mark('hapi-dsh:pane:consumer-install') } catch { /* diagnostics are optional */ }
                     paneChatDispose = installPaneMountedChatConsumer(graph.ctx, surface)
                 }
-                // Every official hook and SessionProvider is bound to this
-                // graph's own reference, never the Host catalog reference.
-                // Activation only starts the catalog poll. Its first response
-                // can still be in flight even when the Host's separate catalog
-                // graph already lists this session.
+                const integration = graph.ctx.get('hapiPaneNative')
+                if (!integration) {
+                    voiceScope = graph.ctx.inject(['slots', 'locale', 'sessions', 'uiSession', 'uiConversation', 'conversation', 'sidebarRight', 'hapiWorkspaceUi'],
+                        owner => {
+                            const disposers = [installSourceVoice(owner, owner.locale.getSnapshot().active), installTurnSharing(owner), installShareReceiver(owner), installSourceAppearance(owner), installSourceTerminalActions(owner)]
+                            return () => { for (const dispose of disposers.reverse()) dispose() }
+                        })
+                    await voiceScope
+                    if (disposed || currentGeneration !== generation || activeSignal.aborted) return
+                }
+                pane = installRemotePane(graph.ctx, { workspace, hostLabel: host.label, toolsTarget,
+                    ...(integration ? { localeInstalled: true } : {}),
+                    navigated: (target, title) => workspace.updateView(paneId, target, title), keyboard: {
+                    capture: event => graph.dispatch(event, true), bubble: event => graph.dispatch(event, false),
+                } })
                 const hhpi = graph.ctx.get('hhpiSessions')
                 await waitForCatalogSession(graph.ctx.sessions, sourceId as SessionId, activeSignal,
                     hhpi ? { resolveSession: (id, signal) => hhpi.resolveSession(id, signal) } : {})
@@ -959,24 +1162,6 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                 void reference.ready.catch(() => {})
                 const shortcuts = graph.ctx.get('shortcuts')
                 if (shortcuts) unshortcut = installNewSessionShortcut(shortcuts, workspace.requestNewSession)
-                const integration = graph.ctx.get('hapiPaneNative')
-                // An ordinary remote DSH Host need not install HAPI's source
-                // plugin. The shared Hub supplies voice credentials/transport,
-                // while the voice tool owner uses this graph's own binding.
-                if (!integration) {
-                    voiceScope = graph.ctx.inject(['slots', 'locale', 'sessions', 'uiSession', 'uiConversation', 'conversation', 'sidebarRight', 'hapiWorkspaceUi'],
-                        owner => {
-                            const disposers = [installSourceVoice(owner, owner.locale.getSnapshot().active), installTurnSharing(owner), installShareReceiver(owner), installSourceAppearance(owner), installSourceTerminalActions(owner)]
-                            return () => { for (const dispose of disposers.reverse()) dispose() }
-                        })
-                    await voiceScope
-                    if (disposed || currentGeneration !== generation || activeSignal.aborted) return
-                }
-                pane = installRemotePane(graph.ctx, { hostLabel: host.label, toolsTarget,
-                    ...(integration ? { localeInstalled: true } : {}),
-                    navigated: (target, title) => workspace.updateView(paneId, target, title), keyboard: {
-                    capture: event => graph.dispatch(event, true), bubble: event => graph.dispatch(event, false),
-                } })
                 let currentMain = sourceId
                 unsubscribe = graph.ctx.sessions.list.subscribe(() => {
                     const candidates = Object.values(graph.ctx.sessions.list.getSnapshot().byId).filter(row => (row.retainedBy.mainView ?? 0) > 0)
@@ -987,8 +1172,12 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                     workspace.openSession(sessionResourceId(host.id, next))
                 })
                 draw()
-                await reference.ready
-                if (disposed || currentGeneration !== generation || activeSignal.aborted) return
+                // Resource/file panes render their own document/tree via workspaceFiles/sourceFiles
+                // and do not need to stall boot readiness on downloading the full chat transcript.
+                if (!resourceOnly) {
+                    await reference.ready
+                    if (disposed || currentGeneration !== generation || activeSignal.aborted) return
+                }
                 boot.succeed()
                 delete surface.dataset.hapiPaneBooting
                 surface.dataset.hapiPaneBooted = 'true'
@@ -1011,6 +1200,15 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
          */
         const activate = (): void => {
             if (disposed || retired || surface.dataset.hapiPaneBootFailed === 'true' || boot.phase() !== 'deferred') return
+            // Start the requested Files view on its first visible commit. Background
+            // restoration can already occupy both queue slots with slow Hosts.
+            if (presentation.focused && currentResource.kind === 'view' && currentResource.target.type === 'tab'
+                && currentResource.target.kind === 'files' && boot.begin()) {
+                delete surface.dataset.hapiPaneDeferred
+                surface.dataset.hapiPaneBooting = 'true'
+                void start()
+                return
+            }
             resourceBoots.add(paneId, async () => {
                 if (disposed || retired || !presentation.visible || !boot.begin()) return
                 delete surface.dataset.hapiPaneDeferred
@@ -1018,7 +1216,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                 await start()
             })
         }
-        const retention = createPaneRetention(() => {
+        const stop = createPaneStop(() => {
             retired = true; resourceBoots.remove(paneId)
             surface.hidden = true; surface.dataset.hapiFocused = 'false'; surface.dataset.hapiVisible = 'false'
             presentation = { focused: false, visible: false }
@@ -1037,7 +1235,13 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
             try { await release(); await ui.dispose().catch(workspace.report) }
             finally { allPanes.delete(result) }
         })
-        const result: PaneRuntime = { sourceId, resource, surface, activate, update(resource, options) {
+        const result: PaneRuntime = { sourceId, resource, surface, activate, recovered() {
+            if (disposed || retired || surface.dataset.hapiPaneBootFailed !== 'true') return
+            delete surface.dataset.hapiPaneBootFailed
+            if (!presentation.visible) return
+            if (boot.phase() === 'booted') draw()
+            else activate()
+        }, update(resource, options) {
             if (retired) return
             currentResource = resource
             const nextMenuTarget = options.toolsTarget ?? null
@@ -1053,7 +1257,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
             if (shouldBootPane(options, boot.phase() === 'booted')) activate()
             else resourceBoots.remove(paneId)
             if (boot.phase() === 'booted' && surface.dataset.hapiPaneBootFailed !== 'true') draw()
-        }, stop: retention.stop }
+        }, stop }
         allPanes.add(result)
         if (shouldBootPane(initial, false)) activate()
         return result
@@ -1064,7 +1268,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
     }
     const getPane = (paneId: string, sourceId: string, resource: Resource, options: WorkspaceRenderOptions): PaneRuntime => {
         const current = activePanes.get(paneId)
-        if (current?.sourceId === sourceId && Boolean(current.shared) === sharedConversation(resource)) {
+        if (current?.sourceId === sourceId && paneKind(current.resource) === paneKind(resource)) {
             if (!canReuseGenerationSurface(sessionResourceId(host.id, current.sourceId), resource.sessionId, current.isSuspended?.() === true)) {
                 activePanes.delete(paneId); clearHandoff(current)
                 void current.stop().catch(workspace.report)
@@ -1084,8 +1288,8 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
             } else parkPane(paneId, current)
         }
         const cached = sharedConversation(resource) ? recentViews.take(paneId, sourceId) : undefined
-        const next = cached ?? (sharedConversation(resource) ? createSessionPane(paneId, sourceId, resource, options) : createPane(paneId, sourceId, resource, options))
-        if (cached) cached.update(resource, options)
+        const next = cached ?? (sharedConversation(resource) ? createSessionPane(paneId, sourceId, resource, options) : isSharedResourceView(resource) ? createSharedResourcePane(paneId, sourceId, resource) : createPane(paneId, sourceId, resource, options))
+        if (cached || isSharedResourceView(resource)) next.update(resource, options)
         if (replace) next.previous = predecessor
         activePanes.set(paneId, next)
         return next
@@ -1095,7 +1299,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
         for (const window of workspace.store.getSnapshot().windows) for (const pane of panes(window.root)) {
             if (pane.resource.kind === 'empty') continue
             try {
-                const source = parseSessionResourceId(pane.resource.sessionId)
+                const source = parseCanonicalWorkspaceSession(pane.resource.sessionId)
                 if (source.hostId === host.id) desired.set(pane.id, pane.resource)
             } catch { /* The controller presents malformed saved addresses. */ }
         }
@@ -1130,30 +1334,37 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
                 // current-session composer must not duplicate a portal editor.
                 const unmain = context.slots.inject('main', () => context.slots.register({ name: 'main', key: 'conversation', priority: -100 }, () => null))
                 unhostChrome = () => { unmain(); unchrome() }
-                const sourceConversation = Boolean(context.get('hhpiSessions') && context.get('sourceFiles'))
-                hostUiScope = context.inject(['slots', 'locale', 'sessions', 'uiSession', 'uiConversation', 'conversation', 'sidebarRight', 'hapiWorkspaceUi',
-                    ...(sourceConversation ? SOURCE_CONVERSATION_SERVICES : ['shortcuts'] as const)], owner => {
-                    const disposers = [owner.locale.register('hapiWorkspace', { en, zh }), installNewSessionShortcut(owner.shortcuts, workspace.requestNewSession)]
-                    if (sourceConversation) {
-                        const composer = installSourceComposerBridge(owner)
-                        disposers.push(() => composer.dispose())
-                        disposers.push(installNativeComposerAdmission(owner.sessions, owner.conversation.blocks, {
-                            t: owner.locale.bind('hapiWorkspace'), subscribe: listener => owner.locale.subscribe(listener),
-                        }))
-                        disposers.push(installSourceConversation(owner, composer, sourceNavigation))
-                    } else {
+                // Mount transcript file:// -> clickable file-chip normalization immediately on core
+                // slots+locale without blocking on secondary services (shortcuts, sidebarRightTabs, etc.).
+                hostTranscriptScope = context.inject(['slots', 'locale', 'uiConversation'], owner => installSourceTranscript(owner, owner.get('sourceFiles')))
+                hostShortcutScope = context.inject(['shortcuts'], owner => installNewSessionShortcut(owner.shortcuts, workspace.requestNewSession))
+                hostUiScope = context.inject(['slots', 'locale', 'sessions', 'uiSession', 'uiConversation', 'conversation', 'sidebarRight', 'hapiWorkspaceUi'], owner => {
+                    const disposers = [owner.locale.register('hapiWorkspace', { en, zh })]
+                    if (!owner.get('hhpiSessions') || !owner.get('sourceFiles')) {
                         disposers.push(installTurnSharing(owner), installShareReceiver(owner))
                     }
                     disposers.push(installSourceVoice(owner, owner.locale.getSnapshot().active), installSourceAppearance(owner), installSourceTerminalActions(owner))
                     return () => { for (const dispose of disposers.reverse()) dispose() }
                 })
+                hostSourceScope = context.inject(['slots', 'locale', 'sessions', 'uiSession', 'uiConversation', 'conversation', 'sidebarRight', 'hapiWorkspaceUi', ...SOURCE_CONVERSATION_SERVICES], owner => {
+                    const composer = installSourceComposerBridge(owner)
+                    const disposers: Array<() => void> = [
+                        () => composer.dispose(),
+                        installNativeComposerAdmission(owner.sessions, owner.conversation.blocks, {
+                            t: owner.locale.bind('hapiWorkspace'), subscribe: listener => owner.locale.subscribe(listener),
+                        }),
+                        installSourceConversation(owner, composer, sourceNavigation, { skipTranscript: true }),
+                    ]
+                    return () => { for (const dispose of disposers.reverse()) dispose() }
+                })
                 await hostUiScope
                 timing.mark('ui')
                 renderHostRoot = () => {
-                    if (hostRenderer) return
+                    if (unmountHostRenderer) return
                     const mount = document.createElement('div'); mount.hidden = true; catalogSurface.append(mount)
-                    hostRenderer = createRoot(mount)
-                    hostRenderer.render(context.slots.renderSlot('root', {}))
+                    // The RC2 renderer supplies document-scoped portal and
+                    // viewport hooks to all slots, including the remote composer.
+                    unmountHostRenderer = context.uiRenderer.mount(mount)
                 }
             }
         }
@@ -1161,7 +1372,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
             const mount = useRef<HTMLDivElement>(null)
             const latestOptions = useRef(options); latestOptions.current = options
             const paneId = options.paneId
-            const sharedView = sharedConversation(resource)
+            const sharedView = paneKind(resource)
             useLayoutEffect(() => {
                 const target = mount.current!
                 const view = getPane(paneId, sourceId, resource, options)
@@ -1205,8 +1416,28 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
             useLayoutEffect(() => { activePanes.get(paneId)?.update(resource, options) }, [paneId, resource, options.focused, options.visible, options.toolsTarget])
             return <div ref={mount} className="hapi-remote-mount" style={{ position: 'relative', minHeight: 0, height: '100%', width: '100%' }}/>
         }
+        const openFile = (sessionId: SessionId, path: string, line?: number): void => {
+            const ownerCtx = catalog?.ctx ?? root
+            const resourceId = sessionResourceId(host.id, sessionId)
+            const opts = { sessionId: resourceId, beside: 'horizontal' as const, ...(line === undefined ? {} : { params: { line } }) }
+            const openWithRoot = (rootDir: string): void => {
+                workspace.openResource(fileAddressFor(sessionId, rootDir, path), opts)
+            }
+            const row = ownerCtx.sessions.list.getSnapshot().byId[sessionId]
+            const isAbsolutePath = path.startsWith('/') || /^[a-z]:[\\/]/iu.test(path) || path.startsWith('\\\\')
+            const fallbackRoot = row?.cwd ?? (path.includes('\\') || /^[a-z]:/iu.test(path) ? path.slice(0, 3) : '/')
+            const sourceFiles = ownerCtx.get('sourceFiles')
+            if (isSourceSessionId(sessionId) && sourceFiles && !isAbsolutePath && !row?.cwd) {
+                void sourceFiles.resolve(sessionId, signal).then(
+                    resolved => { if (!signal.aborted) openWithRoot(resolved.owner.binding.root) },
+                    () => { if (!signal.aborted) openWithRoot(fallbackRoot) },
+                )
+                return
+            }
+            openWithRoot(fallbackRoot)
+        }
         const renderPane: NonNullable<import('./controller.ts').WorkspaceHost['renderPane']> = (reference, resource, options) => <RemoteSession sourceId={reference.sessionId} resource={resource} options={options}/>
-        removeHost = host.id === 'local' ? workspace.bindRenderer('local', renderPane, shared ? warmSession : undefined) : workspace.addHost({
+        removeHost = host.id === 'local' ? workspace.bindRenderer('local', renderPane, shared ? warmSession : undefined, openFile) : workspace.addHost({
             sourceExporter: createSessionSourceExporter(catalog!.ctx.sessions, host.id, () => !signal.aborted, catalog!.ctx.remote.session, catalog!.ctx.get('hhpiSessions')?.api),
             readHead: createSourceReadHead(host.id, catalog!.ctx.remote.session, catalog!.ctx.get('hhpiSessions')?.api),
             id: host.id, label: host.label, sessions: catalog!.ctx.sessions, navigation: catalog!.ctx.uiWorkspace, workspaces: catalog!.ctx.workspaces, workspaceState: catalog!.ctx.workspaces.list,
@@ -1216,6 +1447,7 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
             resumeContext: (request, signal) => catalog!.ctx.remote.sourceNavigation.resumeContext(request, signal),
             sourceDirectories: (request, signal) => catalog!.ctx.remote.sourceWorkspace.directories(request, signal),
             renderPane, renderConversation: (reference, options) => <RemoteSession sourceId={reference.sessionId} resource={{ kind: 'chat', sessionId: sessionResourceId(host.id, reference.sessionId) }} options={options ?? { paneId: reference.sessionId, focused: true }}/>,
+            openFile,
             ...(shared ? { warmSession } : {}),
         })
         unsubscribeLayout = workspace.store.subscribe(reconcilePanes)
@@ -1230,25 +1462,26 @@ async function bootHost(root: Context, workspace: WorkspaceController, host: Fed
         uninitialCatalog = list.subscribe(catalogReady)
         catalogReady()
         let stopped = false
-        return { revoke() {
+        return { recovered() { for (const pane of activePanes.values()) pane.recovered?.() }, revoke() {
             // A remote Host without a completed catalog never owns the local
             // primary graph's cache. Its bootstrap cleanup uses its own facade.
             if (host.id === 'local') root.get('hhpiSessions')?.revokeStorage()
             else catalog?.revoke()
         }, async stop() {
             if (stopped) return
-            stopped = true; resourceBoots.dispose(); unresourceBoots(); resourceActivity.dispose(); unsubscribeLayout?.(); uninitialCatalog(); removeHost?.()
-            await Promise.allSettled([...allPanes].map(graph => graph.stop(true)))
+            stopped = true
+            resourceBoots.dispose(); unresourceBoots(); resourceActivity.dispose(); unsubscribeLayout?.(); uninitialCatalog(); removeHost?.()
+            await Promise.allSettled([...allPanes].map(graph => graph.stop()))
             activePanes.clear()
-            cancelWarmStart(); unwarmup?.(); warmup?.dispose(); sessionViews?.dispose(); hostRenderer?.unmount(); await hostUiScope?.dispose(); unhostChrome?.(); unprovideHostUi?.()
+            cancelWarmStart(); unwarmup?.(); warmup?.dispose(); sessionViews?.dispose(); unmountHostRenderer?.(); await Promise.allSettled([hostSourceScope?.dispose(), hostUiScope?.dispose(), hostShortcutScope?.dispose(), hostTranscriptScope?.dispose()]); unhostChrome?.(); unprovideHostUi?.()
             await catalog?.stop(); catalogSurface.remove(); parking.remove()
         } }
     } catch (error) {
         timing.mark('failed')
         resourceBoots.dispose(); unresourceBoots(); resourceActivity.dispose()
         unsubscribeLayout?.(); uninitialCatalog(); removeHost?.()
-        await Promise.allSettled([...allPanes].map(graph => graph.stop(true)))
-        cancelWarmStart(); unwarmup?.(); warmup?.dispose(); sessionViews?.dispose(); hostRenderer?.unmount(); await hostUiScope?.dispose(); unhostChrome?.(); unprovideHostUi?.()
+        await Promise.allSettled([...allPanes].map(graph => graph.stop()))
+        cancelWarmStart(); unwarmup?.(); warmup?.dispose(); sessionViews?.dispose(); unmountHostRenderer?.(); await Promise.allSettled([hostSourceScope?.dispose(), hostUiScope?.dispose(), hostShortcutScope?.dispose(), hostTranscriptScope?.dispose()]); unhostChrome?.(); unprovideHostUi?.()
         await catalog?.stop(); catalogSurface.remove(); parking.remove(); throw error
     }
 }
@@ -1265,7 +1498,7 @@ export function installFederation(ctx: Context, workspace: WorkspaceController, 
         if (workspace.pendingDirectoryMachineId && pairedHosts.some(host => host.id === workspace.pendingDirectoryMachineId && host.online)) return workspace.pendingDirectoryMachineId
         if (workspace.pendingStartupSourceId) return preferredSourceBootHost({ hostId: 'local', sessionId: workspace.pendingStartupSourceId }, pairedHosts)
         const resource = workspace.store.focusedPane().resource
-        try { return resource.kind === 'empty' ? undefined : preferredSourceBootHost(parseSessionResourceId(resource.sessionId), pairedHosts) }
+        try { return resource.kind === 'empty' ? undefined : preferredSourceBootHost(parseCanonicalWorkspaceSession(resource.sessionId), pairedHosts) }
         catch { return undefined }
     }, () => {
         const pane = workspace.store.focusedPane()
@@ -1278,7 +1511,7 @@ export function installFederation(ctx: Context, workspace: WorkspaceController, 
         const opening = surface?.getAttribute('data-hapi-pane-opening')
         const pending = opening ? opening === 'loading' || opening === 'painting' : !surface?.hasAttribute('data-hapi-pane-booted')
         return (surface?.getAttribute('data-hapi-pane-boot-failed') !== 'true' && pending) || activity.busy()
-    })
+    }, 1200)
     const unprioritize = workspace.subscribe(boots.prioritize)
     const hosts = new FederationHosts({
         enqueue: (id, start) => boots.add(id, start),
@@ -1291,7 +1524,7 @@ export function installFederation(ctx: Context, workspace: WorkspaceController, 
         revoked: host => {
             // Shared and legacy catalog graphs are the only source providers;
             // plugin preferences/drafts and other Hosts retain their namespaces.
-            for (const graph of ['shared', 'catalog']) clearSourceStorage(graphStorage(window.localStorage, host.id, graph))
+            for (const graph of ['shared', 'catalog']) clearSourceStorage(graphStorage(browserStorage(), host.id, graph))
         },
     })
     const containShortcuts = (event: KeyboardEvent): void => {
@@ -1313,13 +1546,29 @@ export function installFederation(ctx: Context, workspace: WorkspaceController, 
         accept: async catalog => {
             pairedHosts = catalog.hosts
             workspace.setHostDiscovery(catalog.hosts)
+            const machines: CatalogMachine[] = []
+            const seen = new Set<string>()
+            if (!catalog.hosts.some(host => host.id === 'local')) {
+                machines.push({ id: 'local', label: localHostRef.label, online: catalog.connected !== false })
+                seen.add('local')
+            }
+            for (const host of catalog.hosts) {
+                if (seen.has(host.id)) continue
+                seen.add(host.id)
+                machines.push({ id: host.id, label: host.label || host.id, online: host.online })
+            }
+            workspace.setMachines(machines)
             await hosts.reconcile(catalog.hosts, catalog.hostsComplete === true)
         },
         failed: error => workspace.catalogDiscoveryFailed(catalogFailureText(error, document.documentElement.lang)),
     })
     const unrefresh = workspace.installCatalogRefresh(catalogRefresh.refresh)
     void catalogRefresh.refresh()
-    const timer = setInterval(() => { void catalogRefresh.refresh() }, 10_000)
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) return
+      void catalogRefresh.refresh()
+    }, 10_000)
     return async () => {
         lifetime.abort(); catalogRefresh.dispose(); unrefresh(); clearInterval(timer); unprioritize(); boots.dispose(); activity.dispose()
         unresolveSource()

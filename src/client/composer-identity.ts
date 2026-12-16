@@ -14,7 +14,7 @@ export function useComposerIdentity(ctx: Context, sessionId: string, application
   const account = useSyncExternalStore(application?.subscribe ?? emptySubscribe, application?.getSnapshot ?? absent)
   const authority = isSourceSessionId(sessionId) ? ctx.get('hhpiSessions') : undefined
   const catalog = useSyncExternalStore(authority?.list.subscribe ?? emptySubscribe, authority?.list.getSnapshot ?? absent)
-  const previous = useRef<{ authority: typeof authority; sessionId: string; access: CapturedWorkspaceAccess }>()
+  const previous = useRef<{ authority: typeof authority; sessionId: string; access: CapturedWorkspaceAccess } | undefined>(undefined)
   const source = useMemo(() => {
     if (!isSourceSessionId(sessionId) || !authority) return undefined
     const cached = previous.current

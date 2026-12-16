@@ -161,49 +161,47 @@ export function paneOpenState(context: PaneOpenContext): PaneOpenState {
             message: context.label
                 ? `The workspace for ${context.label} is not connected right now.`
                 : 'The machine that owns this pane is not connected right now.',
-            nextStep: 'This pane reopens automatically when the machine reconnects; check the Runner connection before retrying.',
+            nextStep: 'This pane reopens automatically when the machine reconnects.',
         }, detail)
     }
     if (!context.hostOnline) {
         return paneOpen('host-offline', { transient: true, retryable: true,
             message: context.label
-                ? `${context.label} is offline, so this pane cannot attach its conversation.`
-                : 'The machine that owns this pane is offline, so the conversation cannot attach yet.',
-            nextStep: 'Reconnect the machine; the pane reopens automatically once the Host is reachable.',
+                ? `${context.label} is offline.`
+                : 'The machine for this conversation is offline.',
+            nextStep: 'The pane reopens automatically once the machine reconnects.',
         }, detail)
     }
     if (sourceHosted && context.sourcePhase === 'unavailable') {
         const machine = context.machineLabel ? ` (${context.machineLabel})` : ''
         return paneOpen('source-offline', { transient: true, retryable: true,
-            message: `The original HAPI Hub${machine} is unreachable, so the source session behind this pane cannot be resolved.`,
-            nextStep: 'No execution is interrupted by this view. Restore the Hub/Runner connection and the pane reopens by itself.',
+            message: `The machine for this conversation${machine} is unreachable.`,
+            nextStep: 'The pane reopens automatically when the machine reconnects.',
         }, detail)
     }
     if (context.localPhase === 'pending' || (sourceHosted && context.sourcePhase === 'pending') || !context.settled) {
         return paneOpen('catalog-loading', { transient: true, retryable: true,
-            message: 'The Host is still loading its conversation catalog. Existing HAPI sessions attach in the background and can take a while on a large catalog.',
+            message: 'Loading the conversation list…',
             nextStep: 'This pane opens automatically as soon as its session is listed.',
         }, detail)
     }
     if (context.sourceLifecycle === 'archived' || context.archived) {
         return paneOpen(sourceHosted ? 'source-archived' : 'session-archived', { transient: false, retryable: true,
-            message: sourceHosted
-                ? 'The original HAPI session is archived, so it is not attached to the workspace.'
-                : 'This conversation is archived, so it is not listed by its Host.',
+            message: 'This conversation is archived.',
             nextStep: 'Restore the conversation (unarchive), then retry this pane or open it from the sidebar.',
         }, detail)
     }
     if (sourceHosted) {
         const changedHub = Boolean(context.savedHubId && context.currentHubId && context.savedHubId !== context.currentHubId)
-        const hubNote = changedHub ? ' It was saved against a different HAPI Hub identity than the one this Host serves now.' : ''
         return paneOpen(changedHub ? 'source-hub-changed' : 'source-not-found',
             { transient: false, retryable: true,
-                message: `The original HAPI session is no longer listed by its Hub after the catalog finished loading. It may have been deleted or archived.${hubNote}`,
-                nextStep: 'Open the conversation again from the unified sidebar to rebind this pane; if the Hub no longer lists it, close the pane.',
+                message: changedHub ? 'The conversation location has changed. Reopen it from the sidebar.'
+                    : 'This conversation is no longer listed. It may have been deleted or archived.',
+                nextStep: 'Open the conversation again from the sidebar. If it is gone, close the pane.',
             }, detail)
     }
     return paneOpen('session-not-listed', { transient: false, retryable: true,
-        message: 'The Host no longer lists this conversation after its catalog finished loading.',
+        message: 'This conversation is no longer listed.',
         nextStep: 'Open the conversation from the sidebar; if it is gone, close this pane.',
     }, detail)
 }
@@ -225,12 +223,12 @@ export function bindingFailureState(context: PaneOpenContext): PaneOpenState {
     const causeMessage = cleanPaneFailureError(raw)
     if (/forbidden|unauthori[sz]ed|permission|denied|\b(?:401|403)\b/i.test(causeMessage)) {
         return paneOpen('binding-denied', { transient: false, retryable: true,
-            causeMessage, message: causeMessage || 'The Host refused to give this workspace access to the conversation.',
-            nextStep: 'Check the original session permission on the Hub, then retry the pane.',
+            causeMessage, message: causeMessage || 'Your account does not have access to this conversation.',
+            nextStep: 'Check your permissions and retry.',
         }, detail)
     }
     return paneOpen('binding-failed', { transient: false, retryable: true,
-        causeMessage, message: causeMessage || 'The Host could not attach this conversation to the workspace.',
-        nextStep: 'Retry the pane; if it keeps failing, reopen the conversation from the sidebar and check the Host log.',
+        causeMessage, message: causeMessage || 'Could not open this conversation.',
+        nextStep: 'Retry or reopen the conversation from the sidebar.',
     }, detail)
 }

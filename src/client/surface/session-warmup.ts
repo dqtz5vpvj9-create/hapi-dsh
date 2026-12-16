@@ -58,6 +58,7 @@ export function createSessionWarmup(sessions: Pick<ISessions, 'retain'>, options
     const entries = new Map<SessionId, WarmEntry>()
     let disposed = false
     let pumping = false
+    let needsPump = false
     const release = (entry: WarmEntry): void => {
         entry.unwatch?.(); entry.unwatch = undefined
         entry.abort?.abort(); entry.abort = undefined
@@ -66,50 +67,56 @@ export function createSessionWarmup(sessions: Pick<ISessions, 'retain'>, options
         if (entry.leased) { entry.leased = false; options.lease?.release(entry.id) }
     }
     const pump = (): void => {
-        if (disposed || pumping) return
+        if (disposed) return
+        if (pumping) { needsPump = true; return }
         pumping = true
         try {
-            for (const entry of entries.values()) {
-                if (entry.phase !== 'queued') continue
-                if ([...entries.values()].filter(value => value.phase === 'opening').length >= concurrency) break
-                entry.phase = 'opening'; entry.abort = new AbortController()
-                try {
-                    options.lease?.acquire(entry.id); entry.leased = true
-                    const reference = sessions.retain(entry.id, { source: 'hapiWarmup', signal: entry.abort.signal })
-                    // retain may synchronously publish catalog ownership and
-                    // cause the Host to replace its warm candidates.
-                    if (disposed || entries.get(entry.id) !== entry) {
-                        reference.release(); options.lease?.release(entry.id); entry.leased = false
-                        void reference.ready.catch(() => {}); continue
-                    }
-                    entry.reference = reference
-                    void reference.ready.then(() => {
-                        if (disposed || entries.get(entry.id) !== entry) return
-                        const events = reference.binding.eventSource
-                        const trim = (): void => {
-                            if (disposed || entries.get(entry.id) !== entry || entry.reference !== reference
-                                || events.getSnapshot().entries.length <= maxEvents) return
-                            // The visible pane keeps its independent reference.
-                            // Never mutate the official contiguous history window.
-                            entry.phase = 'uncached'; release(entry); pump()
+            do {
+                needsPump = false
+                for (const entry of [...entries.values()]) {
+                    if (disposed || entries.get(entry.id) !== entry) continue
+                    if (entry.phase !== 'queued') continue
+                    if ([...entries.values()].filter(value => value.phase === 'opening').length >= concurrency) break
+                    entry.phase = 'opening'; entry.abort = new AbortController()
+                    try {
+                        options.lease?.acquire(entry.id); entry.leased = true
+                        const reference = sessions.retain(entry.id, { source: 'hapiWarmup', signal: entry.abort.signal })
+                        // retain may synchronously publish catalog ownership and
+                        // cause the Host to replace its warm candidates.
+                        if (disposed || entries.get(entry.id) !== entry) {
+                            reference.release()
+                            if (entry.leased) { entry.leased = false; options.lease?.release(entry.id) }
+                            void reference.ready.catch(() => {}); continue
                         }
-                        entry.unwatch = events.subscribe(trim)
-                        trim()
-                        if (!entry.reference) return
-                        try { options.prepare?.(reference) }
-                        catch (error) { options.onError?.(error, entry.id) }
-                        if (disposed || entries.get(entry.id) !== entry || entry.reference !== reference) return
-                        entry.phase = 'ready'; pump()
-                    }, error => {
-                        if (disposed || entries.get(entry.id) !== entry) return
-                        entry.phase = 'failed'; release(entry); pump()
+                        entry.reference = reference
+                        void reference.ready.then(() => {
+                            if (disposed || entries.get(entry.id) !== entry) return
+                            const events = reference.binding.eventSource
+                            const trim = (): void => {
+                                if (disposed || entries.get(entry.id) !== entry || entry.reference !== reference
+                                    || events.getSnapshot().entries.length <= maxEvents) return
+                                // The visible pane keeps its independent reference.
+                                // Never mutate the official contiguous history window.
+                                entry.phase = 'uncached'; release(entry); pump()
+                            }
+                            entry.unwatch = events.subscribe(trim)
+                            trim()
+                            if (!entry.reference) return
+                            try { options.prepare?.(reference) }
+                            catch (error) { options.onError?.(error, entry.id) }
+                            if (disposed || entries.get(entry.id) !== entry || entry.reference !== reference) return
+                            entry.phase = 'ready'; pump()
+                        }, error => {
+                            if (disposed || entries.get(entry.id) !== entry) return
+                            entry.phase = 'failed'; release(entry); pump()
+                            options.onError?.(error, entry.id)
+                        })
+                    } catch (error) {
+                        entry.phase = 'failed'; release(entry)
                         options.onError?.(error, entry.id)
-                    })
-                } catch (error) {
-                    entry.phase = 'failed'; release(entry)
-                    options.onError?.(error, entry.id)
+                    }
                 }
-            }
+            } while (needsPump && !disposed)
         } finally { pumping = false }
     }
     return {

@@ -31,8 +31,24 @@ export function SessionTime({ at, t }: { at: number; t: WorkspaceTranslate }) {
 
 export function SessionRowState({ source, t }: { source: SourceSession | undefined; t: WorkspaceTranslate }) {
     const pending = source?.pendingRequests.length ?? 0
-    return pending > 0 ? <span className="hapi-session-request-count" title={t('pendingRequestCount', { n: pending })}
-        aria-label={t('pendingRequestCount', { n: pending })}>! {pending}</span> : null
+    const bg = source?.backgroundActivity
+    const interruptedCount = bg?.interruptedCount ?? 0
+    const pendingBadge = pending > 0
+        ? <span className="hapi-session-request-count" title={t('pendingRequestCount', { n: pending })}
+            aria-label={t('pendingRequestCount', { n: pending })}>! {pending}</span>
+        : null
+    const interruptedLabel = bg?.cause === 'user_canceled'
+        ? `后台任务已取消 (${interruptedCount})`
+        : bg?.cause === 'provider_error'
+            ? `后台任务异常 (${interruptedCount})`
+            : bg?.cause === 'task_canceled'
+                ? `后台任务已中止 (${interruptedCount})`
+                : `后台任务中断 (${interruptedCount})`
+    const interruptedBadge = interruptedCount > 0
+        ? <span className="hapi-session-request-count hapi-session-bg-interrupted" data-bg-state="interrupted" title={interruptedLabel} aria-label={interruptedLabel}>! {interruptedCount}</span>
+        : null
+    if (pendingBadge && interruptedBadge) return <>{pendingBadge}{interruptedBadge}</>
+    return pendingBadge ?? interruptedBadge
 }
 
 export function ReadStateIndicator({ status, chinese }: { status: 'pending' | 'ready' | 'error' | 'unavailable' | undefined; chinese: boolean }) {

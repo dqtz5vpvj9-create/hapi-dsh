@@ -1,3 +1,4 @@
+import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-api-session-controller/client'
 /** Account- and generation-bound source services for one actual Host graph. */
 import { parseSourceSessionId } from '../remote/protocol.ts';
@@ -18,12 +19,32 @@ const mismatch = () => new Error('The authenticated source workspace changed. Re
 
 export function createSourceFileClient(api: SourceWorkspaceApi, authority: SourceWorkspaceAuthority, transport: SourceWorkspaceTransport): SourceFileClient {
     const append = createSourceUploadAppend(transport.fetch), hostId = transport.hostId;
+    const inflight = new Map<string, Promise<Awaited<ReturnType<SourceWorkspaceApi['resolve']>>>>();
+    const resolveWire = (key: string, sessionId: string, capturedSignal: AbortSignal, callerSignal: AbortSignal) => {
+        let pending = inflight.get(key);
+        if (!pending) {
+            pending = Promise.resolve().then(() => api.resolve({ sessionId }, capturedSignal)).finally(() => {
+                if (inflight.get(key) === pending) inflight.delete(key);
+            });
+            inflight.set(key, pending);
+            pending.catch(() => {});
+        }
+        if (callerSignal.aborted) return Promise.reject(callerSignal.reason);
+        return new Promise<Awaited<ReturnType<SourceWorkspaceApi['resolve']>>>((resolve, reject) => {
+            const onAbort = () => reject(callerSignal.reason);
+            callerSignal.addEventListener('abort', onAbort, { once: true });
+            pending!.then(
+                value => { callerSignal.removeEventListener('abort', onAbort); resolve(value); },
+                error => { callerSignal.removeEventListener('abort', onAbort); reject(error); },
+            );
+        });
+    };
     return { async resolve(sessionId, callerSignal) {
         const identity = parseSourceSessionId(sessionId), captured = authority.captureWorkspaceAccess(sessionId);
         const signal = AbortSignal.any([callerSignal, captured.signal]);
         const current = () => { captured.signal.throwIfAborted(); captured.assertCurrent(); };
         signal.throwIfAborted(); current();
-        const response = await api.resolve({ sessionId }, signal); signal.throwIfAborted(); current();
+        const response = await resolveWire(`${captured.scope}\0${sessionId}`, sessionId, captured.signal, callerSignal); signal.throwIfAborted(); current();
         if (!response.ok) throw response.error;
         const description = structuredClone(response.value), wireTarget = description.binding.target;
         if (wireTarget.hostId !== 'local' || wireTarget.sessionId !== sessionId || description.binding.machineId !== identity.machineId) throw mismatch();
@@ -57,6 +78,7 @@ export function createSourceFileClient(api: SourceWorkspaceApi, authority: Sourc
             read: (path, range, access) => invoke('read', access, wire => source.files.read(path, range, wire)),
             readBytes: (path, options, access) => invoke('read', access, wire => source.files.readBytes(path, options, wire)),
             stat: (path, access) => invoke('read', access, wire => source.files.stat(path, wire)),
+            search: (request, access) => invoke('read', access, wire => source.files.search(request, wire)),
             list: (path, access) => invoke('list', access, wire => source.files.list(path, wire)),
             async *changes(path, access) {
                 const wire = accessFor(access); await wire.assertAllowed(wireTarget, 'watch');
@@ -80,6 +102,19 @@ export function createSourceFileClient(api: SourceWorkspaceApi, authority: Sourc
             finish: (request, access) => invoke('upload', access, async wire => receiptFor(await source.uploads!.finish(requestFor(request), wire))),
             cancel: (request, access) => invoke('upload', access, async wire => statusFor(await source.uploads!.cancel(requestFor(request), wire))),
         } satisfies NonNullable<WorkspaceServices['uploads']> } : {}) };
-        current(); return { owner: { scope: captured.scope, binding }, services };
+        current(); return { owner: { scope: captured.scope, binding }, services, transport };
     } };
+}
+
+export async function captureReadySourceWorkspace(ctx: Context, sessionId: string, signal: AbortSignal) {
+    if (!ctx.get('sourceFiles') || !ctx.get('hhpiSessions')) {
+        const ready = Promise.withResolvers<void>()
+        const stop = () => ready.reject(signal.reason)
+        const subscription = ctx.inject(['sourceFiles', 'hhpiSessions'], () => { ready.resolve() })
+        signal.addEventListener('abort', stop, { once: true })
+        try { signal.throwIfAborted(); await ready.promise }
+        finally { signal.removeEventListener('abort', stop); void subscription.dispose() }
+    }
+    signal.throwIfAborted()
+    return ctx.hhpiSessions.captureWorkspaceAccess(sessionId)
 }

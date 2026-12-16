@@ -11,6 +11,7 @@ export interface ComposerEnterAttachments {
 export function inspectComposerAttachments(
   seat: Pick<ComposerAttachmentsOwnerProps, 'attachments' | 'uploads'> | undefined,
   ids: readonly DraftAttachmentId[],
+  imageDelivery: 'inline' | 'remote-path' = 'inline',
 ): ComposerAttachmentAdmission {
   if (!ids.length) return 'ready'
   if (!seat) return 'unavailable'
@@ -20,9 +21,9 @@ export function inspectComposerAttachments(
     if (!attachment) return 'unavailable'
     const upload = seat.uploads[id]
     // Native subagent images may still be inline; staged images wait for their upload receipt.
-    if (attachment.kind === 'image' && upload === undefined) continue
+    if (attachment.kind === 'image' && imageDelivery === 'inline' && upload === undefined) continue
     if (upload?.status === 'error') return 'error'
-    if (upload?.status !== 'ready') pending = true
+    if (upload?.status !== 'ready' || !upload.receiptId) pending = true
   }
   return pending ? 'uploading' : 'ready'
 }

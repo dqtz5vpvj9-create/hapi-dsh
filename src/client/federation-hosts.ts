@@ -1,6 +1,6 @@
 import type { FederationHost } from '../client-api.ts'
 
-export interface FederatedHostRuntime { revoke?(): void | Promise<void>; stop(): Promise<void> }
+export interface FederatedHostRuntime { recovered?(): void; revoke?(): void | Promise<void>; stop(): Promise<void> }
 /** A pairing removal must remain distinguishable from ordinary graph teardown. */
 export class FederatedHostRevocation extends Error {}
 interface HostEntry { host: FederationHost; abort: AbortController; runtime?: FederatedHostRuntime; revoked?: boolean }
@@ -51,7 +51,7 @@ export class FederationHosts {
             } else {
                 const recovered = host?.online && !entry.host.online
                 entry.host = host ?? { ...entry.host, online: false }
-                if (recovered && entry.runtime) this.options.ready(entry.host)
+                if (recovered && entry.runtime) { this.options.ready(entry.host); entry.runtime.recovered?.() }
             }
         }
         for (const host of hosts) {

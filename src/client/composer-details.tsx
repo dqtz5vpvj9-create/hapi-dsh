@@ -1,7 +1,7 @@
 /** Show the native activity/usage pills in our More menu without taking ownership of its dock. */
 import { createElement, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime, StoredEntry } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type {} from './composer-picker/slots.ts'
 export function installComposerDetails(ctx: Context): () => void {
     return ctx.slots.inject('hapi.source.composer-details', () => {

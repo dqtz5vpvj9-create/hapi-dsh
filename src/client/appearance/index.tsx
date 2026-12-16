@@ -1,3 +1,4 @@
+import { userErrorText } from '../error-policy.ts'
 import { useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
@@ -37,7 +38,7 @@ export function installSourceAppearance(ctx: Context): () => void {
                 <h2>{tr('Workspace appearance', '工作区外观')}</h2>
                 <p>{tr('Colors and typography are shared across this workspace. Each plugin keeps its own views and controls.', '配色与字体在整个工作区共享，各插件保留自己的视图和控件。')}</p>
                 <label className="hapi-appearance-toggle"><input type="checkbox" checked={value.enabled} onChange={event => state.write('hapi-dsh-appearance-enabled', String(event.currentTarget.checked))}/>{tr('Customize workspace appearance', '自定义工作区外观')}</label>
-                {value.saveError && <p role="alert">{tr('The change works in this page but could not be saved for reload: ', '修改在本页生效，但无法保存以供刷新恢复：')}{value.saveError}</p>}
+                {value.saveError && <p role="alert">{tr('The change works in this page but could not be saved for reload: ', '修改在本页生效，但无法保存以供刷新恢复：')}{userErrorText(value.saveError, locale)}</p>}
                 <fieldset disabled={!value.enabled}>
                     <legend>{tr('Colors and typography', '配色与字体')}</legend>
                     <div className="hapi-appearance-grid">
@@ -55,7 +56,7 @@ export function installSourceAppearance(ctx: Context): () => void {
                             <option value="">{tr('Follow DSH', '跟随 DSH')}</option>{TERMINAL_FONT_SIZES.map(size => <option key={size} value={size}>{size} px</option>)}
                         </select></label>
                     </div>
-                    <p>{tr('Font scale multiplies DSH text and code sizes. Terminal size is independent and uses the official terminal theme hook.', '字体缩放作用于 DSH 的文字与代码字号；终端字号独立，通过官方终端的主题接口生效。')}</p>
+                    <p>{tr('Adjust the size of text and code. Terminal text size is set separately.', '调整文字和代码的大小。终端字号可单独调整。')}</p>
                     <h3>{tr('Custom colors', '自定义颜色')}</h3>
                     <label>{tr('Customize this scheme', '编辑此模式的颜色')}<select value={scheme} onChange={event => setScheme(event.currentTarget.value as ColorScheme)}>
                         <option value="light">{tr('Light', '浅色')}</option><option value="dark">{tr('Dark', '深色')}</option><option value="oled">OLED</option>
@@ -66,8 +67,8 @@ export function installSourceAppearance(ctx: Context): () => void {
                     </div>)}</div>
                     <button type="button" onClick={() => { const colors = { ...value.colors }; delete colors[scheme]; state.write('hapi-theme-colors', JSON.stringify(colors)) }}>{tr('Reset colors for this scheme', '重置此模式的自定义颜色')}</button>
                 </fieldset>
-                <fieldset><legend>{tr('Source session header', '源会话页头')}</legend>
-                    <p>{tr('Choose which original source facts appear beside the official header. Fields the source has not reported stay absent.', '选择官方页头旁显示的源会话信息。源端未报告的字段保持为空。')}</p>
+                <fieldset><legend>{tr('Conversation header', '会话顶部信息')}</legend>
+                    <p>{tr('Choose what to show at the top of the conversation.', '选择在会话顶部显示的信息。')}</p>
                     <div className="hapi-appearance-header-options">{CURRENT_HEADER_FIELDS.map(key => <label key={key}><input type="checkbox" checked={value.header[key]} onChange={event => state.write('hapi-session-header-metadata', JSON.stringify({ ...value.header, [key]: event.currentTarget.checked }))}/>{HEADER_LABELS[key][chinese ? 1 : 0]}</label>)}</div>
                     <button type="button" onClick={() => state.write('hapi-session-header-metadata', null)}>{tr('Reset header fields', '重置页头字段')}</button>
                 </fieldset>

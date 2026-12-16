@@ -152,7 +152,7 @@ export class NativeSourceSearch {
             // One explicit query consumes small source-local scan pages. Empty
             // intermediate batches are progress, never a full-source no-match.
             for (let pages = 0; pages < 8 && !abort.signal.aborted && this.searchAbort === abort; pages++) {
-                const page = nativeCursorPage(await this.reads.call('thread/search', { searchTerm: query, archived, cursor, limit: rowLimit - this.state.rows.length, sourceKinds: [...NATIVE_HISTORY_SOURCE_KINDS] }, abort.signal))
+                const page = nativeCursorPage(await this.reads.call('thread/search', { searchTerm: query, query, archived, cursor, limit: rowLimit - this.state.rows.length, sourceKinds: [...NATIVE_HISTORY_SOURCE_KINDS] }, abort.signal))
                 if (this.searchAbort !== abort || abort.signal.aborted) return
                 if (page.nextCursor && (page.nextCursor === cursor || this.searchCursors.has(page.nextCursor))) throw new Error('The source search cursor did not advance.')
                 const rows = page.data.map(value => {
@@ -181,13 +181,44 @@ export class NativeSourceSearch {
         const abort = new AbortController(); this.occurrenceAbort = abort
         this.publish({ occurrenceBusy: true, occurrenceError: '' })
         try {
-            const page = nativeCursorPage(await this.reads.call('thread/searchOccurrences', { threadId: selected.nativeId, searchTerm: this.state.query, cursor, limit: 50 }, abort.signal))
+            const page = nativeCursorPage(await this.reads.call('thread/searchOccurrences', { threadId: selected.nativeId, searchTerm: this.state.query, query: this.state.query, cursor, limit: 50 }, abort.signal))
             if (this.occurrenceAbort !== abort || abort.signal.aborted) return
             if (page.nextCursor && (page.nextCursor === cursor || this.occurrenceCursors.has(page.nextCursor))) throw new Error('The source occurrence cursor did not advance.')
-            const rows = page.data.map(value => {
-                if (!object(value) || typeof value.turnId !== 'string' || typeof value.itemId !== 'string' || typeof value.turnCursor !== 'string' || typeof value.snippet !== 'string'
-                    || !object(value.snippetMatchRange) || !Number.isInteger(value.snippetMatchRange.start) || !Number.isInteger(value.snippetMatchRange.end)) throw new Error('The source returned an invalid native message occurrence.')
-                return { turnId: value.turnId, itemId: value.itemId, turnCursor: value.turnCursor, snippet: value.snippet, start: Number(value.snippetMatchRange.start), end: Number(value.snippetMatchRange.end) }
+            const needle = this.state.query.trim().toLowerCase()
+            const rows = page.data.map((value, index) => {
+                if (!object(value) || typeof value.snippet !== 'string') throw new Error('The source returned an invalid native message occurrence.')
+                const hasCodexRange = object(value.snippetMatchRange) && Number.isInteger(value.snippetMatchRange.start) && Number.isInteger(value.snippetMatchRange.end)
+                const hasAcpRange = Number.isInteger(value.matchStart) && Number.isInteger(value.matchEnd)
+                if (typeof value.turnId === 'string' && value.turnId.length > 0
+                    && typeof value.itemId === 'string' && value.itemId.length > 0
+                    && typeof value.turnCursor === 'string' && value.turnCursor.length > 0
+                    && hasCodexRange) {
+                    const range = value.snippetMatchRange as { start: number; end: number }
+                    return { turnId: value.turnId, itemId: value.itemId, turnCursor: value.turnCursor, snippet: value.snippet, start: Number(range.start), end: Number(range.end) }
+                }
+                const seqNum = typeof value.seq === 'number' && Number.isInteger(value.seq) && value.seq >= 0 ? value.seq : undefined
+                const turnNum = typeof value.turn === 'number' && Number.isInteger(value.turn) && value.turn >= 0 ? value.turn : undefined
+                if (seqNum === undefined && turnNum === undefined) throw new Error('The source returned an invalid native message occurrence.')
+                const turnId = typeof value.turnId === 'string' && value.turnId.length > 0 ? value.turnId : `turn:${turnNum ?? 1}`
+                const itemId = typeof value.itemId === 'string' && value.itemId.length > 0
+                    ? value.itemId
+                    : typeof value.messageId === 'string' && value.messageId.length > 0
+                        ? value.messageId
+                        : seqNum !== undefined ? `seq:${seqNum}` : `${turnId}:${index}`
+                const turnCursor = typeof value.turnCursor === 'string' && value.turnCursor.length > 0
+                    ? value.turnCursor
+                    : seqNum !== undefined ? `seq:${seqNum}` : turnId
+                let start = 0, end = 0
+                if (hasCodexRange) {
+                    const range = value.snippetMatchRange as { start: number; end: number }
+                    start = Number(range.start); end = Number(range.end)
+                } else if (hasAcpRange) {
+                    start = Number(value.matchStart); end = Number(value.matchEnd)
+                } else if (needle) {
+                    const found = value.snippet.toLowerCase().indexOf(needle)
+                    if (found >= 0) { start = found; end = found + needle.length }
+                }
+                return { turnId, itemId, turnCursor, snippet: value.snippet, start, end }
             })
             if (page.nextCursor) this.occurrenceCursors.add(page.nextCursor)
             const prior = cursor ? this.state.occurrences : [], seen = new Set(prior.map(row => JSON.stringify([row.turnId, row.itemId])))

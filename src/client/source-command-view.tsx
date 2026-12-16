@@ -1,6 +1,6 @@
 import { createElement, Fragment, useMemo, type ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import type { StoredEntry, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots'
+import type { StoredEntry, PropsLocale } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
 import { useLiveDisclosure } from './live-disclosure.ts'
 import { isSourceSessionId } from '../remote/protocol.ts'
@@ -52,8 +52,10 @@ export function installSourceCommandViews(ctx: Context): () => void {
                                 }
                             },
                         }), [props.block, props.t, view.toolName])
-                        return createElement(Fragment, null, blocks.map((block, index) =>
-                            createElement(Official, { ...props, useDisclosure: isSourceSessionId(props.sessionId) ? useDisclosure : props.useDisclosure, key: index, toolName: view.toolName, block } as ToolCallViewProps & { key: number })))
+                        const source = isSourceSessionId(props.sessionId)
+                        const rows = blocks.map((block, index) => createElement(Official, { ...props, useDisclosure: source ? useDisclosure : props.useDisclosure,
+                            key: index, toolName: view.toolName, block } as ToolCallViewProps & { key: number }))
+                        return source ? createElement('div', { 'data-hhpi-tool-call': view.toolName }, rows) : createElement(Fragment, null, rows)
                     }
                     registrations.push(...(SOURCE_TOOL_ALIASES[target] ?? []).map(key => ctx.slots.register({ name: 'tool.call.toolview', key,
                         locale: 'conversation', priority: 1000 }, Alias)))

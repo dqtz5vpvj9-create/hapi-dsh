@@ -1,10 +1,11 @@
+import { userErrorText } from '../error-policy.ts'
 import type { HhpiRemoteApi } from '../../hhpi-api.ts'
 import { DirectSourceControls } from '../remote-codex-controls.tsx'
 import { isSourceSessionId } from '../../remote/protocol.ts'
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import type { Context } from '@deepseek-ai/cordis'
-import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots/client'
 import { useWorkspacePane } from '../surface/pane-context.tsx'
 import { modelKey, modelLabel,
     permissionPickerAvailable, type PickerAction, type PickerData, type PickerPending } from './data.ts'
@@ -13,9 +14,10 @@ import { usePickerPopover } from './popover.ts'
 import type { SourceInputProps } from './slots.ts'
 import { composerPickerStyles } from './styles.ts'
 import { installComposerDetails } from '../composer-details.tsx'
+import { installAntigravityUsageMeter } from '../antigravity-usage-meter.tsx'
 import { CompactComposerTools, ComposerSteerAction } from '../compact-composer.tsx'
 
-export type InputProps = SourceInputProps & PropsRenderSlots<'hapi.source.composer-actions' | 'hapi.source.composer-details' | 'hapi.source.composer-navigation' | 'hapi.source.composer-tools'>
+export type InputProps = SourceInputProps & PropsRenderSlots<'hapi.source.composer-actions' | 'hapi.source.composer-details' | 'hapi.source.composer-navigation' | 'hapi.source.composer-tools' | 'hapi.source.model-actions'>
 const fallbackPane = { focused: true, visible: true }
 const emptySubscribe = (): (() => void) => () => {}
 const fallbackPaneSnapshot = () => fallbackPane
@@ -88,6 +90,24 @@ export function SourceControls({ ctx, props, initial, permissionCapable, data, l
         const timer = setInterval(() => { void refresh() }, 3000)
         return () => { clearInterval(timer) }
     }, [paneState.visible, pending?.operationId, refresh])
+    // Automatically recover picker settings after a Host restart or transient startup error.
+    useEffect(() => {
+        if (!paneState.visible || !error || loading || busy) return
+        const timer = setTimeout(() => { void refresh() }, 2500)
+        return () => { clearTimeout(timer) }
+    }, [paneState.visible, error, loading, busy, refresh])
+    useEffect(() => {
+        const connection = ((typeof ctx.get === 'function' ? ctx.get('connection') : undefined)
+            ?? (ctx as unknown as { connection?: unknown }).connection) as { state?: { getSnapshot(): string; subscribe(l: () => void): () => void } } | undefined
+        const connState = connection?.state
+        if (!paneState.visible || !connState) return
+        let prev = connState.getSnapshot()
+        return connState.subscribe(() => {
+            const next = connState.getSnapshot()
+            if (next === 'connected' && prev !== 'connected' && (error || !data || data.readOnly)) void refresh()
+            prev = next
+        })
+    }, [ctx, paneState.visible, error, data, refresh])
     useLayoutEffect(() => { popup.remeasure.current?.() }, [data, loading, error, pending, applied, locale, actionsSubpage])
     useEffect(() => {
         if (!visible) return
@@ -117,7 +137,7 @@ export function SourceControls({ ctx, props, initial, permissionCapable, data, l
         void apply(action).then(confirmed => { if (confirmed && action.kind === 'model') close(true) })
     }
     const heading = visible === 'permission' ? tr('Permissions', '权限') : visible === 'effort' ? tr('Reasoning effort', '推理强度') : tr('Choose model', '选择模型')
-    const actionsHeading = actionsSubpage ? tr('Connections & processes', '源连接与后台任务') : tr('More input controls', '更多输入控件')
+    const actionsHeading = actionsSubpage ? tr('Connections & background tasks', '连接与后台任务') : tr('More input controls', '更多输入控件')
     const panelStyle = popup.anchored ? { positionAnchor: popup.anchorName, '--hhpi-picker-pane-anchor': popup.paneAnchor } as CSSProperties
         : { left: position.left, top: position.top, width: position.width, maxHeight: position.maxHeight }
     const nativePopover = popup.native ? { popover: 'auto' as const } : {}
@@ -147,7 +167,7 @@ export function SourceControls({ ctx, props, initial, permissionCapable, data, l
         {visible === 'permission' && <>
             {!!data?.permissions.length && <div className="hapi-picker-options" role="radiogroup" aria-label={tr('Permission modes', '权限模式')}>
                 {!!data.approvalPolicies?.length && <p className="hapi-picker-note">{tr('Resource access', '资源访问')}</p>}
-                {summary.permission === null && <p className="hapi-picker-note">{tr('The source has not reported the current permissions.', '源端尚未报告当前权限。')}</p>}
+                {summary.permission === null && <p className="hapi-picker-note">{tr('Current permission mode is not available yet.', '暂未获取到当前权限设置。')}</p>}
                 {data.permissions.map(value => <label key={value}>
                     <input type="radio" name={`${id}-permission`} value={value} checked={data.permission === value}
                         disabled={disabled || !data.editable.permission} onChange={() => select({ kind: 'permission', value })}/>
@@ -156,7 +176,7 @@ export function SourceControls({ ctx, props, initial, permissionCapable, data, l
             </div>}
             {!!data?.approvalPolicies?.length && <div className="hapi-picker-options" role="radiogroup" aria-label={tr('Approval requests', '审批请求')}>
                 <p className="hapi-picker-note">{tr('Approval requests', '审批请求')}</p>
-                {data.approvalPolicy == null && <p className="hapi-picker-note">{tr('The source has not reported the current approval policy.', '源端尚未报告当前审批策略。')}</p>}
+                {data.approvalPolicy == null && <p className="hapi-picker-note">{tr('Current approval policy is not available yet.', '暂未获取到当前审批策略。')}</p>}
                 {data.approvalPolicy != null && !data.approvalPolicies.includes(data.approvalPolicy) && <p className="hapi-picker-note">{approvalPolicyLabel(data.approvalPolicy, tr)}</p>}
                 {data.approvalPolicies.map(value => <label key={value}>
                     <input type="radio" name={`${id}-approval`} value={value} checked={data.approvalPolicy === value}
@@ -166,15 +186,13 @@ export function SourceControls({ ctx, props, initial, permissionCapable, data, l
             </div>}
         </>}
         {!data && loading && <p className="hapi-picker-note" role="status">{tr('Loading settings…', '正在读取设置…')}</p>}
-        {data && (visible === 'permission' ? !data.editable.permission && !data.editable.approvalPolicy : !data.editable.model && !data.editable.effort && !data.editable.fast)
-            && <p className="hapi-picker-note">{tr('These settings are unavailable in the current source snapshot. Refresh to check again.', '当前源快照中的设置暂不可用，请刷新重查。')}</p>}
-        {pending && <PendingNote pending={pending} data={data} tr={tr}/>}
-        {applied && (visible === 'permission' ? ['permission', 'approvalPolicy'].includes(applied.change.kind) : visible === 'model' ? applied.change.kind === 'model' : ['effort', 'serviceTier'].includes(applied.change.kind))
+        {pending && <><PendingNote pending={pending} data={data} tr={tr}/>
+            <button type="button" className="hapi-picker-refresh" disabled={loading || busy} onClick={() => { void refresh() }}>{tr('Refresh status', '刷新状态')}</button></>}
+        {!pending && applied && (visible === 'permission' ? ['permission', 'approvalPolicy'].includes(applied.change.kind) : visible === 'model' ? applied.change.kind === 'model' : ['effort', 'serviceTier'].includes(applied.change.kind))
             && <p className="hapi-picker-note" role="status" data-picker-applied-target={applied.change.kind}>{tr('Applied', '已应用')}: {pendingTarget(applied, data, tr)}</p>}
-        {data?.warnings.map((message, index) => <p key={index} className="hapi-picker-note">{message}</p>)}
-        {error && <p className="hapi-picker-note" role="alert">{error}</p>}
-        {pending && resume && <button className="hapi-picker-refresh" type="button" disabled={loading || busy || sourceLocked} onClick={() => { void resume() }}>{tr('Continue original request', '继续原请求')}</button>}
-        {(error || pending || data?.readOnly) && <button className="hapi-picker-refresh" type="button" disabled={loading || busy} onClick={() => { void refresh() }}>{tr('Check source result', '检查源会话结果')}</button>}
+        {data?.warnings.map((message, index) => <p key={index} className="hapi-picker-note">{userErrorText(message, locale, '部分设置暂不可用。', 'Some settings are unavailable.')}</p>)}
+        {error && !loading && <p className="hapi-picker-note" role="alert">{userErrorText(error, locale)}</p>}
+        {error && !loading && !busy && <button className="hapi-picker-refresh" type="button" onClick={() => { void refresh() }}>{tr('Retry', '重试')}</button>}
     </div>
     // Keep our own action subtree mounted while closed: parking may hold an
     // unresolved save and original attachment bytes. Hidden panes hide this
@@ -193,8 +211,9 @@ export function SourceControls({ ctx, props, initial, permissionCapable, data, l
             <div className="hapi-composer-details" hidden={actionsSubpage}>{props.renderSlot('hapi.source.composer-details', {})}</div>
         </div>
     </div>
-    return <><SourceControlRow summary={summary} sessionId={props.sessionId} open={visible} panelId={id} pending={Boolean(pending) || busy} attention={attention} tr={tr} onToggle={toggle}
+    return <><SourceControlRow locked={sourceLocked} summary={summary} sessionId={props.sessionId} open={visible} panelId={id} pending={Boolean(pending) || busy} attention={attention} tr={tr} onToggle={toggle}
         onTogglePlan={() => select({ kind: 'collaboration', value: summary.collaboration === 'plan' ? 'default' : 'plan' })}
+        modelActions={props.renderSlot('hapi.source.model-actions', { source: props })}
         utilities={<>{props.renderSlot('hapi.source.composer-tools', { source: props })}<CompactComposerTools ctx={ctx} props={props} zh={locale.startsWith('zh')} overflow={overflowTools}/></>}
         refs={{ effort: node => { triggers.current.effort = node }, model: node => { triggers.current.model = node }, permission: node => { triggers.current.permission = node }, actions: node => { triggers.current.actions = node } }}/>
         {createPortal(<>{settings}{actions}</>, document.body)}</>
@@ -212,9 +231,11 @@ export function installComposerPicker(ctx: Context): () => void {
     const stop = ctx.slots.inject('conversation.input.right', () => ctx.slots.register({ name: 'conversation.input.right', id: 'hapi.source-controls', order: 90,
         children: { 'hapi.source.composer-actions': { kind: 'single', scope: 'session' }, 'hapi.source.composer-details': { kind: 'list', scope: 'session' },
             'hapi.source.composer-navigation': { kind: 'list', scope: 'session' },
+            'hapi.source.model-actions': { kind: 'list', scope: 'session' },
             'hapi.source.composer-tools': { kind: 'list', scope: 'session' } },
     }, (props: InputProps) => <SourceComposerControls ctx={ctx} hhpi={hhpi} props={props}/>))
     const stopDetails = installComposerDetails(ctx)
+    const stopAgyUsage = installAntigravityUsageMeter(ctx, hhpi)
     const style = document.createElement('style'); style.textContent = composerPickerStyles; document.head.append(style)
-    return () => { stopDetails(); stop(); style.remove() }
+    return () => { stopAgyUsage(); stopDetails(); stop(); style.remove() }
 }

@@ -1,15 +1,15 @@
 /** Capture failures of this plugin's own remote/HAPI calls without changing
  * their contract: results are returned untouched, rejections still reject.
- * Only allowlisted operational fields are recorded (method name, status, code,
- * request id, outcome, timing, timeout/abort); bodies and messages never are. */
+ * Diagnostic entries include the bounded error message and operation context. */
 import type { HapiRemoteApi } from '../../client-api.ts'
-import { DIAGNOSTICS_LIMIT, diagnosticsCore, safeIdentity, safeToken, type DiagnosticIdentity, type DiagnosticsCore } from './state.ts'
+import { DIAGNOSTICS_LIMIT, diagnosticText, diagnosticsCore, safeIdentity, safeToken, type DiagnosticIdentity, type DiagnosticsCore } from './state.ts'
 
 const INSTRUMENTED = Symbol.for('hapi-dsh.diagnostics.api')
 const IDENTITIES = Symbol.for('hapi-dsh.diagnostics.api.identity')
 
 interface RemoteFailure {
   code?: string
+  message?: string
   status?: number
   outcome?: string
   requestId?: string
@@ -24,8 +24,9 @@ function read(object: unknown, key: string): unknown {
 
 function failureOf(error: unknown): RemoteFailure {
   const details = read(error, 'details')
-  const code = safeToken(read(error, 'code') ?? read(details, 'code'))
-  const sourceCode = safeToken(read(details, 'sourceCode'))
+  const code = diagnosticText(read(error, 'code') ?? read(details, 'code'), 256)
+  const sourceCode = diagnosticText(read(details, 'sourceCode'), 256)
+  const message = diagnosticText(read(error, 'message') ?? error, 2048)
   const outcome = safeToken(read(details, 'outcome') ?? read(error, 'outcome'))
   const statusValue = read(details, 'status') ?? read(error, 'status')
   const status = typeof statusValue === 'number' && Number.isFinite(statusValue) ? statusValue : undefined
@@ -33,6 +34,7 @@ function failureOf(error: unknown): RemoteFailure {
   const failure: RemoteFailure = {
     ...(code ? { code } : {}),
     ...(sourceCode ? { code: sourceCode } : {}),
+    ...(message !== undefined ? { message } : {}),
     ...(status === undefined ? {} : { status }),
     ...(outcome ? { outcome } : {}),
     ...(requestId ? { requestId } : {}),
@@ -72,7 +74,7 @@ function requestIdentity(api: HapiRemoteApi, request: unknown): DiagnosticIdenti
     // Only the protocol's own data field is eligible. Diagnostics must not
     // execute request getters, traverse bodies, or guess from source/Host ids.
     const descriptor = Object.getOwnPropertyDescriptor(request, 'sessionId')
-    const sessionId = safeToken(descriptor && 'value' in descriptor ? descriptor.value : undefined)
+    const sessionId = diagnosticText(descriptor && 'value' in descriptor ? descriptor.value : undefined, 512)
     const map = (api as MutableApi)[IDENTITIES]
     const identity = sessionId ? map?.get(sessionId) : undefined
     if (!sessionId || !map || !identity) return undefined

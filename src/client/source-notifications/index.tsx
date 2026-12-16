@@ -1,8 +1,9 @@
+import { userErrorText } from '../error-policy.ts'
 /** Root-only Push, app badging and installation controls in official public slots. */
 import { useEffect, useRef, useSyncExternalStore } from 'react';
-import { Button, Checkbox } from '@deepseek-ai/dsh-client-ui-primitives';
+import { Button, Checkbox } from '@deepseek-ai/dsh-client-ui-primitives/client';
 import type { Context } from '@deepseek-ai/cordis';
-import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots';
+import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots/client';
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client';
 import type {} from '@deepseek-ai/dsh-client-locale/client';
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client';
@@ -23,11 +24,13 @@ export function installSourceNotifications(ctx: Context, api: AppNotificationsAp
         const state = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot), tr = useWords();
         return <section className="hapi-notification-settings" aria-label={tr('Notifications and installation', '通知与安装')}>
             <h2>{tr('Notifications and installation', '通知与安装')}</h2>
-            {state.error && <p role="alert" className="hapi-notification-error">{state.error}</p>}
-            {state.presenceError && <p role="alert" className="hapi-notification-error">{state.presenceError}</p>}
+            {state.error && (/Push delivery is not configured/i.test(state.error) && state.push === 'off'
+                ? <p role="status">{userErrorText(state.error, language())}</p>
+                : <p role="alert" className="hapi-notification-error">{userErrorText(state.error, language())}</p>)}
+            {state.presenceError && <p role="alert" className="hapi-notification-error">{userErrorText(state.presenceError, language())}</p>}
             <h3>{tr('Push notifications', 'Push 通知')}</h3>
             <p>{tr('Receive task and approval notifications when this workspace is not visible. Notifications return to the original task after authentication.', '工作区不可见时接收任务与审批通知；认证后回到原任务。')}</p>
-            <p role="status">{!state.supported ? tr('This browser does not support Web Push on this origin. Use HTTPS or a supported local browser.', '此来源上的浏览器不支持 Web Push，请使用 HTTPS 或受支持的本地浏览器。')
+            <p role="status">{!state.supported ? tr('This website needs HTTPS for browser notifications.', '当前网址不支持浏览器推送通知，请使用 HTTPS 访问。')
                 : state.permission === 'denied' ? tr('Notification permission is blocked in the browser. Change its site permission to enable Push.', '浏览器已阻止通知权限，请在站点设置中允许通知后再启用。')
                 : state.push === 'on' ? tr('Notifications are enabled for this browser.', '已为此浏览器开启通知。')
                 : state.push === 'unknown' ? tr('Notification setup could not be confirmed. Retry to finish enabling notifications.', '未能确认通知是否开启，请重试。')
@@ -46,13 +49,13 @@ export function installSourceNotifications(ctx: Context, api: AppNotificationsAp
                 : state.canInstall ? <Button variant="outline" size="sm" type="button" disabled={state.installing} onClick={() => { void runtime.promptInstall(); }}>{state.installing ? tr('Opening installer…', '正在打开安装提示…') : tr('Install workspace', '安装工作区')}</Button>
                 : <p>{tr('Use the browser’s install or Add to Home Screen action when it is available. The installed app opens this unified workspace.', '浏览器支持时，可使用安装或“添加到主屏幕”操作；安装后仍打开此统一工作区。')}</p>}
             <h3>{tr('Workspace updates', '工作区更新')}</h3>
-            {state.updateReady && <p role="status">{tr('An updated workspace is available. Open drafts and attachment bytes are saved before this page reloads.', '工作区已有更新，刷新前会先保存已打开的草稿和附件原始内容。')}</p>}
+            {state.updateReady && <p role="status">{tr('An updated workspace is available. Unsent drafts and attachments are saved before this page reloads.', '工作区已有更新，刷新前会保存未发送的草稿与附件。')}</p>}
             <div className="hapi-notification-actions"><Button variant="outline" size="sm" type="button" disabled={state.updating} onClick={() => { void runtime.checkUpdate(); }}>{tr('Check for updates', '检查更新')}</Button>
                 <Button variant="outline" size="sm" type="button" disabled={state.updating} onClick={() => { void runtime.applyUpdate(); }}>{state.updating ? tr('Saving open editors…', '正在保存已打开的编辑器…') : state.updateReady ? tr('Save drafts and update', '保存草稿并更新') : tr('Save drafts and reload workspace', '保存草稿并刷新工作区')}</Button></div>
             <details><summary>{tr('Version and source licenses', '版本与源代码许可')}</summary>
                 <p>HAPI DSH {HAPI_DSH_VERSION} · DSH {DSH_VERSION}<br/>{HAPI_DSH_BUILD_ID.slice(0, 16)}</p>
                 <p>{tr('HAPI-derived code is AGPL-3.0-only. Official DSH dependencies and published source extensions are MIT licensed.', 'HAPI 衍生代码采用 AGPL-3.0-only；官方 DSH 依赖与已公开源码的扩展采用 MIT 许可。')}</p>
-                <p><a href="https://github.com/dqtz5vpvj9-create/hapi-dsh" target="_blank" rel="noreferrer">{tr('Source and notices', '源代码与许可声明')}</a> · <a href={`https://github.com/dqtz5vpvj9-create/hapi/tree/${HAPI_SOURCE_REVISION}`} target="_blank" rel="noreferrer">{tr('Original HAPI baseline', '原 HAPI 基线')}</a></p>
+                <p><a href="https://github.com/dqtz5vpvj9-create/hapi-dsh" target="_blank" rel="noreferrer">{tr('Source and notices', '源代码与许可声明')}</a> · <a href={`https://github.com/dqtz5vpvj9-create/hapi/tree/${HAPI_SOURCE_REVISION}`} target="_blank" rel="noreferrer">{tr('Original HAPI code', 'HAPI 原始代码')}</a></p>
             </details>
             <p><small>{state.connected ? tr('Notification connection is active.', '通知连接正常。') : tr('Notification connection interrupted. Reconnecting…', '通知连接已断开，正在重连…')}</small></p>
         </section>;
@@ -63,15 +66,20 @@ export function installSourceNotifications(ctx: Context, api: AppNotificationsAp
     function Overlay(_props: PropsRuntime<'shell.overlay'>) {
         const state = useSyncExternalStore(runtime.subscribe, runtime.getSnapshot), tr = useWords();
         const saving = useRef<HTMLDialogElement>(null);
-        useEffect(() => { if (state.updating) saving.current?.showModal(); else saving.current?.close(); }, [state.updating]);
+        useEffect(() => {
+            const dlg = saving.current;
+            if (!dlg) return;
+            if (state.updating) { if (!dlg.open) dlg.showModal(); }
+            else if (dlg.open) dlg.close();
+        }, [state.updating]);
         const notices = state.notices.slice(-5);
         if (!state.updating && !notices.length && !state.navigationFailure) return null;
-        return <div className="hapi-notification-stack" aria-label={tr('Source notifications', '源会话通知')}>
+        return <div className="hapi-notification-stack" aria-label={tr('Source notifications', '消息通知')}>
             <dialog ref={saving} className="hapi-update-dialog" aria-label={tr('Saving workspace drafts', '保存工作区草稿')} onCancel={event => event.preventDefault()}>
                 <p role="status">{tr('Saving open editors and original attachment bytes before updating…', '正在保存已打开的编辑器和附件原始内容，随后更新…')}</p>
             </dialog>
             {state.navigationFailure && <article role="alert"><div><strong>{tr('Could not open this notification', '暂时无法打开这条通知')}</strong>
-                <p>{state.navigationFailure.message}</p><Button variant="outline" size="sm" type="button" disabled={state.openingId !== null} onClick={() => { void runtime.retryNavigation().catch(() => {}); }}>{tr('Retry', '重试')}</Button></div>
+                <p>{userErrorText(state.navigationFailure.message, language())}</p><Button variant="outline" size="sm" type="button" disabled={state.openingId !== null} onClick={() => { void runtime.retryNavigation().catch(() => {}); }}>{tr('Retry', '重试')}</Button></div>
                 <Button variant="ghost" size="sm" type="button" className="hapi-notification-dismiss" aria-label={tr('Dismiss navigation error', '关闭跳转提示')} onClick={() => runtime.dismissNavigationError()}>×</Button></article>}
             {notices.map(notice => <article key={notice.id} role="status"><div><strong>{notice.title}</strong><p>{notice.body}</p>
                 <Button variant="outline" size="sm" type="button" disabled={state.openingId === notice.id} onClick={() => { void runtime.open(notice).then(() => runtime.dismiss(notice.id)).catch(() => {}); }}>{state.openingId === notice.id ? tr('Opening…', '正在打开…') : tr('Open conversation', '打开会话')}</Button></div>

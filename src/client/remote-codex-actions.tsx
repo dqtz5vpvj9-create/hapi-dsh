@@ -1,12 +1,14 @@
+import { userErrorText } from './error-policy.ts'
 /** Native actions use the canonical operation owner; a menu never owns a write. */
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import type { Context } from '@deepseek-ai/cordis'
 import type { SourceSession } from '../remote/protocol.ts'
 import { sourceSessionId } from '../remote/protocol.ts'
 import type { CodexCapabilities } from '../remote/codex-access.ts'
 import { projectNativeAction, type NativeActionKind, type NativeActionRecord } from './remote-operation-contracts.ts'
 import type { RemoteSourceSession } from './remote-sessions.ts'
+import { supportsNativePlanMode } from './remote-structured-input.ts'
 import { sourceIsOffline } from '../shared/source-connectivity.ts'
 import { useWorkspacePane } from './surface/pane-context.tsx'
 import { RemoteNativeServicesPanel } from './remote-native-services.tsx'
@@ -17,6 +19,7 @@ export function CodexActions({ ctx, session, metadata, zh, onSubpageChange, acti
   const store = useMemo(() => owner?.view(metadata.id) ?? emptyStore, [owner, metadata.id])
   const records = useSyncExternalStore(store.subscribe, store.getSnapshot)
   const [capabilities, setCapabilities] = useState<CodexCapabilities | null>(null)
+  const [collaborationModes, setCollaborationModes] = useState<readonly unknown[] | undefined>(undefined)
   const [error, setError] = useState(''), [busy, setBusy] = useState(false)
   const [lastIntent, setLastIntent] = useState<string | null>(null)
   const [servicesOpen, setServicesOpen] = useState(false)
@@ -27,15 +30,23 @@ export function CodexActions({ ctx, session, metadata, zh, onSubpageChange, acti
   useEffect(() => { onSubpageChange?.(servicesOpen); return () => onSubpageChange?.(false) }, [servicesOpen, onSubpageChange])
   useEffect(() => { if (!servicesOpen && returningFromServices.current) { returningFromServices.current = false; servicesButton.current?.focus({ preventScroll: true }) } }, [servicesOpen])
   const generation = useRef(0)
-  useEffect(() => { ++generation.current; setBusy(false); setLastIntent(null); return () => { ++generation.current } }, [session])
+  useEffect(() => { ++generation.current; setBusy(false); setLastIntent(null); setCapabilities(null); setCollaborationModes(undefined); return () => { ++generation.current } }, [session, metadata.id])
   useEffect(() => {
     const abort = new AbortController()
-    setCapabilities(null)
-    void session.sourceDirectory()?.capabilities(abort.signal).then(value => { if (!abort.signal.aborted) { setCapabilities(value); setError('') } }, cause => {
+    if (!actionsOpen) return () => abort.abort()
+    const directory = session.sourceDirectory?.()
+    void directory?.capabilities(abort.signal).then(async value => {
+      if (abort.signal.aborted) return
+      setCapabilities(value); setError('')
+      if (!metadata.codex && value.methods['collaborationMode/list'] === 'read' && typeof directory.list === 'function') {
+        const modes = await directory.list('collaborationMode/list', {}, abort.signal).catch(() => undefined)
+        if (!abort.signal.aborted) setCollaborationModes(modes)
+      }
+    }, cause => {
       if (!abort.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause))
     })
     return () => abort.abort()
-  }, [session, metadata.connection?.state])
+  }, [session, metadata.id, metadata.engine, metadata.connection?.state, metadata.codex, actionsOpen])
   const disabled = busy || !owner || sourceIsOffline(metadata)
   const intentOf = (kind: NativeActionKind): string => kind === 'plan' ? 'settings' : kind
   const unresolved = records.filter(record => projectNativeAction([record], record.intent).pending !== undefined)
@@ -69,20 +80,24 @@ export function CodexActions({ ctx, session, metadata, zh, onSubpageChange, acti
   const last = records.find(record => record.intent === lastIntent)
   const fork = records.find(record => record.kind === 'fork' && record.phase === 'accepted' && record.outcome?.targetNativeId)
   const collaborationMode = metadata.codex?.settings?.collaborationMode
-  const plan = collaborationMode && typeof collaborationMode === 'object' && 'mode' in collaborationMode && collaborationMode.mode === 'plan'
+  const plan = (collaborationMode && typeof collaborationMode === 'object' && 'mode' in collaborationMode && collaborationMode.mode === 'plan')
+    || metadata.agent?.mode === 'plan'
+  const activeModel = metadata.codex?.model ?? metadata.agent?.model ?? null
+  const activeEffort = metadata.codex?.reasoningEffort ?? metadata.agent?.reasoningEffort ?? null
+  const planSupported = Boolean(metadata.codex) || supportsNativePlanMode(metadata, capabilities ?? undefined, collaborationModes)
   if (servicesOpen) return <RemoteNativeServicesPanel session={session} api={ctx.remote.hhpi} chinese={zh} captureAccess={captureServiceAccess} back={() => { returningFromServices.current = true; setServicesOpen(false) }}/>
   return <div className="hapi-native-actions">
-    <Button ref={servicesButton} variant="ghost" size="sm" type="button" onClick={() => setServicesOpen(true)}>{zh ? '源连接与后台任务' : 'Source connections & background work'}</Button>
-    {metadata.codex?.model && <Button variant="ghost" size="sm" type="button" disabled={blocked('plan', 'thread/settings/update')} onClick={() => {
-      void run('plan', 'thread/settings/update', { collaborationMode: { mode: plan ? 'default' : 'plan', settings: { model: metadata.codex!.model, reasoning_effort: metadata.codex!.reasoningEffort, developer_instructions: null } } })
+    <Button ref={servicesButton} variant="ghost" size="sm" type="button" onClick={() => setServicesOpen(true)}>{zh ? '连接与后台任务' : 'Connections & background tasks'}</Button>
+    {activeModel && planSupported && <Button variant="ghost" size="sm" type="button" disabled={blocked('plan', 'thread/settings/update')} onClick={() => {
+      void run('plan', 'thread/settings/update', { collaborationMode: { mode: plan ? 'default' : 'plan', settings: { model: activeModel, reasoning_effort: activeEffort, developer_instructions: null } } })
     }}>{plan ? zh ? '切换为执行模式' : 'Switch to execution mode' : zh ? '切换为规划模式' : 'Switch to plan mode'}</Button>}
     <Button variant="ghost" size="sm" type="button" disabled={blocked('compact', 'thread/compact/start') || metadata.status !== 'idle'} onClick={() => { void run('compact', 'thread/compact/start', {}) }}>{zh ? '压缩上下文' : 'Compact context'}</Button>
     <Button variant="ghost" size="sm" type="button" disabled={blocked('review', 'review/start') || metadata.status !== 'idle'} onClick={() => { void run('review', 'review/start', { target: { type: 'uncommittedChanges' }, delivery: 'inline' }) }}>{zh ? '审查未提交更改' : 'Review uncommitted changes'}</Button>
     <Button variant="ghost" size="sm" type="button" disabled={blocked('fork', 'thread/fork')} onClick={() => { void run('fork', 'thread/fork', { excludeTurns: true }) }}>{zh ? '分支会话' : 'Fork conversation'}</Button>
     {fork && pane && <Button variant="ghost" size="sm" type="button" onClick={() => openFork(fork)}>{zh ? '打开分支会话' : 'Open forked conversation'}</Button>}
-    {last?.outcome && !unresolved.includes(last) && <p role={last.phase === 'rejected' ? 'alert' : 'status'}>{last.outcome.message}</p>}
-    {unresolved.map(record => <div key={record.intent}><p role="status">{record.outcome?.message ?? (zh ? '原操作等待源端确认。' : 'Waiting for the original source action.')}</p>
-      <Button variant="outline" size="sm" type="button" disabled={disabled} onClick={() => { void check(record) }}>{record.phase === 'prepared' ? zh ? '继续原请求' : 'Continue original request' : zh ? '检查原请求结果' : 'Check original request'}</Button></div>)}
-    {error && <p role="alert">{error}</p>}
+    {last?.outcome && !unresolved.includes(last) && <p role={last.phase === 'rejected' ? 'alert' : 'status'}>{last.phase === 'accepted' ? (zh ? '操作已完成。' : 'Action complete.') : userErrorText(last.outcome.message, zh ? 'zh' : 'en')}</p>}
+    {unresolved.map(record => <div key={record.intent}><p role="status">{(zh ? '已发送，等待源机回执…' : 'Sent; waiting for source receipt…')}</p>
+      <Button variant="outline" size="sm" type="button" disabled={disabled} onClick={() => { void check(record) }}>{record.phase === 'prepared' ? zh ? '继续未完成的操作' : 'Continue pending action' : zh ? '刷新状态' : 'Refresh status'}</Button></div>)}
+    {error && <p role="alert">{userErrorText(error, zh ? 'zh' : 'en')}</p>}
   </div>
 }

@@ -54,6 +54,24 @@ export const compactComposerStyles = String.raw`
 .hapi-composer-inline-steer:hover {background:color-mix(in srgb,var(--hapi-palette-accent,#359b6c) 20%,transparent)}
 .hapi-composer-inline-steer:focus-visible {outline:2px solid var(--hapi-palette-accent,#359b6c);outline-offset:2px}
 .hapi-pane [data-composer-card]:has(.hapi-compact-attach) .hapi-plan-trigger {flex:none;height:28px;min-height:28px;padding:0 6px;border-radius:999px}
+.hapi-source-controls [data-slot="hapi.source.model-actions"] {display:contents}
+.hapi-source-controls .hhpi-handoff-trigger {flex:none;min-width:44px;gap:4px}
+.hapi-pane [data-composer-card]:has(.hapi-compact-attach) .hapi-source-controls:has(.hhpi-handoff-trigger) [data-hapi-composer-picker="model"] {flex:0 1 auto;margin-inline-end:0;min-width:44px}
+.hapi-pane [data-composer-card]:has(.hapi-compact-attach) .hhpi-handoff-trigger {margin-inline-end:auto;gap:4px;padding-inline:8px}
+@container hapi-pane (max-width:520px) {
+ .hapi-pane [data-composer-card]:has(.hapi-compact-attach) .hhpi-handoff-trigger {padding-inline:2px}
+ .hhpi-handoff-trigger svg {display:none}
+}
+.hapi-model-group,.hapi-tool-group {display:contents}
+@container hapi-pane (max-width:620px) {
+ /* Let whole groups wrap when the current set of session tools will not fit. */
+ .hapi-pane [data-composer-card]:has(.hapi-compact-attach) {grid-template-rows:auto minmax(44px,auto) auto}
+ .hapi-pane [data-composer-card]:has(.hapi-compact-attach) .hapi-source-controls {height:auto;min-height:44px;flex-wrap:wrap!important}
+ .hapi-pane [data-composer-card]:has(.hapi-compact-attach) :is(.hapi-model-group,.hapi-tool-group) {display:flex;align-items:center;max-width:100%;min-width:0}
+ .hapi-model-group {flex:1 1 116px}
+ .hapi-model-group:has(.hhpi-handoff-trigger) {flex-basis:156px}
+ .hapi-tool-group {margin-inline-start:auto;flex-wrap:wrap;justify-content:flex-end}
+}
 .hapi-source-controls [data-slot="hapi.source.composer-tools"] {display:contents}
 .hapi-picker-actions .hapi-composer-expand-more {display:none}
 @container hapi-pane (max-width:520px) {
@@ -114,4 +132,42 @@ export const compactComposerStyles = String.raw`
 .hapi-workspace-mobile[data-software-keyboard]>.hapi-statusbar {display:none}
 .hhpi-plan-actions {margin:12px 0 8px;font:inherit}.hhpi-plan-actions>div {display:flex;flex-wrap:wrap;gap:8px}.hhpi-plan-actions button {min-height:44px;padding:8px 16px;border:1px solid var(--dsw-alias-border-l2);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font:inherit;cursor:pointer}.hhpi-plan-actions>div>button:first-child {background:var(--hapi-accent);color:white;border-color:transparent}.hhpi-plan-actions button:disabled {opacity:.45;cursor:default}.hhpi-plan-actions p {font-size:13px}
 .hhpi-question-history-actions {display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}.hhpi-question-history-actions button {padding:4px 10px;border:1px solid var(--dsw-alias-border-l1,rgba(128,128,128,.28));border-radius:8px;background:var(--dsw-alias-bg-layer-2,transparent);color:var(--dsw-alias-label-primary);font:inherit;font-size:12px;cursor:pointer}.hhpi-question-history-actions button:hover {background:var(--dsw-alias-interactive-bg-hover,rgba(128,128,128,.12))}
+[data-composer-dock]:has(.hapi-agy-meter) > span {display:none!important}
+.hapi-agy-meter {display:inline-flex;align-items:center}
+.hapi-agy-meter-trigger {display:inline-flex;align-items:center;gap:5px;padding:2px 6px;border:0;border-radius:6px;background:transparent;color:var(--dsw-alias-label-tertiary,#6b7280);font:inherit;font-size:12px;line-height:18px;font-variant-numeric:tabular-nums;cursor:pointer}
+.hapi-agy-meter-trigger:hover {background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04));color:var(--dsw-alias-label-primary,#111827)}
+.hapi-agy-meter-track {fill:none;stroke:var(--dsw-alias-border-l2,rgba(128,128,128,.22));stroke-width:2}
+.hapi-agy-meter-fill {fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round}
+.hapi-agy-meter-panel {position:fixed;z-index:1200;width:min(312px,calc(100vw - 24px));padding:14px 16px;border-radius:14px;border:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.08));background:var(--dsw-specific-menu,var(--dsw-alias-bg-layer-1,#fff));box-shadow:var(--dsw-elevation-panel,0 10px 28px rgba(0,0,0,.12));color:var(--dsw-alias-label-primary,#111827);font-size:13px;box-sizing:border-box}
+.hapi-agy-meter-header {display:flex;align-items:baseline;gap:6px;margin-bottom:8px}
+.hapi-agy-meter-headline {color:var(--dsw-alias-label-tertiary,#6b7280);font-size:13px}
+.hapi-agy-meter-percent {font-weight:600;font-variant-numeric:tabular-nums}
+.hapi-agy-meter-figures {margin-inline-start:auto;font-variant-numeric:tabular-nums;font-size:12px;color:var(--dsw-alias-label-secondary,#374151)}
+.hapi-agy-meter-bar {height:6px;border-radius:999px;background:var(--dsw-alias-bg-layer-2,rgba(128,128,128,.14));overflow:hidden}
+.hapi-agy-meter-bar-sm {height:5px}
+.hapi-agy-meter-segment {height:100%;border-radius:999px;background:var(--dsw-alias-label-secondary,#6b7280);transition:width .2s ease}
+.hapi-agy-meter-segment[data-tone="ok"] {background:var(--hapi-palette-accent,#359b6c)}
+.hapi-agy-meter-segment[data-tone="warning"] {background:#d97706}
+.hapi-agy-meter-segment[data-tone="danger"] {background:#dc2626}
+.hapi-agy-meter-divider {margin-top:12px;padding-top:12px;border-top:1px solid var(--dsw-alias-border-l1,rgba(0,0,0,.08))}
+.hapi-agy-meter-quota-head {display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.hapi-agy-meter-quota-title {font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary,#374151)}
+.hapi-agy-meter-refresh {border:0;border-radius:6px;padding:2px 8px;background:transparent;color:var(--hapi-palette-accent,#359b6c);font:inherit;font-size:12px;cursor:pointer}
+.hapi-agy-meter-refresh:hover {background:var(--dsw-alias-interactive-bg-hover,rgba(0,0,0,.04))}
+.hapi-agy-meter-refresh:disabled {opacity:.5;cursor:default}
+.hapi-agy-meter-group {margin-top:8px}
+.hapi-agy-meter-group-name {font-size:11px;font-weight:600;color:var(--dsw-alias-label-tertiary,#6b7280);margin-bottom:5px}
+.hapi-agy-meter-bucket {margin-bottom:8px}
+.hapi-agy-meter-bucket:last-child {margin-bottom:0}
+.hapi-agy-meter-bucket-row {display:flex;align-items:baseline;justify-content:space-between;margin-bottom:4px;font-size:12px}
+.hapi-agy-meter-bucket-label {color:var(--dsw-alias-label-secondary,#374151)}
+.hapi-agy-meter-bucket-val {font-weight:600;font-variant-numeric:tabular-nums}
+.hapi-agy-meter-bucket-val[data-tone="danger"] {color:#dc2626}
+.hapi-agy-meter-bucket-val[data-tone="warning"] {color:#d97706}
+.hapi-agy-meter-reset {margin-top:2px;font-size:11px;color:var(--dsw-alias-label-tertiary,#6b7280);font-variant-numeric:tabular-nums}
+.hapi-agy-meter-status,.hapi-agy-meter-error {margin:4px 0 0;font-size:12px;color:var(--dsw-alias-label-tertiary,#6b7280)}
+.hapi-agy-meter-accounts {display:flex;flex-direction:column;gap:6px;margin:6px 0 10px}
+.hapi-agy-meter-account-row {display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;color:var(--dsw-alias-label-secondary,#4b5563)}
+.hapi-agy-meter-account-row select {max-width:220px;font-size:12px;padding:2px 4px;border-radius:6px}
+.hapi-agy-meter-error {color:#dc2626}
 `

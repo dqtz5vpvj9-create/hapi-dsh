@@ -1,4 +1,4 @@
-import { Button } from '@deepseek-ai/dsh-client-ui-primitives'
+import { Button } from '@deepseek-ai/dsh-client-ui-primitives/client'
 import { useEffect, useRef, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { WorkspaceTranslate } from './locales.ts'
@@ -23,7 +23,7 @@ export function PaneSourceStatus({ target, children, t }: {
         return () => { target.ownerDocument.removeEventListener('pointerdown', outside); target.ownerDocument.removeEventListener('keydown', escape) }
     }, [target])
     if (!target) return null
-    const label = translate(t, 'Source status and receipts', '会话状态与回执')
+    const label = translate(t, 'Conversation status', '会话状态')
     return createPortal(<details ref={details} className="hapi-pane-source-status">
         <summary title={label} aria-label={label}>
             {label}

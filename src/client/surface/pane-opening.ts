@@ -53,20 +53,29 @@ export function observePaneOpening(target: HTMLElement, identity: DiagnosticIden
 } {
     const timing = new PaneOpeningTiming(identity, warm)
     let stopped = false, contentMounted = false, composerMounted = false
+    let paint: number | undefined
     target.dataset.hapiPaneOpening = 'loading'
     const stop = (outcome?: 'closed' | 'hidden' | 'error' | 'timeout'): void => {
         if (stopped) return
+        if (paint !== undefined) cancelAnimationFrame(paint)
         stopped = true; observer.disconnect(); clearTimeout(timeout); timing.stop(outcome)
-        target.dataset.hapiPaneOpening = timing.complete ? 'painting' : outcome ?? 'closed'
-        if (timing.complete) requestAnimationFrame(() => requestAnimationFrame(() => {
-            target.dataset.hapiPaneOpening = 'ready'
-        }))
+        target.dataset.hapiPaneOpening = outcome ?? 'closed'
     }
     const sample = (): void => {
-        if (stopped) return
+        if (stopped || paint !== undefined) return
         if (!contentMounted && target.querySelector('[data-chat-node-key]')) { contentMounted = true; timing.mark('content') }
         if (!composerMounted && target.querySelector('[data-composer-input]')) { composerMounted = true; timing.mark('composer') }
-        if (timing.complete) stop()
+        if (timing.complete) {
+            observer.disconnect(); clearTimeout(timeout)
+            target.dataset.hapiPaneOpening = 'painting'
+            paint = requestAnimationFrame(() => {
+                if (stopped || !target.isConnected) return
+                paint = requestAnimationFrame(() => {
+                    if (stopped || !target.isConnected) return
+                    stop(); target.dataset.hapiPaneOpening = 'ready'
+                })
+            })
+        }
     }
     const observer = new MutationObserver(sample)
     const timeout = setTimeout(() => stop('timeout'), 30_000)

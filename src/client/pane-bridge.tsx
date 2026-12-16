@@ -2,12 +2,12 @@ import type { Context } from '@deepseek-ai/cordis'
 import { useEffect, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from 'react'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { StoreHandle } from '@deepseek-ai/dsh-client-store'
-import type { PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots'
+import type { PropsRuntime, PropsStore } from '@deepseek-ai/dsh-client-ui-slots/client'
 import type { SidebarRightState, SurfaceActions, TabRecord, SidebarRightNavigationParams, SidebarRightResourceParams } from '@deepseek-ai/dsh-client-ui-sidebar-right/client'
 import type { DshPaneTarget } from '../workspace/dsh-view.ts'
 import { parseDshPaneTarget, parseNavigationValue } from '../workspace/dsh-view.ts'
 
-declare module '@deepseek-ai/dsh-client-ui-slots' {
+declare module '@deepseek-ai/dsh-client-ui-slots/client' {
     interface SlotMap { 'hapi.remote.bridge': { kind: 'single'; scope: 'session' } }
 }
 

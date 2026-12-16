@@ -1,12 +1,13 @@
+import { userErrorText } from './error-policy.ts'
 /** Explicit local export of old browser drafts. Never assigns them to the signed-in account. */
-import { useEffect, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client'
 import type {} from './workspace-ui.ts'
 
-const prefixes = ['hapi-dsh:composer-draft:v1:', 'hhpi:composer-draft:v2:', 'dsh.conversation.', 'hapi-dsh:workspace:v1:',
+const prefixes = ['hhpi:dictation:', 'hapi-dsh:composer-draft:v1:', 'hhpi:composer-draft:v2:', 'dsh.conversation.', 'hapi-dsh:workspace:v1:',
     'hapi.scratchlist.v1.', 'hapi-dsh:schedule:', 'hapi-dsh:note-draft:', 'hapi-dsh:title-draft:']
-const databaseNames = new Set(['hapi-dsh-composer-attachments', 'hapi-dsh-source-document-drafts', 'hapi-dsh-draft-handoffs', 'hapi-dsh-composer-parking', 'hapi-dsh-initial-task', 'hapi-share-transfers',
+const databaseNames = new Set(['hapi-dsh-composer-attachments', 'hapi-dsh-source-document-drafts', 'hapi-dsh-composer-drafts', 'hapi-dsh-composer-parking', 'hapi-dsh-initial-task', 'hapi-share-transfers',
     'hhpi-workspace-document-drafts', 'hhpi-workspace-file-mutations', 'hhpi-operations-v1'])
 const selectedKey = (key: string) => prefixes.some(prefix => key.startsWith(prefix))
     || /^hapi-dsh:host:[^:]+:pane:[^:]+:dsh\.conversation\./u.test(key)
@@ -90,25 +91,25 @@ export function installBrowserRecovery(ctx: Context): () => void {
         const language = useSyncExternalStore(listener => ctx.locale.subscribe(listener), () => ctx.locale.getSnapshot().active)
         const identity = useSyncExternalStore(ctx.hapiWorkspaceUi.application.subscribe, ctx.hapiWorkspaceUi.application.getSnapshot)
         const tr = (en: string, zh: string) => language.startsWith('zh') ? zh : en
-        const [summary, setSummary] = useState<{ records: number; bytes: number }>(), [error, setError] = useState(''), [busy, setBusy] = useState(false)
-        useEffect(() => { setSummary(undefined); setError('') }, [identity])
+        const [summary, setSummary] = useState<{ records: number; bytes: number }>(), [error, setError] = useState(''), [busy, setBusy] = useState(false), busyRef = useRef(false), mountedRef = useRef(true)
+        useEffect(() => { setSummary(undefined); setError('') }, [identity]); useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false } }, [])
         const run = async (download: boolean) => {
-            if (!identity || busy) return
-            setBusy(true); setError('')
+            if (!identity || busyRef.current || busy) return
+            busyRef.current = true; setBusy(true); setError('')
             try {
                 const snapshot = await captureBrowserRecovery(localStorage, indexedDB, location.origin)
-                identity.signal.throwIfAborted()
+                identity.signal.throwIfAborted(); if (!mountedRef.current) return
                 setSummary(browserRecoverySummary(snapshot))
                 if (download) {
                     const data = await encodeBrowserRecovery(snapshot)
-                    identity.signal.throwIfAborted()
+                    identity.signal.throwIfAborted(); if (!mountedRef.current) return
                     const url = URL.createObjectURL(new Blob([JSON.stringify(data)], { type: 'application/json' }))
                     const link = document.createElement('a'); link.href = url; link.download = 'hhpi-browser-recovery.json'
                     document.body.append(link); link.click(); link.remove()
                     setTimeout(() => URL.revokeObjectURL(url), 1000)
                 }
-            } catch (cause) { if (!identity.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)) }
-            finally { setBusy(false) }
+            } catch (cause) { if (mountedRef.current && !identity.signal.aborted) setError(cause instanceof Error ? cause.message : String(cause)) }
+            finally { busyRef.current = false; if (mountedRef.current) setBusy(false) }
         }
         return <section className="hapi-notification-settings" aria-label={tr('Saved browser data', '浏览器中的旧数据')}>
             <h2>{tr('Saved browser data', '浏览器中的旧数据')}</h2>
@@ -116,7 +117,7 @@ export function installBrowserRecovery(ctx: Context): () => void {
                 '旧版草稿可能没有记录所属账号或机器。可下载本地恢复文件，保留文字、附件和工作区布局，供恢复使用。')}</p>
             <p>{tr('This export stays on this device. Existing data is kept and no message is sent.', '文件只保存到本机；原有数据保留，不会发送消息。')}</p>
             {summary && <p role="status">{tr(`${summary.records} saved records · approximately ${(summary.bytes / 1024).toFixed(1)} KiB`, `${summary.records} 条记录，约 ${(summary.bytes / 1024).toFixed(1)} KiB`)}</p>}
-            {error && <p role="alert" className="hapi-notification-error">{error}</p>}
+            {error && <p role="alert" className="hapi-notification-error">{userErrorText(error, language)}</p>}
             <div className="hapi-notification-actions"><button type="button" disabled={!identity || busy} onClick={() => { void run(false) }}>{tr('Check saved data', '检查旧数据')}</button>
                 <button type="button" disabled={!identity || busy} onClick={() => { void run(true) }}>{busy ? tr('Preparing…', '正在准备…') : tr('Download recovery file', '下载恢复文件')}</button></div>
         </section>

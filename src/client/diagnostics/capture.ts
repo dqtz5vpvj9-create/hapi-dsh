@@ -1,11 +1,9 @@
 /** Browser cause capture for the diagnostics ring buffer.
  *
- * Console text, error messages and stacks are NOT stored (they can carry
- * prompts, URLs, tokens and file content). Only an allowlisted classification,
- * the error name and explicit connection-state changes are recorded.
+ * Console strings and error messages are retained up to the diagnostic limit.
  * Console hooks always call the original handler (guarded pass-through).
  */
-import { diagnosticsCore, safeToken, type DiagnosticsCore } from './state.ts'
+import { diagnosticText, diagnosticsCore, safeToken, type DiagnosticsCore } from './state.ts'
 
 const CONNECTION_PATTERN = /reconnect|connection lost|disconnect|websocket|socket|retry|throttl|backoff|connection closed|network error/i
 const CONNECTION_CLASS = /connection|websocket|socket|reconnect/i
@@ -33,6 +31,11 @@ function errorName(value: unknown): string | undefined {
   return undefined
 }
 
+function errorMessage(value: unknown): string | undefined {
+  const message = value && typeof value === 'object' ? Reflect.get(value, 'message') : value
+  return diagnosticText(message, 2048)
+}
+
 interface ConsoleLike { error: (...args: unknown[]) => void; warn: (...args: unknown[]) => void }
 
 /** The capture is page-global; repeated pane installs are no-ops. */
@@ -43,11 +46,18 @@ export function installBrowserCapture(core: DiagnosticsCore = diagnosticsCore())
   target[WINDOW_KEY] = true
   const consoleLike = globalThis.console as unknown as ConsoleLike
   const original = { error: consoleLike.error, warn: consoleLike.warn }
+  const isBenignAbort = (args: unknown[]): boolean => args.some(arg =>
+    (arg instanceof Error && arg.name === 'AbortError' && /view was released/i.test(arg.message))
+    || (typeof arg === 'string' && /Sidebar Session opening failed:/i.test(arg) && args.some(other =>
+      (other instanceof Error && (other.name === 'AbortError' || /view was released/i.test(other.message)))
+      || (typeof other === 'string' && /view was released/i.test(other)))))
   const record = (level: 'error' | 'warn', args: unknown[]): void => {
     try {
+      if (isBenignAbort(args)) return
       const code = classify(args), name = errorName(args[0])
+      const message = args.map(errorMessage).filter((part): part is string => part !== undefined).join(' ').slice(0, 2048)
       core.add({ source: code === 'connection' ? 'connection' : 'console', event: level === 'error' ? 'console.error' : 'console.warn',
-        ...(code ? { code } : {}), ...(name ? { errorName: name } : {}) })
+        ...(code ? { code } : {}), ...(name ? { errorName: name } : {}), ...(message ? { message } : {}) })
     } catch { /* diagnostics must never break the console */ }
   }
   consoleLike.error = (...args: unknown[]): void => {
@@ -61,13 +71,15 @@ export function installBrowserCapture(core: DiagnosticsCore = diagnosticsCore())
   const onError = (event: ErrorEvent): void => {
     try {
       const name = errorName(event.error)
-      core.add({ source: 'window', event: 'window.error', ...(name ? { errorName: name } : {}) })
+      const message = errorMessage(event.error) ?? diagnosticText(event.message, 2048)
+      core.add({ source: 'window', event: 'window.error', ...(name ? { errorName: name } : {}), ...(message ? { message } : {}) })
     } catch { /* ignore */ }
   }
   const onRejection = (event: PromiseRejectionEvent): void => {
     try {
       const name = errorName(event.reason)
-      core.add({ source: 'window', event: 'window.unhandledrejection', ...(name ? { errorName: name } : {}) })
+      const message = errorMessage(event.reason)
+      core.add({ source: 'window', event: 'window.unhandledrejection', ...(name ? { errorName: name } : {}), ...(message ? { message } : {}) })
     } catch { /* ignore */ }
   }
   window.addEventListener('error', onError)

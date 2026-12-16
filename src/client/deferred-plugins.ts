@@ -4,9 +4,9 @@ import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-client-modules/client';
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client';
 import type { WebBootGraph } from '@deepseek-ai/dsh-client-modules/client';
-import { assertStableBootEntries, deferredBootStages, independentBootBatches, workspaceResourceBootGraph } from '../shared/boot-graph.ts';
-import { parseSessionResourceId, type WorkspaceController } from './controller.ts';
-import { isSourceSessionId, parseSourceSessionId } from '../remote/protocol.ts';
+import { assertStableBootEntries, deferredBootStages, independentBootBatches, pinActiveBootEntries, workspaceResourceBootGraph } from '../shared/boot-graph.ts';
+import { parseCanonicalWorkspaceSession } from '../shared/session-resource-id.ts';
+import type { WorkspaceController } from './controller.ts';
 import { observeForegroundActivity } from './foreground-activity.ts';
 
 export type DeferredPluginDemand = (() => 'pending' | 'ready' | 'requested') & {
@@ -21,15 +21,15 @@ export function workspaceDeferredDemand(workspace: WorkspaceController, hostId =
         if (workspace.pendingStartupSourceId) return 'pending';
         const pane = workspace.store.focusedPane(), resource = pane.resource;
         if (resource.kind === 'empty') return hostId === 'local' ? 'ready' : 'pending';
-        let address: ReturnType<typeof parseSessionResourceId>;
-        try { address = parseSessionResourceId(resource.sessionId); } catch { return 'ready'; }
+        let address: ReturnType<typeof parseCanonicalWorkspaceSession>;
+        try { address = parseCanonicalWorkspaceSession(resource.sessionId); } catch { return 'ready'; }
         if (hostId !== 'local' && address.hostId !== hostId) return 'pending';
         if (resource.kind !== 'chat') return 'requested';
         const surface = document.querySelector<HTMLElement>(`[data-hapi-pane-instance="${CSS.escape(pane.id)}"]`);
         if (surface?.dataset.hapiPaneBootFailed === 'true') return 'ready';
-        if (address.hostId === 'local' && isSourceSessionId(address.sessionId)) {
+        if (address.hostId === 'local' && address.source) {
             try {
-                const { machineId } = parseSourceSessionId(address.sessionId);
+                const { machineId } = address.source;
                 if (workspace.getSnapshot().catalogDiscovery.hosts.some(host => host.id === machineId && host.phase === 'pending')) return 'pending';
             } catch { return 'ready'; }
         }
@@ -151,8 +151,9 @@ export function installDeferredPlugins(ctx: Context, host?: DeferredPluginHost, 
                         if (!response.ok) throw new Error(`Plugin graph HTTP ${response.status}`);
                         return (await response.json() as { graph: WebBootGraph }).graph;
                     });
-                    const graph = await loadGraph(signal);
+                    const rawGraph = await loadGraph(signal);
                     signal.throwIfAborted();
+                    const graph = pinActiveBootEntries(rawGraph, ctx.modules.manifest.modules);
                     assertStableBootEntries(graph, ctx.modules.manifest.modules);
                     const complete = settingsRequested;
                     let fullSynced = false;
@@ -161,9 +162,10 @@ export function installDeferredPlugins(ctx: Context, host?: DeferredPluginHost, 
                     // activity again after each stage's resources have arrived.
                     await syncDeferredStages(graph, {
                         preload, sync: async next => {
-                            assertStableBootEntries(next, ctx.modules.manifest.modules);
-                            await ctx.modules.entries.sync(next);
-                            fullSynced = next.entries.length === graph.entries.length;
+                            const pinned = pinActiveBootEntries(next, ctx.modules.manifest.modules);
+                            assertStableBootEntries(pinned, ctx.modules.manifest.modules);
+                            await ctx.modules.entries.sync(pinned);
+                            fullSynced = pinned.entries.length === graph.entries.length;
                         }, idle,
                         requested: () => settingsRequested,
                         signal,
@@ -218,7 +220,7 @@ export function installDeferredPlugins(ctx: Context, host?: DeferredPluginHost, 
     performance.mark('hapi:conversation-plugins-ready');
     start();
     return () => {
-        lifetime.abort(); removeDemand(); removeResourceDemand?.(); cancelAnimationFrame(frame); activity.dispose();
+        lifetime.abort();  removeDemand(); removeResourceDemand?.(); cancelAnimationFrame(frame); activity.dispose();
         for (const link of preloadLinks) link.remove();
         preloadLinks.clear();
     };
