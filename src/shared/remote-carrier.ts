@@ -1,3 +1,4 @@
+import { hostAccess } from '../shared/host-access.ts';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-client-connection';
@@ -23,7 +24,7 @@ export function installRemoteWebSource(ctx: Context, identity: RuntimeIdentityV1
         const runtime = scope.get('dshRemote') as RemoteOwnerRuntime;
         scope.effect(() => runtime.registerWebSource(() => new WebSourceCarrier({
             origin: scope.webServer.getOrigin(),
-            authenticatedUrl: origin => scope.connection.authenticatedUrl(origin),
+            authenticatedUrl: origin => hostAccess(scope).authenticatedUrl(origin),
         }, identity)), 'hhpi: Remote source Web carrier');
     });
 }

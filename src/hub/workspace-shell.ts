@@ -10,6 +10,8 @@ import type { FederationHub } from './federation.ts';
 import type { WorkspaceRepository } from './workspaces.ts';
 import { SOURCE_HOST_CONTRACT as HHPI_HOST_CONTRACT } from '../remote/service.ts';
 import { uploadFailureLimit, uploadFailureSchema, type UploadFailure } from '../upload-diagnostics.ts';
+import { causalTraceBatchSchema, type CausalTraceBatch, type CausalTraceResult } from '../causal-trace.ts';
+import type { CausalTraceLedger } from './trace-ledger.ts';
 
 const allowUploadFailure = uploadFailureLimit(30);
 
@@ -17,10 +19,11 @@ declare module '@deepseek-ai/cordis' { interface Context { hhpiWorkspaceShell: W
 /** Existing workspace wire names are retained; no HAPI client or credential is constructed. */
 export class WorkspaceShell extends TypertRemoteService {
     private readonly identity: string;
-    constructor(ctx: Context, private readonly federation: FederationHub, private readonly workspace: WorkspaceRepository, profileIdentity: string) {
+    constructor(ctx: Context, private readonly federation: FederationHub, private readonly workspace: WorkspaceRepository, profileIdentity: string,
+        private readonly traces?: CausalTraceLedger) {
         super(ctx, 'hhpiWorkspaceShell', { namespace: 'hapi' });
         this.identity = `hhpi-${createHash('sha256').update(profileIdentity).digest('hex').slice(0, 24)}`;
-        const methods = new Set(['catalog', 'workspaceGet', 'workspacePut', 'uploadFailure']);
+        const methods = new Set(['catalog', 'workspaceGet', 'workspacePut', 'uploadFailure', 'recordTraces']);
         ctx.effect(() => ctx.typert.register({ package: 'hapi-dsh', face: 'host', schemas: [],
             invocations: [...HAPI_REMOTE.descriptors.filter(descriptor => methods.has(descriptor.method)).map(descriptor => ({ ...descriptor, service: 'hhpiWorkspaceShell' })), ...HHPI_HOST_CONTRACT.invocations, ...APP_SERVICES_HOST_CONTRACT.invocations, ...SOURCE_ALIAS_HOST_CONTRACT.invocations],
             model: { services: [{ key: 'hhpiWorkspaceShell', exportName: 'WorkspaceShell', tags: [], members: [], types: [], summary: 'HHPI workspace and machine directory.' }, ...HHPI_HOST_CONTRACT.services, ...APP_SERVICES_HOST_CONTRACT.services, ...SOURCE_ALIAS_HOST_CONTRACT.services], events: [], objects: [] },
@@ -43,5 +46,10 @@ export class WorkspaceShell extends TypertRemoteService {
         // existing stderr is the durable Host log, including without a log UI.
         if (allowUploadFailure()) process.stderr.write(`Attachment upload failure ${JSON.stringify(report)}\n`);
         return null;
+    }
+    @Remote('recordTraces')
+    async recordTraces(request: CausalTraceBatch): Promise<CausalTraceResult> {
+        const batch = causalTraceBatchSchema.parse(request);
+        return this.traces?.record(batch) ?? { recorded: 0, anomalies: 0 };
     }
 }

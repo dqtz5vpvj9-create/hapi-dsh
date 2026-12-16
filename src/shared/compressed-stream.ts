@@ -42,15 +42,28 @@ export function mountCompressedStream(services: StreamCarrierServices): () => vo
         if (denied) { reject(denied); return; }
         const origin = services.webServer.getOrigin(), url = new URL(OFFICIAL_STREAM_PATH, origin);
         url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
-        const offered = request.headers['sec-websocket-protocol']?.split(',').map(value => value.trim());
-        const upstream = new WebSocket(url, offered, { perMessageDeflate: false, autoPong: false,
-            handshakeTimeout: 15_000, followRedirects: false,
-            // DSH signs cookies for the public Host authority. Loopback is
-            // only the network destination; preserve the admitted audience
-            // and Origin exactly, including behind a TLS reverse proxy.
-            headers: { host: request.headers.host!, ...(request.headers.origin ? { origin: request.headers.origin } : {}),
-                ...(request.headers.cookie ? { cookie: request.headers.cookie } : {}),
-                ...(request.headers.authorization ? { authorization: request.headers.authorization } : {}) } });
+        if (typeof request.headers.host !== 'string' || !request.headers.host.trim()) { reject(400); return; }
+        const rawProtocol = request.headers['sec-websocket-protocol'];
+        let offered: string[] | undefined;
+        if (rawProtocol !== undefined) {
+            if (typeof rawProtocol !== 'string') { reject(400); return; }
+            offered = rawProtocol.split(',').map(value => value.trim());
+            if (offered.length > 16 || new Set(offered).size !== offered.length
+                || offered.some(protocol => !/^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,128}$/.test(protocol))) {
+                reject(400); return;
+            }
+        }
+        let upstream: WebSocket;
+        try {
+            upstream = new WebSocket(url, offered, { perMessageDeflate: false, autoPong: false,
+                handshakeTimeout: 15_000, followRedirects: false,
+                // DSH signs cookies for the public Host authority. Loopback is
+                // only the network destination; preserve the admitted audience
+                // and Origin exactly, including behind a TLS reverse proxy.
+                headers: { host: request.headers.host, ...(request.headers.origin ? { origin: request.headers.origin } : {}),
+                    ...(request.headers.cookie ? { cookie: request.headers.cookie } : {}),
+                    ...(request.headers.authorization ? { authorization: request.headers.authorization } : {}) } });
+        } catch { reject(400); return; }
         let browser: WebSocket | undefined;
         const dispose = (): void => { upstream.terminate(); browser?.terminate(); socket.destroy(); };
         connections.add(dispose);

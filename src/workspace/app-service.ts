@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis';
 import { Remote, RemoteError, TypertRemoteService, type Principal } from '@deepseek-ai/dsh-typert-protocol';
-import type { AppServiceContext, AppServiceRequest, AppServiceResponse } from './app-service-types.ts';
+import type { HostAppContext, AppServiceContext, AppServiceRequest, AppServiceResponse } from './app-service-types.ts';
 import type { AppNotificationService } from './notification-service.ts';
 import { ReadStateService } from './read-state-service.ts';
 
@@ -18,7 +18,7 @@ export class AppServicesController extends TypertRemoteService {
     private readonly reads: AppReadService | undefined;
     private readonly lifetime = new AbortController();
     constructor(ctx: Context, private readonly options: {
-        context(principal: Principal): AppServiceContext;
+        context(principal: Principal): HostAppContext;
         notifications: AppNotificationService; reads?: AppReadService; shares?: AppShareService;
         /** A Host-owned private SQLite file. Injected reads remain caller-owned. */
         readStatePath?: string;
@@ -33,17 +33,17 @@ export class AppServicesController extends TypertRemoteService {
         if (!invocation) throw new RemoteError('remote-access/denied', 'An authenticated application connection is required.', { action: 'appServices', reason: 'no-allow' });
         const lifetime = AbortSignal.any([this.lifetime.signal, invocation.signal, invocation.peer.signal, ...(signal ? [signal] : [])]);
         lifetime.throwIfAborted();
-        const context = this.options.context(invocation.peer.principal) as AppServiceContext & { authorizeSources?(sources: readonly import('./app-service-types.ts').AppSourceRoute[]): Promise<void> };
-        const wrapped: AppServiceContext & { authorizeSources?(sources: readonly import('./app-service-types.ts').AppSourceRoute[]): Promise<void> } = {
+        const context = this.options.context(invocation.peer.principal);
+        const wrapped: HostAppContext = {
             scope: context.scope,
             authorizeSource: async source => {
                 lifetime.throwIfAborted();
-                await context.authorizeSource(source);
+                await context.authorizeSource(source, lifetime);
                 lifetime.throwIfAborted();
             },
             ...(context.authorizeSources ? { authorizeSources: async sources => {
                 lifetime.throwIfAborted();
-                await context.authorizeSources!(sources);
+                await context.authorizeSources!(sources, lifetime);
                 lifetime.throwIfAborted();
             } } : {}),
         };
@@ -67,10 +67,11 @@ export class AppServicesController extends TypertRemoteService {
         return this.call(signal, context => this.options.notifications.appNotificationResolve(context, request));
     }
     @Remote('appReadState')
-    appReadState(request: AppServiceRequest<'appReadState'>, signal?: AbortSignal) {
+    appReadState(request?: AppServiceRequest<'appReadState'>, source?: AppServiceRequest<'appReadState'>['source'], signal?: AbortSignal) {
         return this.call(signal, context => {
             if (!this.reads) throw new Error('Reading synchronization is not registered on this Host.');
-            return this.reads.appReadState(context, request);
+            if (request && source !== undefined) throw new Error('Ambiguous read-state request.');
+            return this.reads.appReadState(context, request ?? { source: source! });
         });
     }
     @Remote('appReadStateWrite')
@@ -81,10 +82,11 @@ export class AppServicesController extends TypertRemoteService {
         });
     }
     @Remote('appReadStates')
-    appReadStates(request: AppServiceRequest<'appReadStates'>, signal?: AbortSignal) {
+    appReadStates(request?: AppServiceRequest<'appReadStates'>, sources?: AppServiceRequest<'appReadStates'>['sources'], signal?: AbortSignal) {
         return this.call(signal, context => {
             if (!this.reads) throw new Error('Reading synchronization is not registered on this Host.');
-            return this.reads.appReadStates(context, request);
+            if (request && sources !== undefined) throw new Error('Ambiguous read-state request.');
+            return this.reads.appReadStates(context, request ?? { sources: sources! });
         });
     }
     @Remote('appShareCreate')

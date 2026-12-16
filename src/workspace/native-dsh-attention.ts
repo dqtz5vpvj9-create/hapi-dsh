@@ -1,6 +1,6 @@
 /** Committed native events supply notification positions; no directory or transcript polling. */
 import type { SessionEvent } from '@deepseek-ai/dsh-session';
-import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session/surface';
+import { isAppendSurfaceEvent } from '@deepseek-ai/dsh-session';
 import type {} from '@deepseek-ai/dsh-user-approval/types';
 import { SourceAttentionAggregateJournal, attentionFromDshEvent, type SourceAttentionSourceFeed } from './notification-events.ts';
 

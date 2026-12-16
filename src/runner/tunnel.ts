@@ -1,6 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import WebSocket, { type RawData } from 'ws';
-import { MAX_FRAME_BYTES, encodeDataFrame, parseDataFrame, parseFrame, type DataLane, type FederationFrame } from './protocol.ts';
+import { MAX_FRAME_BYTES, TUNNEL_WINDOW_FRAMES, encodeDataFrame, parseDataFrame, parseFrame, type DataLane, type FederationFrame } from './protocol.ts';
+
+export interface TunnelDataWindow {
+    push(id: string, lane: DataLane, data: Buffer, binary?: boolean): Promise<void>;
+    flush(): Promise<void>;
+}
 
 export function bytes(data: RawData): Buffer {
     return Array.isArray(data) ? Buffer.concat(data) : Buffer.from(data instanceof ArrayBuffer ? new Uint8Array(data) : data);
@@ -16,9 +21,11 @@ export async function deliverSocketData(socket: WebSocket | undefined, frame: Ex
     } catch { socket.terminate(); } // The channel's close handler drains its queue and sends ws-close.
 }
 
-/** Per-chunk acknowledgments bound buffering independently for every live HTTP/WS channel. */
+/** Per-channel ordered receive chains + sliding-window acknowledgments prevent
+ * head-of-line blocking across channels while bounding per-channel memory. */
 export class Tunnel {
     private readonly pending = new Map<string, { resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+    private readonly receiveChains = new Map<string, Promise<void>>();
     private closed = false;
     private alive = true;
     private readonly heartbeat: ReturnType<typeof setInterval>;
@@ -35,9 +42,19 @@ export class Tunnel {
                 if (waiter) { clearTimeout(waiter.timer); this.pending.delete(frame.ticket); waiter.resolve(); }
                 return;
             }
-            void Promise.resolve().then(() => this.receive(frame)).then(async () => {
+            const chainKey = 'id' in frame ? frame.id : '__control__';
+            const controlBarrier = chainKey !== '__control__' ? this.receiveChains.get('__control__') : undefined;
+            const prev = this.receiveChains.get(chainKey) ?? Promise.resolve();
+            const base = controlBarrier ? Promise.all([controlBarrier, prev]).then(() => {}) : prev;
+            const next = base.then(async () => {
+                if (this.closed) return;
+                await this.receive(frame);
                 if (frame.type === 'data') await this.send({ type: 'ack', ticket: frame.ticket });
             }).catch(() => this.close(1011));
+            const tracked = next.finally(() => {
+                if (this.receiveChains.get(chainKey) === tracked) this.receiveChains.delete(chainKey);
+            });
+            this.receiveChains.set(chainKey, tracked);
         });
         socket.on('pong', () => { this.alive = true; });
         socket.on('error', () => this.close(1011));
@@ -69,7 +86,7 @@ export class Tunnel {
         await new Promise<void>((resolve, reject) => this.socket.send(text, (error) => error ? reject(error) : resolve()));
     }
 
-    async sendData(id: string, lane: DataLane, data: Buffer, binary?: boolean): Promise<void> {
+    private enqueueData(id: string, lane: DataLane, data: Buffer, binary?: boolean): { sent: Promise<void>; acked: Promise<void> } {
         const ticket = randomUUID();
         let settle!: () => void;
         let reject!: (error: Error) => void;
@@ -80,9 +97,49 @@ export class Tunnel {
         }, 60_000);
         timer.unref();
         this.pending.set(ticket, { resolve: settle, reject, timer });
-        const delivery = this.send({ type: 'data', id, lane, data, ticket, ...(binary === undefined ? {} : { binary }) });
-        try { await Promise.all([delivery, acknowledged]); }
-        finally { clearTimeout(timer); this.pending.delete(ticket); }
+        const sent = this.send({ type: 'data', id, lane, data, ticket, ...(binary === undefined ? {} : { binary }) });
+        const acked = Promise.all([sent, acknowledged]).then(() => {}, (err) => {
+            clearTimeout(timer);
+            this.pending.delete(ticket);
+            throw err;
+        }).then(() => {
+            clearTimeout(timer);
+            this.pending.delete(ticket);
+        });
+        return { sent, acked };
+    }
+
+    async sendData(id: string, lane: DataLane, data: Buffer, binary?: boolean): Promise<void> {
+        const { acked } = this.enqueueData(id, lane, data, binary);
+        await acked;
+    }
+
+    createDataWindow(maxInFlight = TUNNEL_WINDOW_FRAMES): TunnelDataWindow {
+        const limit = Math.max(1, maxInFlight);
+        const inFlight = new Set<Promise<void>>();
+        let firstError: unknown;
+        return {
+            push: async (id, lane, data, binary) => {
+                if (firstError !== undefined) throw firstError;
+                while (inFlight.size >= limit) {
+                    await Promise.race(inFlight);
+                    if (firstError !== undefined) throw firstError;
+                }
+                const { sent, acked } = this.enqueueData(id, lane, data, binary);
+                const tracked = acked.catch((err) => {
+                    if (firstError === undefined) firstError = err;
+                }).finally(() => {
+                    inFlight.delete(tracked);
+                });
+                inFlight.add(tracked);
+                await sent;
+                if (firstError !== undefined) throw firstError;
+            },
+            flush: async () => {
+                if (inFlight.size > 0) await Promise.all([...inFlight]);
+                if (firstError !== undefined) throw firstError;
+            },
+        };
     }
 
     close(code = 1000): void {
@@ -101,6 +158,7 @@ export class Tunnel {
             waiter.reject(new Error('Runner disconnected; operation delivery is not retried'));
         }
         this.pending.clear();
+        this.receiveChains.clear();
         this.ended();
     }
 }

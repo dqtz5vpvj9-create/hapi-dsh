@@ -1,8 +1,11 @@
+import { hostAccess } from '../shared/host-access.ts';
+import { installNativeTurnChanges } from '../workspace/native-turn-changes.ts';
 import type { PeerScope } from '@deepseek-ai/dsh-typert-protocol';
 import type {} from '@deepseek-ai/dsh-session-persistence';
 import type { SessionId } from '@deepseek-ai/dsh-session';
 import { join } from 'node:path';
 import { installSources, registerSourceContract } from '../remote/service.ts';
+import { installSourceTranslation } from '../workspace/source-translation.ts';
 import type { Context } from '@deepseek-ai/cordis';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { readRunnerConfig } from './config.ts';
@@ -18,7 +21,7 @@ import type { RemoteAccessService } from '@deepseek-ai/dsh-api-remote-access';
 export { bootstrapPayload, SAFE_GLOBALS } from '../shared/bootstrap.ts';
 
 export const name = 'hapi-dsh-runner';
-export const inject = ['connection', 'webServer', 'clientModules', 'appReady', 'typert', 'remoteAccess', 'sessions', 'sessionPersistence'];
+export const inject = ['connection', 'connection.authentication', 'webServer', 'clientModules', 'appReady', 'typert', 'remoteAccess', 'sessions', 'sessionPersistence'];
 export interface Config { configFile?: string }
 
 interface RunnerServices {
@@ -36,9 +39,11 @@ export async function apply(ctx: Context, config: Config = {}): Promise<void> {
     if (!path) throw new Error('HAPI_DSH_RUNNER_CONFIG_FILE is required for the Runner profile');
     const runtime = await readRunnerConfig(path);
     installRemoteWebSource(ctx, runtimeIdentity({ dshVersion: DSH_VERSION, dshHome: runtime.dsh.home, profile: runtime.dsh.profile }));
-    const gateway = installSources(ctx, runtime.sources ?? [], join(runtime.dsh.home, 'profiles', runtime.dsh.profile, 'data', 'hapi-dsh', 'sources'), runtime.sourceWorkspaces);
+    const dataDirectory = join(runtime.dsh.home, 'profiles', runtime.dsh.profile, 'data', 'hapi-dsh');
+    const gateway = installSources(ctx, runtime.sources ?? [], join(dataDirectory, 'sources'), runtime.sourceWorkspaces, installNativeTurnChanges(ctx));
     registerSourceContract(ctx);
-    const services = Object.fromEntries(inject.map((service) => [service, ctx.get(service)])) as unknown as RunnerServices;
+    installSourceTranslation(ctx, gateway, join(dataDirectory, 'application', 'translations.sqlite'));
+    const services = Object.fromEntries(inject.map((service) => [service, service === 'connection' ? hostAccess(ctx) : ctx.get(service)])) as unknown as RunnerServices;
     const lifetime = new AbortController(), native = new NativeDshAttention(lifetime.signal);
     const stopEvents = ctx.on('session/event', (session, event) => { if (!isSourceDisplayId(session.id)) native.accept(session, event); });
     const stopDisposed = ctx.on('session/disposed', session => native.forget(session));

@@ -7,6 +7,7 @@ import { isInternalIdentifier, readableHost } from '../client/locales.ts'
 import type { WorkspaceCatalogRow } from '../client/controller.ts'
 import { panes, type PaneNode, type WorkspaceState, type WorkspaceWindow } from '../client/model.ts'
 import type { SourceSession } from '../remote/protocol.ts'
+import { tryCanonicalizeWorkspaceSessionId } from '../shared/session-resource-id.ts'
 import { sourceIsOffline } from '../shared/source-connectivity.ts'
 import type {} from '../client/remote-sessions.ts'
 import type {} from '@deepseek-ai/dsh-agent'
@@ -52,7 +53,12 @@ export function windowAlias(window: WorkspaceWindow, position: number): string {
 }
 
 const titleKey = 'hapi.session-titles.v1'
+const GENERIC_SOURCE_TITLES = new Set(['Untitled Session', 'Antigravity', 'Claude', 'Cursor', 'Pi', 'OpenCode', 'Hermes', 'Codex'])
 const realTitle = (value: unknown) => typeof value === 'string' && value.trim() && !isInternalIdentifier(value) ? value.trim() : undefined
+const nonGenericTitle = (value: unknown) => {
+    const title = realTitle(value)
+    return title && !GENERIC_SOURCE_TITLES.has(title) ? title : undefined
+}
 
 export class KnownSessionTitles {
     private readonly titles = new Map<string, string>()
@@ -62,13 +68,30 @@ export class KnownSessionTitles {
         try {
             this.storage ??= window.localStorage
             const saved = JSON.parse(this.storage.getItem(titleKey) ?? 'null')
-            if (saved?.scope === scope && Array.isArray(saved.titles)) {
-                for (const [id, title] of saved.titles.slice(-400)) if (typeof id === 'string' && realTitle(title)) this.titles.set(id, title)
+            if (saved?.scope === scope && saved.titles) {
+                const entries: Array<readonly [unknown, unknown]> = Array.isArray(saved.titles)
+                    ? saved.titles
+                    : typeof saved.titles === 'object' ? Object.entries(saved.titles) : []
+                let upgraded = !Array.isArray(saved.titles) && entries.length > 0
+                for (const entry of entries.slice(-400)) {
+                    if (!Array.isArray(entry)) continue
+                    const [id, title] = entry
+                    if (typeof id !== 'string' || !nonGenericTitle(title)) continue
+                    const canonical = tryCanonicalizeWorkspaceSessionId(id)
+                    if (canonical !== id) upgraded = true
+                    this.titles.delete(canonical)
+                    this.titles.set(canonical, String(title).trim())
+                }
+                if (upgraded) {
+                    this.dirty = true
+                    this.save()
+                }
             }
         } catch { /* Storage may be unavailable. */ }
     }
     remember(id: string, value: unknown, opened: ReadonlySet<string>): void {
-        const title = realTitle(value)
+        id = tryCanonicalizeWorkspaceSessionId(id)
+        const title = nonGenericTitle(value)
         if (!this.scope || !title || this.titles.get(id) === title) return
         if (this.titles.size === 400 && !this.titles.has(id)) {
             for (const key of this.titles.keys()) {
@@ -80,7 +103,7 @@ export class KnownSessionTitles {
         this.titles.set(id, title)
         this.dirty = true
     }
-    get(id?: string): string | undefined { return id ? this.titles.get(id) : undefined }
+    get(id?: string): string | undefined { return id ? this.titles.get(tryCanonicalizeWorkspaceSessionId(id)) : undefined }
     save(): void {
         if (!this.dirty) return
         this.dirty = false
@@ -96,7 +119,10 @@ export function paneTitle(pane: PaneNode, rows: Readonly<Record<string, Workspac
     if (resource.kind === 'view') return title ?? realTitle(dshPaneTitle(resource.target)) ?? empty
     const row = rows[resource.sessionId]
     const remembered = realTitle(sourcePaneTitles[pane.id])
-    const session = (resource.sourceHubId && remembered) || realTitle(row?.displayTitle) || title || remembered
+    const rowTitle = realTitle(row?.displayTitle)
+    const rowSpecific = nonGenericTitle(rowTitle)
+    const session = (resource.sourceHubId && nonGenericTitle(remembered)) || rowSpecific || nonGenericTitle(title) || nonGenericTitle(remembered)
+        || (resource.sourceHubId && remembered) || rowTitle || title || remembered
         || realTitle(resource.sourceSessionId ?? resource.sessionId) || empty
     if (resource.kind === 'terminal') return title ?? (resource.target?.type === 'conversation' ? session
         : resource.target ? realTitle(dshPaneTitle(resource.target)) ?? empty : `Terminal · ${session}`)
@@ -141,5 +167,6 @@ export function sessionFolder(row: WorkspaceCatalogRow, labels?: ReadonlyMap<str
     const machine = readableHost(labels?.get(source?.machineId ?? row.hostId)) || readableHost(source?.machineId) || readableHost(row.hostLabel)
     const identity = source ? JSON.stringify([row.hostId, source.machineId]) : row.hostId
     const path = source?.cwd ?? row.cwd ?? ''
-    return { key: JSON.stringify([identity, path]), path, machine }
+    const normalizedKeyPath = /^[a-z]:[\\/]/i.test(path) ? path[0]!.toUpperCase() + path.slice(1) : path
+    return { key: JSON.stringify([identity, normalizedKeyPath]), path, machine }
 }

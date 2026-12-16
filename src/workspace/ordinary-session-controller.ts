@@ -4,13 +4,13 @@ import { SessionController, type Config } from '@deepseek-ai/dsh-api-session-con
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import type {
   SessionObserveEventRequest, SessionEventFrame, SessionProjectionFrame, SessionStateRequest, SessionState, SessionWaitRequest, SessionWaitValue, SessionEventsPage,
-  ModelCatalog, SessionAddress, SessionAttachmentRequest, SessionAttachmentValue, SessionCancelRequest, SessionCancelValue,
+  SessionAddress, SessionAttachmentRequest, SessionAttachmentValue, SessionCancelRequest, SessionCancelValue,
   SessionControlFrame, SessionCreateRequest, SessionCreateValue, SessionFollowFrame, SessionFollowRequest,
-  SessionForkRequest, SessionForkValue, SessionListRequest, SessionListValue, SessionOpenWorkspacePathRequest,
-  SessionOpenWorkspacePathValue, SessionPage, SessionPageRequest, SessionPromptRequest, SessionPromptValue,
+  SessionForkRequest, SessionForkValue, SessionListRequest, SessionListValue,
+  SessionPage, SessionPageRequest, SessionPromptRequest, SessionPromptValue,
   SessionProjectionsRequest, SessionProjectionsValue, SessionRenameRequest, SessionRenameValue,
   SessionSearchRequest, SessionSearchValue, SessionSelectModelRequest, SessionSelectModelValue,
-  SessionUpdateQueueRequest, SessionUpdateQueueValue, SessionWorkspacePathApplication,
+  SessionUpdateQueueRequest, SessionUpdateQueueValue,
 } from '@deepseek-ai/dsh-api-session-controller/types'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { officialProviderContext } from '../shared/official-provider.ts'
@@ -41,8 +41,6 @@ export class OrdinarySessionController extends TypertRemoteService {
   }
 
   resolveAgent(sessionId: SessionId): ReturnType<SessionController['resolveAgent']> { assertOrdinarySourceTarget(sessionId); return this.ordinary.resolveAgent(sessionId) }
-  workspaceDesktop(): ReturnType<SessionController['workspaceDesktop']> { return this.ordinary.workspaceDesktop() }
-
   @Remote('list')
   async list(_request: SessionListRequest, signal: AbortSignal): Promise<SessionListValue> {
     return sessionListHints(await this.ordinary.list(_request, signal))
@@ -61,25 +59,6 @@ export class OrdinarySessionController extends TypertRemoteService {
   selectModel(request: SessionSelectModelRequest): Promise<SessionSelectModelValue> {
     assertOrdinarySourceTarget(request.sessionId)
     return this.ordinary.selectModel(request)
-  }
-
-  @Remote
-  initializeDefaultModel(): Promise<void> { return this.ordinary.initializeDefaultModel() }
-
-  @Remote('modelCatalog')
-  modelCatalog(): Promise<ModelCatalog> { return this.ordinary.modelCatalog() }
-
-  @Remote
-  canOpenWorkspacePath(): boolean { return this.ordinary.canOpenWorkspacePath() }
-
-  @Remote('openWorkspacePath')
-  openWorkspacePath(request: SessionOpenWorkspacePathRequest, signal: AbortSignal): Promise<SessionOpenWorkspacePathValue> {
-    return this.ordinary.openWorkspacePath(request, signal)
-  }
-
-  @Remote('workspacePathApplications')
-  workspacePathApplications(request: { readonly path: string }, signal: AbortSignal): Promise<readonly SessionWorkspacePathApplication[]> {
-    return this.ordinary.workspacePathApplications(request, signal)
   }
 
   @Remote('rename')

@@ -1,19 +1,17 @@
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
-import type { ContentBlock, MessageId, MessageSource } from '@deepseek-ai/dsh-llm'
+import type { ContentBlock, MessageId } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
 import SubagentRuntime, { type Config, type SubagentActivation, type SubagentActivationSpec,
-  type SubagentCatalogEntry, type SubagentDescendantListEntry, type SubagentInterruptAuthority,
+  type SubagentDescendantListEntry, type SubagentInterruptAuthority,
   type SubagentInterruptReceipt, type SubagentPromptReceipt, type SubagentPromptRequest,
-  type SubagentProvider, type SubagentSendMessageOptions, type SubagentDelivery } from '@deepseek-ai/dsh-subagent'
-import { deliverSubagentPrompt, queueHostSubagentPrompt, steerHostSubagentPrompt,
-  type HostPromptDeliverer } from '@deepseek-ai/dsh-subagent/internal'
+  type SubagentProvider, type SubagentSendMessageOptions } from '@deepseek-ai/dsh-subagent'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { officialProviderContext, officialProviderScope } from '../shared/official-provider.ts'
 import { assertOrdinarySourceTarget } from '../shared/source-access.ts'
 
 /** Keep the official manager, ownership and lifecycle in its original isolated service. */
-export class OrdinarySubagentController extends TypertRemoteService implements HostPromptDeliverer {
+export class OrdinarySubagentController extends TypertRemoteService {
   static inject = ['loader', 'agents', 'workingDirectory']
   static Config = SubagentRuntime.Config
   constructor(ctx: Context, _config: Config) { super(ctx, 'subagents') }
@@ -22,60 +20,61 @@ export class OrdinarySubagentController extends TypertRemoteService implements H
     if (!original) throw new Error('The isolated official subagent provider has not started')
     return original
   }
-  @Remote('prompt')
+  @Remote({ name: 'prompt', resources: { session: (request: SubagentPromptRequest) => request.childSessionId } })
   async prompt(request: SubagentPromptRequest, signal: AbortSignal): Promise<SubagentPromptReceipt> {
     assertOrdinarySourceTarget(request.childSessionId)
-    assertOrdinarySourceTarget(request.parentSessionId)
     return this.ordinary.prompt(request, signal)
   }
-  @Remote('interruptByParent')
-  interruptByParent(childSessionId: SessionId, parentSessionId: SessionId, mode: 'continuable'): SubagentInterruptReceipt {
+  @Remote({ name: 'interruptByUser', resources: { session: (id: SessionId) => id } })
+  interruptByUser(childSessionId: SessionId): SubagentInterruptReceipt {
     assertOrdinarySourceTarget(childSessionId)
-    assertOrdinarySourceTarget(parentSessionId)
-    return this.ordinary.interruptByParent(childSessionId, parentSessionId, mode)
+    return this.ordinary.interruptByUser(childSessionId)
+  }
+  @Remote({ name: 'selectModelByUser', resources: { session: (request: Parameters<SubagentRuntime['selectModelByUser']>[0]) => request.childSessionId } })
+  selectModelByUser(request: Parameters<SubagentRuntime['selectModelByUser']>[0], signal: AbortSignal) {
+    assertOrdinarySourceTarget(request.childSessionId)
+    return this.ordinary.selectModelByUser(request, signal)
+  }
+  get maxActiveSubagents() { return this.ordinary.maxActiveSubagents }
+  rootOf(agent: Agent) { assertOrdinarySourceTarget(agent.id); return this.ordinary.rootOf(agent) }
+  capacityOf(agent: Agent) { assertOrdinarySourceTarget(agent.id); return this.ordinary.capacityOf(agent) }
+  namesOf(agent: Agent) { assertOrdinarySourceTarget(agent.id); return this.ordinary.namesOf(agent) }
+  async resolveName(agent: Agent, name: string, signal: AbortSignal) {
+    assertOrdinarySourceTarget(agent.id)
+    const id = await this.ordinary.resolveName(agent, name, signal)
+    assertOrdinarySourceTarget(id)
+    return id
   }
   resolveMaxDepth(configured?: number | 'provider-managed'): number | undefined { return this.ordinary.resolveMaxDepth(configured) }
   startActivation(spec: SubagentActivationSpec & { readonly childId: SessionId }): Promise<SubagentActivation & { readonly messageId: MessageId }>
   startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation>
   startActivation(spec: SubagentActivationSpec): Promise<SubagentActivation> {
-    assertOrdinarySourceTarget(spec.request.parent.id)
+    assertOrdinarySourceTarget(spec.parent.id)
     if (spec.childId !== undefined) assertOrdinarySourceTarget(spec.childId)
     return this.ordinary.startActivation(spec)
   }
-  waitForChildren(parent: Agent): Promise<boolean> {
+  waitForTreeWork(parent: Agent): Promise<boolean> {
     assertOrdinarySourceTarget(parent.id)
-    return this.ordinary.waitForChildren(parent)
+    return this.ordinary.waitForTreeWork(parent)
   }
   sendMessage(sender: Agent, targetId: SessionId, content: ContentBlock[], options: SubagentSendMessageOptions): Promise<MessageId> {
     assertOrdinarySourceTarget(sender.id)
     assertOrdinarySourceTarget(targetId)
     return this.ordinary.sendMessage(sender, targetId, content, options)
   }
-  /** The package-exported Team adapter keeps its own source and the exact live parent. */
-  [deliverSubagentPrompt](parent: Agent, childId: SessionId, content: ContentBlock[], source: MessageSource,
-    signal: AbortSignal, delivery: SubagentDelivery): Promise<MessageId> {
-    assertOrdinarySourceTarget(parent.id)
-    assertOrdinarySourceTarget(childId)
-    const deliver = delivery === 'steer' ? steerHostSubagentPrompt : queueHostSubagentPrompt
-    return deliver(this.ordinary, parent, childId, content, source, signal)
+  selectModel(...args: Parameters<SubagentRuntime['selectModel']>) {
+    assertOrdinarySourceTarget(args[0])
+    if (args[2].kind !== 'user') assertOrdinarySourceTarget(args[2].agent.id)
+    return this.ordinary.selectModel(...args)
   }
   interrupt(targetSessionId: SessionId, authority: SubagentInterruptAuthority): void {
     assertOrdinarySourceTarget(targetSessionId)
-    assertOrdinarySourceTarget(authority.kind === 'user' ? authority.parentSessionId : authority.agent.id)
+    if (authority.kind !== 'user') assertOrdinarySourceTarget(authority.agent.id)
     this.ordinary.interrupt(targetSessionId, authority)
   }
   drainDescendants(parents: readonly Agent[]): Promise<void> {
     for (const parent of parents) assertOrdinarySourceTarget(parent.id)
     return this.ordinary.drainDescendants(parents)
-  }
-  drainChildren(parent: Agent, childIds: readonly SessionId[]): Promise<void> {
-    assertOrdinarySourceTarget(parent.id)
-    for (const childId of childIds) assertOrdinarySourceTarget(childId)
-    return this.ordinary.drainChildren(parent, childIds)
-  }
-  listChildren(parentSessionId: SessionId, signal?: AbortSignal): Promise<SubagentCatalogEntry[]> {
-    assertOrdinarySourceTarget(parentSessionId)
-    return this.ordinary.listChildren(parentSessionId, signal)
   }
   listDescendants(rootSessionId: SessionId, signal?: AbortSignal): Promise<SubagentDescendantListEntry[]> {
     assertOrdinarySourceTarget(rootSessionId)
@@ -83,7 +82,6 @@ export class OrdinarySubagentController extends TypertRemoteService implements H
   }
   registerProvider(provider: SubagentProvider): () => void { return this.ordinary.registerProvider(provider) }
   getProvider(name: string): SubagentProvider | undefined { return this.ordinary.getProvider(name) }
-  list(): string[] { return this.ordinary.list() }
 }
 /**
  * Row order has no activation semantics in the official Loader. Publish the

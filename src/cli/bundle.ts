@@ -86,8 +86,15 @@ export async function extractBundleTarball({ file, dshHome }: { file: string; ds
             const extracted = join(temporary, 'package');
             if (!(await pathExists(join(extracted, 'manifest.json')))) throw new Error('the archive is not a hapi-dsh bundle (no package/manifest.json)');
             await rename(temporary, target).catch(async (error: NodeJS.ErrnoException) => {
-                if (error.code === 'EEXIST' || error.code === 'ENOTEMPTY') return;
-                throw error;
+                if (error.code !== 'EEXIST' && error.code !== 'ENOTEMPTY') throw error;
+                if (await pathExists(join(bundleRoot, 'manifest.json'))) return;
+                // Self-heal a stale/partial cache directory that lacks manifest.json.
+                await rm(target, { recursive: true, force: true });
+                await rename(temporary, target).catch(async (retryError: NodeJS.ErrnoException) => {
+                    if ((retryError.code === 'EEXIST' || retryError.code === 'ENOTEMPTY')
+                        && await pathExists(join(bundleRoot, 'manifest.json'))) return;
+                    throw retryError;
+                });
             });
         } finally {
             await rm(temporary, { recursive: true, force: true });

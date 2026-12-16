@@ -15,8 +15,13 @@ export type SidebarSearchFields = Record<keyof typeof SIDEBAR_SEARCH_WEIGHTS, st
 export type SidebarSearchIndex = { scores: Map<string, number>; matchedIds: Set<string> }
 const strings = (values: readonly (string | null | undefined)[]): string[] => values.filter((value): value is string => typeof value === 'string' && value.length > 0)
 
+const safePrefix = (value: string, max: number): string => {
+    if (value.length <= max) return value
+    const last = value.charCodeAt(max - 1)
+    return last >= 0xd800 && last <= 0xdbff ? value.slice(0, max - 1) : value.slice(0, max)
+}
 const lowerStrings = (values: readonly (string | null | undefined)[]): string[] =>
-    values.flatMap(value => typeof value === 'string' && value.length > 0 ? [value.slice(0, 512).toLowerCase()] : [])
+    values.flatMap(value => typeof value === 'string' && value.length > 0 ? [safePrefix(value, 512).toLowerCase()] : [])
 const lowerFieldsCache = new WeakMap<object, { key: string; fields: SidebarSearchFields }>()
 
 function cachedLowerFields(row: SidebarSearchRow, location: SidebarSearchLocation): SidebarSearchFields {

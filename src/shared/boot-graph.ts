@@ -9,7 +9,6 @@ const HMR = '@deepseek-ai/dsh-client-hmr';
 const RESOURCE_VIEWS = new Set([
     '@deepseek-ai/dsh-client-ui-file-actions',
     '@deepseek-ai/dsh-client-ui-open-in-app',
-    '@deepseek-ai/dsh-client-ui-sidebar-documentpreview',
     '@deepseek-ai/dsh-client-ui-sidebar-terminal',
     '@deepseek-ai/dsh-client-ui-sidebar-files',
     // Independent additive header/inspector entries also need to become
@@ -73,6 +72,45 @@ export function assertStableBootEntries(graph: WebBootGraph,
             throw new Error(`Deferred graph changes active entry ${row.id}; a controlled update is required`);
         }
     }
+}
+
+/** Preserve already-running Stage-1 entries at their exact active revisions/URLs
+ * while merging newly-added Stage-2 optional entries from a refreshed Host graph.
+ * Prevents a live deploy of an active bundle (e.g. hapi-dsh) from permanently
+ * stranding already-open tabs without deferred plugins like documentpreview. */
+export function pinActiveBootEntries(
+    graph: WebBootGraph,
+    active: readonly (Omit<BootEntry, 'isolation'> & { isolation?: BootEntry['isolation'] | { script: boolean; style: boolean } })[],
+): WebBootGraph {
+    if (!active.length) return graph;
+    const activeById = new Map(active.map(row => [row.id, row]));
+    const seen = new Set<string>();
+    const entries: BootEntry[] = [];
+    for (const row of graph.entries) {
+        const pinned = activeById.get(row.id);
+        if (pinned) {
+            entries.push({
+                ...row,
+                url: pinned.url,
+                rev: pinned.rev,
+                ...(pinned.inject !== undefined ? { inject: [...pinned.inject] } : {}),
+                ...(pinned.external !== undefined ? { external: [...pinned.external] } : {}),
+            });
+        } else {
+            entries.push(row);
+        }
+        seen.add(row.id);
+    }
+    for (const row of active) {
+        if (!seen.has(row.id)) {
+            const { isolation, ...entry } = row;
+            const mode = typeof isolation === 'object'
+                ? isolation.script ? (isolation.style ? 'scriptandstyle' : 'script') : isolation.style ? 'style' : undefined
+                : isolation;
+            entries.push({ ...entry, ...(mode ? { isolation: mode } : {}) });
+        }
+    }
+    return independentBootBatches({ ...graph, entries });
 }
 
 /** Each official sync adds one optional entry and its complete dependency

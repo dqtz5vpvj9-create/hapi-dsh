@@ -2,7 +2,7 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { WorkspaceFiles, type Config, type WorkspaceFileScope } from '@deepseek-ai/dsh-api-workspace-files'
 import type { WorkspaceByteReadOptions, WorkspaceDirectoryListing, WorkspaceFileBytes, WorkspaceFileRange,
-    WorkspaceFileStat, WorkspaceFileText, WorkspaceFileWatchFrame } from '@deepseek-ai/dsh-api-workspace-files/types'
+    WorkspaceFileSearchRequest, WorkspaceFileSearchResult, WorkspaceFileStat, WorkspaceFileText, WorkspaceFileWatchFrame } from '@deepseek-ai/dsh-api-workspace-files/types'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
 import { officialProviderContext } from '../shared/official-provider.ts'
 import { assertOrdinarySourceTarget } from '../shared/source-access.ts'
@@ -32,6 +32,10 @@ export class OrdinaryWorkspaceFiles extends TypertRemoteService {
     @Remote
     list(scope: WorkspaceFileScope, path: string, signal: AbortSignal): Promise<WorkspaceDirectoryListing> {
         return this.delegate(scope).list(scope, path, signal)
+    }
+    @Remote
+    search(scope: WorkspaceFileScope, request: WorkspaceFileSearchRequest, signal: AbortSignal): Promise<WorkspaceFileSearchResult> {
+        return this.delegate(scope).search(scope, request, signal)
     }
     @Remote({ mode: 'stream' })
     changes(scope: WorkspaceFileScope, path: string, signal: AbortSignal): AsyncIterable<WorkspaceFileWatchFrame> {

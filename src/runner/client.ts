@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { request as httpRequest, type ClientRequest } from 'node:http';
+import { request as httpRequest, type ClientRequest, type OutgoingHttpHeaders } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
@@ -185,7 +185,12 @@ export class RunnerClient {
             const cookie = await this.credential();
             abort.signal.throwIfAborted();
             const url = new URL(validateUpstreamPath(frame.path), this.options.origin);
-            const headers = Object.fromEntries(filterHeaders(frame.headers, 'request'));
+            const headers: OutgoingHttpHeaders = Object.create(null);
+            for (const [name, value] of filterHeaders(frame.headers, 'request')) {
+                const key = name.toLowerCase(), prior = headers[key];
+                if (Array.isArray(prior)) prior.push(value);
+                else headers[key] = prior === undefined ? value : [String(prior), value];
+            }
             headers.cookie = cookie;
             headers.origin = this.options.origin;
             const request = (url.protocol === 'https:' ? httpsRequest : httpRequest)(url, { method: frame.method, headers, signal: abort.signal });
@@ -195,13 +200,21 @@ export class RunnerClient {
                     const responseHeaders: WireHeaders = [];
                     for (let at = 0; at < response.rawHeaders.length; at += 2) responseHeaders.push([response.rawHeaders[at]!, response.rawHeaders[at + 1]!]);
                     await tunnel.send({ type: 'http-head', id: frame.id, status: response.statusCode ?? 502, headers: filterHeaders(responseHeaders, 'response') });
+                    const window = tunnel.createDataWindow();
                     for await (const raw of response) {
+                        if (abort.signal.aborted) break;
                         const data = Buffer.isBuffer(raw) ? raw : Buffer.from(raw);
-                        for (let at = 0; at < data.byteLength; at += CHUNK_BYTES) await tunnel.sendData(frame.id, 'response', data.subarray(at, at + CHUNK_BYTES));
+                        for (let at = 0; at < data.byteLength; at += CHUNK_BYTES) {
+                            if (abort.signal.aborted) break;
+                            await window.push(frame.id, 'response', data.subarray(at, at + CHUNK_BYTES));
+                        }
                     }
-                    state.done = true;
-                    this.requests.delete(frame.id);
-                    await tunnel.send({ type: 'http-end', id: frame.id, lane: 'response' });
+                    if (!abort.signal.aborted) {
+                        await window.flush();
+                        state.done = true;
+                        this.requests.delete(frame.id);
+                        await tunnel.send({ type: 'http-end', id: frame.id, lane: 'response' });
+                    }
                 })().catch(fail);
             });
             return request;

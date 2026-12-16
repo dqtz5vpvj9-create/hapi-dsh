@@ -1,8 +1,10 @@
 /** Durable read intents use account-scoped original routes and actual reader coordinates. */
 import { remoteValue } from '../client-api.ts'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
+import { isPermanentSourceReadFailure } from '../client/remote-read-recovery.ts'
 import type { WorkspaceCatalogRow, WorkspaceController } from '../client/controller.ts'
-import { appReadStateSchema, appScopeKey, appSourceKey, appServiceInputs,
+import { canonicalSidebarSessionId } from './sidebar-state.ts'
+import { appReadPositionSchema, appReadStateSchema, appScopeKey, appSourceKey, appServiceInputs,
     type AppAccountScope, type AppReadIntent, type AppReadPosition, type AppReadState,
     type AppServiceApi, type AppSourceRoute } from './app-service-types.ts'
 
@@ -45,6 +47,7 @@ export class SourceReadSync {
     private readonly rowRoutes = new Map<string, { source: AppSourceRoute; key: string }>()
     private readonly sourceRows = new Map<string, { source: AppSourceRoute; ids: string[] }>()
     private readonly heads = new Map<string, CachedHead>()
+    private readonly headUnavailable = new Map<string, { until: number; updatedAt: number | undefined; terminal: boolean }>()
     private readonly headRequests = new Map<string, Promise<ReadHead | null>>()
     private readonly intentVersions = new Map<string, number>()
     private headCursor = 0
@@ -77,7 +80,7 @@ export class SourceReadSync {
             if (this.catalog !== controller.getSnapshot().catalog.byId) this.adopt()
         })]
     }
-    private row(id: string): WorkspaceCatalogRow | undefined { return this.controller.getSnapshot().catalog.byId[id] }
+    private row(id: string): WorkspaceCatalogRow | undefined { return this.controller.getSnapshot().catalog.byId[canonicalSidebarSessionId(id)] }
     private key(source: AppSourceRoute): string { return appSourceKey(this.options.scope, source) }
     /** Routes belong to this account owner and the current catalog publication. */
     private indexRoutes(): void {
@@ -93,6 +96,7 @@ export class SourceReadSync {
             else this.sourceRows.set(key, { source, ids: [row.id] })
         }
         for (const key of this.heads.keys()) if (!this.sourceRows.has(key)) this.heads.delete(key)
+        for (const key of this.headUnavailable.keys()) if (!this.sourceRows.has(key)) this.headUnavailable.delete(key)
         for (const key of this.unsupported.keys()) if (!this.sourceRows.has(key)) this.unsupported.delete(key)
     }
     private routeUpdatedAt(key: string): number | undefined {
@@ -103,13 +107,14 @@ export class SourceReadSync {
         }
         return latest
     }
-    private route(id: string): { source: AppSourceRoute; key: string } | undefined { this.indexRoutes(); return this.rowRoutes.get(id) }
+    private route(id: string): { source: AppSourceRoute; key: string } | undefined { this.indexRoutes(); return this.rowRoutes.get(canonicalSidebarSessionId(id)) }
     private persistPending(): void {
         try { this.controller.options.storage?.setItem(this.outboxKey, JSON.stringify([...this.pending.values()])) }
         catch { /* Live synchronization remains available when browser storage is blocked. */ }
     }
     private enqueue(value: Pending): void {
         this.intentVersions.set(this.key(value.source), (this.intentVersions.get(this.key(value.source)) ?? 0) + 1)
+        this.pending.delete(this.key(value.source)) // A replacement gets its own turn during an in-flight flush.
         this.pending.set(this.key(value.source), value); this.persistPending()
         this.adopt(); this.setRouteStatus(value.source, 'pending'); void this.flush()
     }
@@ -147,16 +152,63 @@ export class SourceReadSync {
             return [{ id, updatedAt: row.updatedAt, unread: !comparable || seen.position.seq < head.value.position.seq }]
         }))
     }
+    private isHeadBlocked(key: string, updatedAt: number, now = Date.now()): { terminal: boolean } | undefined {
+        const entry = this.headUnavailable.get(key)
+        if (!entry) return undefined
+        if (entry.updatedAt !== updatedAt) {
+            this.headUnavailable.delete(key)
+            return undefined
+        }
+        if (entry.terminal) return { terminal: true }
+        if (entry.until <= now) {
+            this.headUnavailable.delete(key)
+            return undefined
+        }
+        return { terminal: false }
+    }
+    private projectedHead(row: WorkspaceCatalogRow, source: AppSourceRoute): ReadHead | undefined {
+        const projection = row.projectionValues?.hhpiSource
+        for (const holder of [projection, row.projectionValues, row, Reflect.get(row, 'metadata')]) {
+            if (!holder || typeof holder !== 'object') continue
+            const head = Reflect.get(holder, 'readableHead')
+            if (head === undefined || head === null) continue
+            const kind = source.kind === 'hhpi' ? 'hhpi' : 'dsh'
+            const position = typeof head === 'number' ? { seq: head, epoch: Reflect.get(holder, 'epoch') } : head.position ?? head
+            const parsed = appReadPositionSchema.safeParse({ kind: position.kind ?? kind, seq: position.seq,
+                ...(kind === 'hhpi' && { epoch: position.epoch }), ...(position.messageId !== undefined && { messageId: position.messageId }) })
+            if (!parsed.success || parsed.data.kind !== kind) continue
+            const value = { position: parsed.data, at: Number.isSafeInteger(head.at) ? head.at : row.updatedAt }
+            this.heads.set(this.key(source), { updatedAt: row.updatedAt, value })
+            return value
+        }
+        return undefined
+    }
     /** A metadata version is only a cache key; the original readable event decides unread. */
     private async readHead(row: WorkspaceCatalogRow, source: AppSourceRoute): Promise<ReadHead | null> {
         const key = this.key(source), updatedAt = row.updatedAt, cached = this.heads.get(key)
+        const projected = this.projectedHead(row, source)
+        if (projected) return projected
         if (cached?.updatedAt === updatedAt) return cached.value
+        const seen = this.source.get(key)?.seen
+        if (seen && updatedAt <= seen.at) return seen
+        const blocked = this.isHeadBlocked(key, updatedAt)
+        if (blocked?.terminal) return null
         const requestKey = JSON.stringify([key, updatedAt]), existing = this.headRequests.get(requestKey)
         if (existing) return existing
         const request = this.invoke(signal => this.options.headForRow(row, signal)).then(head => {
-            if (!this.lifetime.signal.aborted && this.route(row.id)?.key === key && this.row(row.id)?.updatedAt === updatedAt)
+            if (!this.lifetime.signal.aborted && this.route(row.id)?.key === key && this.row(row.id)?.updatedAt === updatedAt) {
+                this.headUnavailable.delete(key)
                 this.heads.set(key, { updatedAt, value: head })
+            }
             return head
+        }, error => {
+            const aborted = this.lifetime.signal.aborted
+                || (error instanceof DOMException && (error.name === 'AbortError' || error.name === 'TimeoutError'))
+            if (!aborted && this.route(row.id)?.key === key && this.row(row.id)?.updatedAt === updatedAt && isPermanentSourceReadFailure(error)) {
+                this.heads.delete(key)
+                this.headUnavailable.set(key, { until: Number.POSITIVE_INFINITY, updatedAt, terminal: true })
+            }
+            throw error
         }).finally(() => { this.headRequests.delete(requestKey) })
         this.headRequests.set(requestKey, request)
         return request
@@ -167,12 +219,14 @@ export class SourceReadSync {
     }
     private async resolveHeadBatch(): Promise<void> {
         this.indexRoutes()
+        const now = Date.now()
         const focused = this.controller.store.focusedPane().resource
         const unresolved = [...this.sourceRows].flatMap(([key, { source, ids }]) => {
             const state = this.available.has(key) ? this.source.get(key) : undefined
             const row = ids.map(id => this.row(id)).find(value => value !== undefined)
-            if (!row || !state?.seen || state.manualUnreadAt !== null || this.pending.get(key)?.intent.kind === 'unread'
-                || row.updatedAt <= state.seen.at || this.heads.get(key)?.updatedAt === row.updatedAt) return []
+            if (!row || this.projectedHead(row, source) || (row as { activity?: string }).activity === 'offline' || !state?.seen || state.manualUnreadAt !== null || this.pending.get(key)?.intent.kind === 'unread'
+                || row.updatedAt <= state.seen.at || this.heads.get(key)?.updatedAt === row.updatedAt
+                || this.isHeadBlocked(key, row.updatedAt, now)) return []
             return [{ row, source, priority: focused.kind !== 'empty' && ids.includes(focused.sessionId) ? 0 : 1 }]
         })
         const focusedCandidate = unresolved.find(candidate => candidate.priority === 0)
@@ -225,16 +279,20 @@ export class SourceReadSync {
                 this.adopt(); return
             }
             if (!head) { this.controller.sidebar.setReadStatus(id, 'unavailable'); return }
-            this.commitReading(id, route, head.position, head.at)
+            this.commitReading(id, route, head.position, Math.max(head.at, this.source.get(key)?.manualUnreadAt ?? 0))
             if (!this.pending.has(this.key(route))) this.setRouteStatus(route, this.available.has(this.key(route)) ? 'ready' : 'error')
-        } catch {
-            if (!this.lifetime.signal.aborted && this.route(id)?.key === this.key(route)) this.controller.sidebar.setReadStatus(id, 'error')
+        } catch (error) {
+            if (!this.lifetime.signal.aborted && this.route(id)?.key === this.key(route)) {
+                this.controller.sidebar.setReadStatus(id, isPermanentSourceReadFailure(error) ? 'unavailable' : 'error')
+            }
         }
     }
     /** One bounded poll/retry owner, shared by all panes of this application account. */
     start(): void { if (!this.started) { this.started = true; void this.refresh() } }
     reconnect(): void {
         this.retryAttempt = 0
+        for (const [key, entry] of this.heads) if (entry.value === null) this.heads.delete(key)
+        for (const [key, entry] of this.headUnavailable) if (!entry.terminal) this.headUnavailable.delete(key)
         if (this.refreshing || this.flushing) {
             this.refreshRequested = true
             for (const request of this.requests) request.abort(new DOMException('Reading synchronization is reconnecting', 'AbortError'))
@@ -253,7 +311,7 @@ export class SourceReadSync {
             signal.throwIfAborted()
             return await new Promise<T>((resolve, reject) => {
                 rejectAbort = reject; signal.addEventListener('abort', stop, { once: true })
-                timer = setTimeout(() => request.abort(new DOMException('Reading synchronization timed out', 'TimeoutError')), 30_000)
+                timer = setTimeout(() => request.abort(new DOMException('Reading synchronization timed out', 'AbortError')), 30_000)
                 timer.unref?.()
                 // Attach both handlers even if the carrier ignores cancellation and settles late.
                 Promise.resolve().then(() => { signal.throwIfAborted(); return work(signal) }).then(resolve, reject)
@@ -297,6 +355,20 @@ export class SourceReadSync {
                 statuses.set(key, { source, status: 'unavailable' })
             }
             const all = [...routes.values()]
+            const hostRefused = new Set<string>()
+            const isRemoteHostUnavailable = (err: unknown): boolean => {
+                const msg = remoteErrorOf(err)?.message ?? (err instanceof Error ? err.message : '')
+                return /The original Runner attention service refused the read \((?:502|503|504)\)\.|The (?:paired source )?Runner (?:is unavailable|channel limit|connection was replaced)|The source (?:application|attention) request (?:failed|exceeded)/iu.test(msg)
+            }
+            const isMissingOriginalSource = (message: string): boolean =>
+                /The original Runner attention service refused the read \(404\)\.|The original source cannot resolve this session\.|The native (?:conversation|transcript) is unavailable\.|ACP_WORKSPACE_UNAVAILABLE|has no trusted workspace|Claude session workspace changed|SESSION_NOT_FOUND/iu.test(message)
+            const markBatchFailed = (batch: readonly AppSourceRoute[]) => {
+                failed = true
+                for (const source of batch) {
+                    const key = this.key(source)
+                    this.available.delete(key); this.failed.add(key); statuses.set(key, { source, status: 'error' })
+                }
+            }
             let failed = false
             const accept = (state: AppReadState | null, source: AppSourceRoute) => {
                 this.accept(state ?? { scope: this.options.scope, source, revision: 0, seen: null, manualUnreadAt: null, lastOperationId: null }, source)
@@ -305,7 +377,16 @@ export class SourceReadSync {
                 if (!this.pending.has(this.key(source))) statuses.set(this.key(source), { source, status: 'ready' })
             }
             for (let offset = 0; offset < all.length; offset += 200) {
-                const sources = all.slice(offset, offset + 200)
+                const sources = all.slice(offset, offset + 200).filter(source => {
+                    if (!hostRefused.has(source.hostId)) return true
+                    markBatchFailed([source])
+                    return false
+                })
+                if (sources.length === 0) {
+                    this.setRouteStatuses([...statuses.values()]); statuses.clear()
+                    continue
+                }
+                const singleHostId = sources.every(s => s.hostId === sources[0]!.hostId) ? sources[0]!.hostId : undefined
                 try {
                     const states = remoteValue(await this.invoke(signal => this.api.appReadStates({ sources }, signal)))
                     if (this.lifetime.signal.aborted) return
@@ -314,14 +395,58 @@ export class SourceReadSync {
                 } catch (error) {
                     if (this.lifetime.signal.aborted) return
                     if (invocationEnded(error) || readTransportFailure(error)) throw error
+                    if (singleHostId && singleHostId !== 'local' && isRemoteHostUnavailable(error)) {
+                        hostRefused.add(singleHostId)
+                        markBatchFailed(sources)
+                        this.setRouteStatuses([...statuses.values()]); statuses.clear()
+                        continue
+                    }
+                    // Group mixed-host batches by hostId in a single pass (at most 1 batch RPC per host)
+                    // instead of O(k log N) recursive binary splitting. Server-side ReadStateService already
+                    // isolates individual retired/unavailable rows to null within a single batch RPC.
+                    let remaining: AppSourceRoute[] = sources
+                    if (!singleHostId) {
+                        const byHost = new Map<string, AppSourceRoute[]>()
+                        for (const s of sources) {
+                            let b = byHost.get(s.hostId)
+                            if (!b) { b = []; byHost.set(s.hostId, b) }
+                            b.push(s)
+                        }
+                        if (byHost.size > 1) {
+                            remaining = []
+                            for (const [hId, sub] of byHost) {
+                                if (hostRefused.has(hId)) { markBatchFailed(sub); continue }
+                                if (sub.length === 1) { remaining.push(sub[0]!); continue }
+                                try {
+                                    const subStates = remoteValue(await this.invoke(signal => this.api.appReadStates({ sources: sub }, signal)))
+                                    if (this.lifetime.signal.aborted) return
+                                    if (subStates.length !== sub.length) throw new Error('The reading state batch does not match its original sources')
+                                    subStates.forEach((state, idx) => accept(state, sub[idx]!))
+                                } catch (subErr) {
+                                    if (this.lifetime.signal.aborted) return
+                                    if (invocationEnded(subErr) || readTransportFailure(subErr)) throw subErr
+                                    if (hId !== 'local' && isRemoteHostUnavailable(subErr)) {
+                                        hostRefused.add(hId)
+                                        markBatchFailed(sub)
+                                    } else {
+                                        remaining.push(...sub)
+                                    }
+                                }
+                            }
+                        }
+                    }
                     // The Host admits a complete batch before returning it. An
                     // unavailable original source must not hide unrelated states.
                     let next = 0, terminal: { error: unknown } | undefined
-                    await Promise.all(Array.from({ length: Math.min(4, sources.length) }, async () => {
+                    await Promise.all(Array.from({ length: Math.min(4, remaining.length) }, async () => {
                         while (!this.lifetime.signal.aborted && !terminal) {
-                            const source = sources[next++]
+                            const source = remaining[next++]
                             if (!source) return
                             const key = this.key(source), updatedAt = this.routeUpdatedAt(key)
+                            if (hostRefused.has(source.hostId)) {
+                                failed = true; this.available.delete(key); this.failed.add(key); statuses.set(key, { source, status: 'error' })
+                                continue
+                            }
                             try {
                                 const state = remoteValue(await this.invoke(signal => this.api.appReadState({ source }, signal)))
                                 if (this.lifetime.signal.aborted) return
@@ -331,12 +456,15 @@ export class SourceReadSync {
                                 if (invocationEnded(failure) || readTransportFailure(failure)) { terminal = { error: failure }; return }
                                 this.available.delete(key)
                                 const message = remoteErrorOf(failure)?.message ?? (failure instanceof Error ? failure.message : '')
-                                if (/The original Runner attention service refused the read \(404\)\./u.test(message)) {
+                                if (isMissingOriginalSource(message)) {
                                     if (this.sourceRows.has(key)) this.unsupported.set(key, { until: Date.now() + UNSUPPORTED_COOLDOWN_MS, updatedAt })
                                     this.failed.delete(key)
                                     routes.delete(key)
                                     statuses.set(key, { source, status: 'unavailable' })
                                 } else {
+                                    if (source.hostId !== 'local' && isRemoteHostUnavailable(failure)) {
+                                        hostRefused.add(source.hostId)
+                                    }
                                     failed = true; this.failed.add(key); statuses.set(key, { source, status: 'error' })
                                 }
                             }
@@ -370,25 +498,22 @@ export class SourceReadSync {
             for (const [key] of this.pending) {
                 if (!this.available.has(key)) continue
                 try {
-                    let conflicts = 0
-                    while (!this.lifetime.signal.aborted && this.pending.has(key)) {
-                        const item = this.pending.get(key)!, previous = this.source.get(key)
-                        const result = remoteValue(await this.invoke(signal => this.api.appReadStateWrite({ ...item, deviceId: this.options.deviceId,
-                            expectedRevision: previous?.revision ?? 0 }, signal)))
+                    const item = this.pending.get(key)!
+                    const write = () => this.invoke(signal => this.api.appReadStateWrite({ ...item, deviceId: this.options.deviceId,
+                        expectedRevision: this.source.get(key)?.revision ?? 0 }, signal))
+                    let result = remoteValue(await write())
+                    if (this.lifetime.signal.aborted) return
+                    this.accept(result.state, item.source)
+                    if (this.pending.get(key) !== item) continue
+                    if (!result.applied && item.intent.kind === 'unread') {
+                        result = remoteValue(await write())
                         if (this.lifetime.signal.aborted) return
                         this.accept(result.state, item.source)
                         if (this.pending.get(key) !== item) continue
-                        if (!result.applied && item.intent.kind === 'seen' && result.state.manualUnreadAt !== null) {
-                            // A read based on the earlier revision cannot retry over a newer explicit unread intent.
-                            this.pending.delete(key); this.persistPending(); this.setRouteStatus(item.source, 'ready'); break
-                        }
-                        const changedGeneration = item.intent.kind === 'seen' && result.state.seen
-                            && !sameGeneration(item.intent.position, result.state.seen.position)
-                        if (result.applied || changedGeneration) {
-                            this.failed.delete(key)
-                            this.pending.delete(key); this.persistPending(); this.setRouteStatus(item.source, 'ready')
-                        } else if (++conflicts >= 4) { this.failed.add(key); break }
+                        if (!result.applied) { this.failed.add(key); continue }
                     }
+                    this.failed.delete(key)
+                    this.pending.delete(key); this.persistPending(); this.setRouteStatus(item.source, 'ready')
                 } catch (error) {
                     if (this.lifetime.signal.aborted) return
                     if (invocationEnded(error) || readTransportFailure(error)) throw error
@@ -412,7 +537,7 @@ export class SourceReadSync {
     dispose(): void {
         this.lifetime.abort(); if (this.timer !== undefined) clearTimeout(this.timer)
         for (const stop of this.stops) stop(); this.pending.clear()
-        this.heads.clear(); this.unsupported.clear(); this.intentVersions.clear()
+        this.heads.clear(); this.headUnavailable.clear(); this.unsupported.clear(); this.intentVersions.clear()
     }
 }
 /** Pinned Gateway wraps fetch failures; neither a source denial nor malformed data is a carrier outage. */

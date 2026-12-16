@@ -17,7 +17,7 @@ export function useNarrowViewport(): boolean {
 }
 
 /** The software keyboard changes the visible viewport without changing layout. */
-export function useWorkspaceViewport(root: RefObject<HTMLElement>, mobile: boolean): number | undefined {
+export function useWorkspaceViewport(root: RefObject<HTMLElement | null>, mobile: boolean): number | undefined {
     const [height, setHeight] = useState<number>()
     useEffect(() => {
         if (!mobile) { setHeight(undefined); return }

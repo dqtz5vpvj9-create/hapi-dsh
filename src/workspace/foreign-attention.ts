@@ -15,6 +15,7 @@ export class ForeignSourceNotifications {
     private readonly admitted = new Map<string, string>();
     private readonly observations = new Map<string, { hostId: string; observer: NotificationObservation }>();
     private readonly stopping = new Set<Promise<void>>();
+    private retry: ReturnType<typeof setTimeout> | undefined;
     private readonly unsubscribe: () => void;
     constructor(private readonly options: { catalog: ForeignAttentionCatalog; context: AppServiceContext;
         observer: SourceNotificationObserver; status(id: string, state: NotificationObservationState | null): void }) {
@@ -31,6 +32,7 @@ export class ForeignSourceNotifications {
         this.stopping.add(done);
     }
     private refresh(): void {
+        clearTimeout(this.retry); this.retry = undefined;
         if (this.lifetime.signal.aborted) return;
         const machines = this.options.catalog.machines(), paired = new Set(machines.map(machine => machine.id));
         for (const [key, value] of this.observations) if (!paired.has(value.hostId)) this.stop(key);
@@ -70,11 +72,16 @@ export class ForeignSourceNotifications {
             }
             this.admitted.set(machine.id, this.generation(machine));
             this.options.status(catalogKey, null);
-        } catch { if (!signal.aborted) this.options.status(catalogKey, 'recovering'); }
+        } catch {
+            if (!signal.aborted) {
+                this.options.status(catalogKey, 'recovering');
+                this.retry ??= setTimeout(() => this.refresh(), 2_000);
+            }
+        }
         finally { if (signal.aborted) this.options.status(catalogKey, null); }
     }
     async close(): Promise<void> {
-        this.unsubscribe(); this.lifetime.abort();
+        clearTimeout(this.retry); this.unsubscribe(); this.lifetime.abort();
         for (const key of this.observations.keys()) this.stop(key);
         await Promise.all([...this.stopping, ...[...this.requests.values()].map(request => request.done)]);
     }

@@ -37,7 +37,7 @@ export function createWebPushTransport(sendNotification: WebPushSender, details:
             const status = typeof response?.statusCode === 'number' ? response.statusCode : undefined;
             const retry = response?.headers?.['retry-after'];
             let retryAfterMs: number | undefined;
-            if (typeof retry === 'string') {
+            if (typeof retry === 'string' && retry.trim().length > 0) {
                 const seconds = Number(retry), date = Date.parse(retry);
                 const delay = Number.isFinite(seconds) ? seconds * 1000 : date - Date.now();
                 if (Number.isFinite(delay) && delay >= 0) retryAfterMs = delay;

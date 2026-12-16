@@ -1,13 +1,14 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { access, lstat, mkdir, readFile, realpath, rename, unlink, writeFile } from 'node:fs/promises';
+import { access, lstat, mkdir, open, readFile, realpath, rename, unlink } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DSH_VERSION, type RuntimeConfig } from './config.ts';
 import { withFileLock } from '@deepseek-ai/dsh-atomic-write';
 import { parseDocument } from 'yaml';
 import { OFFICIAL_PROVIDERS, OFFICIAL_PROVIDER_PACKAGES, ROUTING_PROVIDERS, type OfficialProviderId } from '../shared/official-provider.ts';
+import { replacePrivateFile } from '../shared/atomic-rename.ts';
 
 export interface Command {
     executable: string;
@@ -338,7 +339,8 @@ export async function installProfile(
         }
         if (installed.exitCode !== 0) throw new Error('Official DSH plugin installation failed; run dsh plugin for its installation diagnostics');
         const dump = await run({ ...command, args: [...command.args, '--profile', config.dsh.profile, '--dump-config'] }, { env, timeoutMs: 120_000 });
-        if (dump.exitCode !== 0 || !new RegExp(`^\\s*-?\\s*id:\\s*["']?${bundleName}["']?\\s*$`, 'm').test(dump.stdout)) {
+        const escapedBundle = bundleName.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (dump.exitCode !== 0 || !new RegExp(`^\\s*-?\\s*id:\\s*["']?${escapedBundle}["']?\\s*$`, 'm').test(dump.stdout)) {
             throw new Error(`The resulting DSH profile does not contain the ${bundleName} plugin row`);
         }
         if (bundleName === 'hapi-dsh') assertProfileProviders(dump.stdout);
@@ -374,13 +376,25 @@ export function parseLaunchUrl(line: string): string | undefined {
 /** Keep the current process's login URL beside the private config, readable only by the owner. */
 export async function writeLaunchUrl(configFile: string, url: string): Promise<void> {
     const target = join(dirname(resolve(configFile)), 'launch-url');
-    const temporary = `${target}.${process.pid}.tmp`;
-    await writeFile(temporary, `${url}\n`, { mode: 0o600 });
-    try {
-        await rename(temporary, target);
-    } catch (error) {
-        await unlink(temporary).catch(() => {});
+    const existing = await lstat(target).catch((error: NodeJS.ErrnoException) => {
+        if (error.code === 'ENOENT') return undefined;
         throw error;
+    });
+    if (existing && (!existing.isFile() || existing.isSymbolicLink())) {
+        throw new Error('Refusing to overwrite non-regular launch-url');
+    }
+    const temporary = `${target}.${process.pid}.${randomUUID()}.tmp`;
+    try {
+        const handle = await open(temporary, 'wx', 0o600);
+        try {
+            await handle.writeFile(`${url}\n`, 'utf8');
+            await handle.sync();
+        } finally {
+            await handle.close();
+        }
+        await replacePrivateFile(temporary, target);
+    } finally {
+        await unlink(temporary).catch(() => {});
     }
 }
 

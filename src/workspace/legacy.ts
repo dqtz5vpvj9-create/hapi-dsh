@@ -35,11 +35,7 @@ export function bindSourceAliases(state: WorkspaceState, resolve: (reference: Le
         const sessionId = sessionResourceId(target.hostId, target.sessionId)
         if (sessionId === original.sessionId && original.sourceSessionId === undefined && original.sourceHubId === undefined) return value
         changed = true
-        return { ...value, resource: { kind: 'chat', sessionId, draftOrigin: original.draftOrigin ?? {
-            sessionId: original.sessionId,
-            ...(original.sourceSessionId ? { sourceSessionId: original.sourceSessionId } : {}),
-            ...(original.sourceHubId ? { sourceHubId: original.sourceHubId } : {}),
-        } } }
+        return { ...value, resource: { kind: 'chat', sessionId } }
     }
     const windows = state.windows.map(window => ({ ...window, root: node(window.root) }))
     return changed ? parseWorkspaceState({ ...state, windows, revision: state.revision + 1 }) : state

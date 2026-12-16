@@ -9,7 +9,7 @@ import { parseSources, parseSourceWorkspaces, type SourceWorkspaceConfig } from 
 import type { DirectSourceConfig } from '../remote/protocol.ts';
 import type { RemoteCarrierConfig } from '../shared/remote-carrier.ts';
 
-export const DSH_VERSION = '0.2.2-rc.1';
+export const DSH_VERSION = '0.3.0-rc.2';
 export const CONFIG_VERSION = 1;
 
 export interface RuntimeConfig {

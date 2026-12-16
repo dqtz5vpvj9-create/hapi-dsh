@@ -5,6 +5,7 @@ import type { RemoteAccessService } from '@deepseek-ai/dsh-api-remote-access';
 import type { PeerScope, Principal } from '@deepseek-ai/dsh-typert-protocol';
 import type { SessionId } from '@deepseek-ai/dsh-session';
 import type { SourceGateway, SourceAccess } from '../remote/gateway.ts';
+import { SourceAccessDenied } from '../remote/errors.ts';
 import { parseSourceSessionId } from '../remote/protocol.ts';
 import { isSourceDisplayId } from '../shared/source-display-id.ts';
 import { appNotificationTargetSchema, appSourceRouteSchema, type AppSourceRoute } from './app-service-types.ts';
@@ -37,7 +38,10 @@ export interface SourceAttentionRouteOptions {
 class RouteError extends Error { constructor(readonly status: number, message: string) { super(message); } }
 const failAccess = () => new RouteError(403, 'The original source or session is no longer authorized.');
 function query(request: IncomingMessage, fields: readonly string[]): Record<string, unknown> {
-    const url = new URL(request.url ?? '/', 'http://runner.local'), value: Record<string, unknown> = {};
+    let url: URL;
+    try { url = new URL(request.url ?? '/', 'http://runner.local'); }
+    catch { throw new RouteError(400, 'Invalid source attention query.'); }
+    const value: Record<string, unknown> = {};
     for (const [key, item] of url.searchParams) {
         if (!fields.includes(key) || Object.hasOwn(value, key)) throw new RouteError(400, 'Invalid source attention query.');
         try { value[key] = JSON.parse(item); } catch { throw new RouteError(400, 'Invalid source attention query.'); }
@@ -135,7 +139,8 @@ export function mountSourceAttentionRoutes(services: SourceAttentionRouteService
                 if (result.done) throw new RouteError(503, 'The original source attention stream ended.');
                 const batch = attentionBatchSchema.parse(result.value), events = batch.events.filter(item => {
                     if (value.source.routeKind === 'hhpi') {
-                        const identity = parseSourceSessionId(item.sessionId);
+                        let identity;
+                        try { identity = parseSourceSessionId(item.sessionId); } catch { return false; }
                         if (identity.machineId !== value.source.machineId || identity.sourceId !== value.source.id || identity.engine !== value.source.engine || item.event.position.kind === 'dsh') throw new RouteError(502, 'An attention event did not match its exact source.');
                         return sourceAccess(principal)({ kind: 'session', id: item.sessionId });
                     }
@@ -151,8 +156,14 @@ export function mountSourceAttentionRoutes(services: SourceAttentionRouteService
                 else throw error;
             } finally { clearTimeout(timer); timeout.abort(); await iterator.return?.(); }
         } catch (error) {
-            if (!closed.signal.aborted) send(response, error instanceof RouteError ? error.status : error instanceof z.ZodError || error instanceof SyntaxError ? 400 : 503,
-                { error: error instanceof RouteError ? error.message : 'The original source attention service is unavailable.' });
+            const accessDenied = error instanceof SourceAccessDenied
+                || (error instanceof Error && Reflect.get(error, 'code') === 'remote-access/denied');
+            if (!closed.signal.aborted) send(response,
+                error instanceof RouteError ? error.status
+                    : accessDenied ? 403
+                        : error instanceof z.ZodError || error instanceof SyntaxError ? 400 : 503,
+                { error: error instanceof RouteError ? error.message
+                    : accessDenied ? failAccess().message : 'The original source attention service is unavailable.' });
         } finally { response.off('close', close); closed.abort(); }
     } });
     const stops = (['catalog', 'poll', 'authorize', 'authorize-many', 'locate', 'request'] as const).map(register);

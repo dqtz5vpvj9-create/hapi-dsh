@@ -24,6 +24,10 @@ export class OrdinaryTerminalController extends TypertRemoteService {
     @Remote
     shells(agent: Agent, signal: AbortSignal): Promise<TerminalShell[]> { return this.delegate(agent.id).shells(agent, signal) }
     @Remote
+    handBack(agent: Agent, id: WebTerminalId, confirmed: boolean) { return this.delegate(agent.id).handBack(agent, id, confirmed) }
+    @Remote({ mode: 'stream' })
+    watch(sessionId: SessionId, signal: AbortSignal) { return this.delegate(sessionId).watch(sessionId, signal) }
+    @Remote
     async list(sessionId: SessionId): Promise<WebTerminalInfo[]> { return this.delegate(sessionId).list(sessionId) }
     @Remote
     create(agent: Agent, request: TerminalCreateRequest, signal: AbortSignal): Promise<WebTerminalInfo> { return this.delegate(agent.id).create(agent, request, signal) }

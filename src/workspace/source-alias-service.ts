@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, RemoteError, TypertRemoteService, type Principal } from '@deepseek-ai/dsh-typert-protocol'
 import type { AppServiceContext, AppSourceRoute } from './app-service-types.ts'
+import { SourceAccessDenied } from '../remote/errors.ts'
 import { SourceAliasIndex, sourceAliasDocumentSchema, type SourceAliasResolution } from './source-aliases.ts'
 import { sourceAliasRequestSchema } from './source-alias-api.ts'
 import type { z } from 'zod'
@@ -39,7 +40,18 @@ export class SourceAliasService extends TypertRemoteService {
         const index = new SourceAliasIndex(document, context.scope)
         return index.resolve(request.reference, {
             scope: context.scope, current: () => !lifetime.aborted,
-            authorize: async source => { await context.authorizeSource(source); return true },
+            authorize: async source => {
+                try {
+                    await context.authorizeSource(source)
+                    return true
+                } catch (error) {
+                    const denied = error instanceof SourceAccessDenied
+                        || (error instanceof Error && (Reflect.get(error, 'code') === 'remote-access/denied'
+                            || /^The original Runner attention service refused the read \((401|403)\)\.$/.test(error.message)))
+                    if (denied) return false
+                    throw error
+                }
+            },
             locate: source => this.options.locate(source, principal, lifetime),
         }, lifetime)
     }

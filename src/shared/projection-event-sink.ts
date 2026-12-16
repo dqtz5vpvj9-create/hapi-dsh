@@ -1,10 +1,11 @@
 /** Request-local event projection and the adapter for an existing live log. */
 import {
-  adoptSessionEvent, appendPluginRecord, pluginRecordOf, SessionSeq,
+  adoptSessionEvent, SessionSeq,
   type PluginRecordMap, type Session, type SessionEvent, type SessionEventMap,
   type SessionEventType, type SurfaceEventType, type SurfaceIntent,
 } from '@deepseek-ai/dsh-session'
-import { SurfaceManager } from '@deepseek-ai/dsh-session/surface'
+import { appendPluginRecord, pluginRecordOf } from '@deepseek-ai/dsh-session-store'
+import { SurfaceManager } from '@deepseek-ai/dsh-session-store'
 import { deepFreeze, snapshotJsonValue } from '@deepseek-ai/dsh-util-values'
 
 export interface ProjectionEventSource {
