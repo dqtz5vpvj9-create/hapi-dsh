@@ -16,8 +16,7 @@ test('a saved DSH pane uses its authorized official alias while preserving pane 
     })
     const pane = panes(after.windows[0]!.root)[0]!
     assert.equal(pane.id, 'pane')
-    assert.deepEqual(pane.resource, { kind: 'chat', sessionId: 'native-original',
-        draftOrigin: { sessionId: 'hapi-observed-old', sourceSessionId: 'old-source', sourceHubId: 'old-hub' } })
+    assert.deepEqual(pane.resource, { kind: 'chat', sessionId: 'native-original' })
     assert.equal(after.activeWindowId, before.activeWindowId)
     assert.equal(bindSourceAliases(after, () => undefined), after)
 })

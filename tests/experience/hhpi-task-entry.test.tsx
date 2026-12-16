@@ -46,15 +46,19 @@ test('the native task entry uses its rendered binding, submits to that thread an
         expect(calls.mock.calls[0]?.[0].params).toMatchObject({ threadId: 'rendered-pane', objective: 'User objective' });
         expect(binding).not.toHaveBeenCalled();
         act(() => actions.setStorage({ scope: 'replacement-account', storage: localStorage }));
-        expect(await screen.findByText(/This account or source changed/)).toBeVisible();
+        expect(await screen.findByText(/The conversation changed/)).toBeVisible();
         expect(screen.getByRole('button', { name: 'Close' })).toBeVisible();
         expect(screen.queryByRole('textbox', { name: 'Goal objective' })).toBeNull();
         act(() => { paneState = { visible: false, focused: false }; listeners.forEach(listener => listener()); });
         expect(screen.queryByRole('dialog', { name: 'Queue & Goal' })).toBeNull();
-        const other = { ...metadata, id: 'hhpi:machine:source:claude:other', codex: undefined };
+        const other = { ...metadata, id: 'hhpi:machine:source:dsh:other', engine: 'dsh', codex: undefined };
         const otherBinding = { session: { ...session, metadata: { getSnapshot: () => other, subscribe: () => () => {} } } };
         act(() => { paneState = { visible: true, focused: true }; listeners.forEach(listener => listener()); });
         view.rerender(<Entry {...({ source: { sessionId: other.id, sessionBinding: otherBinding } } as unknown as typeof props)}/>);
         expect(screen.queryByRole('button', { name: 'Queue & Goal' })).toBeNull();
+        const cursor = { ...other, id: 'hhpi:machine:source:cursor:other', engine: 'cursor' };
+        const cursorBinding = { session: { ...session, sessionId: cursor.id, metadata: { getSnapshot: () => cursor, subscribe: () => () => {} } } };
+        view.rerender(<Entry {...({ source: { sessionId: cursor.id, sessionBinding: cursorBinding } } as unknown as typeof props)}/>);
+        expect(screen.getByRole('button', { name: 'Queue & Goal' })).toBeVisible();
     } finally { view.unmount(); stop(); directory.dispose(); actions.dispose(); }
 });

@@ -25,6 +25,7 @@ test('directory scope and unread shortcut share one filter without changing coun
     await user.selectOptions(select, 'attention')
     expect(screen.getByRole('button')).toHaveAttribute('aria-pressed', 'false')
     await user.click(screen.getByRole('button'))
+    expect(select).toHaveValue('unread')
     await user.click(screen.getByRole('button'))
     expect(select).toHaveValue('all')
 })
@@ -36,6 +37,7 @@ test('persistent search keeps the query visible after blur without opening the k
         activityDates={new Set()} expanded={false} onExpandedChange={() => {}} inputRef={inputRef} t={t}/><button>Elsewhere</button></>)
     expect(inputRef.current).not.toHaveFocus()
     await user.click(inputRef.current!)
+    expect(inputRef.current).toHaveFocus()
     await user.click(screen.getByRole('button', { name: 'Elsewhere' }))
     expect(screen.getByRole('searchbox')).toHaveValue('review')
 })
@@ -117,7 +119,7 @@ test.each([
     render(<ViewportProjection/>)
     expect(screen.getByTestId('projection')).toHaveAttribute('data-compact', String(compact))
     // Both mobile-shell blocks follow the same layout policy as the Pane owner.
-    expect(workspaceStyles.split(`@media ${COMPACT_WORKSPACE_QUERY} {`)).toHaveLength(3)
+    expect(workspaceStyles.split(`@media ${COMPACT_WORKSPACE_QUERY} {`)).toHaveLength(4)
 })
 
 test('touch rotation retains the mounted draft, attachment and editor selection without changing projection', () => {

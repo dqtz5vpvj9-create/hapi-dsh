@@ -33,7 +33,7 @@ const logFile = process.env.HAPI_DSH_FAKE_LOG
 const fail = process.env.HAPI_DSH_FAKE_FAIL ?? ''
 const log = (entry) => { if (logFile) appendFileSync(logFile, JSON.stringify(entry) + '\\n') }
 const flag = (name) => { const index = args.indexOf(name); return index >= 0 ? args[index + 1] : undefined }
-if (args[0] === '--version') { console.log('0.2.2-rc.1'); process.exit(0) }
+if (args[0] === '--version') { console.log('0.3.0-rc.2'); process.exit(0) }
 const profile = flag('--profile')
 const profileDir = join(dshHome, 'profiles', profile)
 const writeJson = (path, value) => writeFileSync(path, JSON.stringify(value, null, 2) + '\\n')
@@ -273,7 +273,7 @@ export const EXT_PACKAGES = [
 export async function makeExtRelease(root: string, tag: string): Promise<string> {
     const directory = join(root, `ext-release-${tag}`)
     await mkdir(directory, { recursive: true })
-    const version = `0.2.2-rc.1.ext.${tag}`
+    const version = `0.3.0-rc.2.ext.${tag}`
     const packages = []
     for (const item of EXT_PACKAGES) {
         const source = join(directory, 'sources', item.name.replace(/[^A-Za-z0-9]/g, '_'))
@@ -293,8 +293,8 @@ export async function makeExtRelease(root: string, tag: string): Promise<string>
     }
     const patchSet = await digest.sha256File(join(repositoryRoot, 'package.json'))
     await writeFile(join(directory, 'release.json'), JSON.stringify({
-        upstreamVersion: '0.2.2-rc.1',
-        upstreamCommit: '66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db',
+        upstreamVersion: '0.3.0-rc.2',
+        upstreamCommit: '3c8592f5417a5cb74e52832ac656260f3a3b58ee',
         extRelease: version,
         patchSetSha256: patchSet,
         compositionVersion: `ext-${tag}`,

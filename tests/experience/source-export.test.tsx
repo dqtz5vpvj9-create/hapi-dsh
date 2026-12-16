@@ -83,8 +83,11 @@ test.each(['local-dsh', 'federated-dsh', 'hhpi'] as const)('the %s sidebar menu 
     const rowId = sessionResourceId(hostId, sessionId), row = document.querySelector<HTMLElement>(`[data-session-id="${rowId}"]`)!
     const rowButton = row?.querySelector<HTMLButtonElement>('.hapi-session-open') ?? [...document.querySelectorAll<HTMLButtonElement>('.hapi-session-open')].find(button => button.textContent?.includes(`Original ${hostId}`))!
     expect(rowButton).toBeDefined(); fireEvent.contextMenu(rowButton)
-    await userEvent.click(screen.getByRole('menuitem', { name: 'Export conversation' }))
+    const exportItem = screen.getByRole('menuitem', { name: 'Export conversation' })
+    expect(exportItem).toBeVisible()
+    await userEvent.click(exportItem)
     const dialog = screen.getByRole('dialog')
+    expect(dialog).toBeVisible()
     await userEvent.click(within(dialog).getByRole('button', { name: 'Download conversation' }))
     await waitFor(() => expect(download.click).toHaveBeenCalledOnce())
     const blob = download.blobs.at(-1)!, value = JSON.parse(await blob.text())
@@ -98,8 +101,8 @@ test('a disconnected original Host keeps its export target and recovers without 
     const remote = host('runner', 'original-source', exporter), f = workspace(remote), row = f.controller.getSnapshot().catalog.byId[sessionResourceId('runner', 'original-source')]!
     const view = render(<WorkspaceSourceExportPanel controller={f.controller} row={row}/>)
     act(f.remove)
-    expect(screen.getByRole('alert')).toHaveTextContent(/original Host is offline/)
-    await userEvent.click(screen.getByRole('button', { name: 'Refresh sources' }))
+    expect(screen.getByRole('alert')).toHaveTextContent(/machine is offline/)
+    await userEvent.click(screen.getByRole('button', { name: 'Refresh conversations' }))
     expect(exporter.sourceExport).not.toHaveBeenCalled(); expect(f.localExporter.sourceExport).not.toHaveBeenCalled()
     let remove = () => {}; act(() => { remove = f.controller.addHost({ ...remote }) })
     await userEvent.click(screen.getByRole('button', { name: 'Download conversation' }))
@@ -113,7 +116,7 @@ test('a wrong Host exporter is explicit and closing the source panel cancels a p
     const f = workspace({ ...remote, sourceExporter: wrong }), row = f.controller.getSnapshot().catalog.byId[sessionResourceId('runner', 'original-source')]!
     const view = render(<WorkspaceSourceExportPanel controller={f.controller} row={row}/>)
     await userEvent.click(screen.getByRole('button', { name: 'Download conversation' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('another Host graph')
+    expect(await screen.findByRole('alert')).toHaveTextContent('This conversation belongs to another machine.')
     expect(screen.getByRole('button', { name: 'Download conversation' })).toBeEnabled()
     expect(f.localExporter.sourceExport).not.toHaveBeenCalled(); view.unmount()
     const gate = Promise.withResolvers<never>(); let signal: AbortSignal | undefined
@@ -127,8 +130,32 @@ test('a wrong Host exporter is explicit and closing the source panel cancels a p
 test('an online Host without an exporter keeps an explicit setup error and does not borrow another Host', async () => {
     const f = workspace(host('runner', 'original-source')), row = f.controller.getSnapshot().catalog.byId[sessionResourceId('runner', 'original-source')]!
     render(<WorkspaceSourceExportPanel controller={f.controller} row={row}/>)
-    expect(screen.getByRole('alert')).toHaveTextContent('Export is not registered on the original Host')
-    expect(screen.getByRole('button', { name: 'Refresh sources' })).toBeEnabled()
+    expect(screen.getByRole('alert')).toHaveTextContent('Export is unavailable on this machine.')
+    expect(screen.getByRole('button', { name: 'Refresh conversations' })).toBeEnabled()
     expect(screen.queryByRole('button', { name: 'Download conversation' })).not.toBeInTheDocument()
     expect(f.localExporter.sourceExport).not.toHaveBeenCalled()
+})
+
+test('Markdown export retains tool arguments containing hundreds of thousands of short backtick runs', async () => {
+    const { exportConversationMarkdown } = await import('../../src/client/source-export-markdown.ts')
+    const argumentsText = '`x'.repeat(180000)
+    const source = { kind: 'local-dsh' as const, hostId: 'local', sessionId: 'export' }
+    const result = exportConversationMarkdown('long', source, [
+        { type: 'tool/call', seq: 12, time: 1000, data: { name: 'render', callId: 'long', arguments: argumentsText } },
+    ])
+    expect(result).toContain(argumentsText)
+})
+
+test('Markdown includes attachment size and resolves a tool result to the embedded request name', async () => {
+    const { exportConversationMarkdown } = await import('../../src/client/source-export-markdown.ts')
+    const result = exportConversationMarkdown('example', { kind: 'local-dsh', hostId: 'local', sessionId: 's' }, [
+        { type: 'assistant/message', seq: 1, time: 1, data: { message: { content: [
+            { type: 'file', attachment: { name: 'notes.txt', mediaType: 'text/plain', bytes: 12 } },
+            { type: 'tool-call', id: 'one', name: 'read_file', arguments: '{}' },
+        ] } } },
+        { type: 'tool/result', seq: 2, time: 2, data: { message: { toolCallId: 'one', content: [] } } },
+    ])
+    expect(result).toContain('[Attachment: notes.txt (text/plain, 12 bytes)]')
+    expect(result).toContain('Tool result · read_file')
+    expect(result).toContain('Status: completed')
 })

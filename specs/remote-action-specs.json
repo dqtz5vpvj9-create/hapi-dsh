@@ -1,0 +1,1706 @@
+{
+  "version": 1,
+  "domain": "remote",
+  "specs": {
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::workspace/list": {
+      "guard": "AcpVirtualHarness is active; workspaceById holds zero or more discovered/created workspaces.",
+      "trigger": "dispatch('workspace/list', { args: {} })",
+      "postcondition": "Returns { ok: true, value: { items: nativeWorkspace[], archivedSessionIds: string[], pinnedSessionIds: [] } } with selected workspace ordered first and per-workspace sessions sorted by updatedAt descending.",
+      "negativeInvariant": "Never mutates workspace membership or throws when workspaceById is empty; always returns structured array fields.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "workspaceById populated by sourceCatalog / selectOrCreateWorkspace via client.listWorkspaces and client.listSessions.",
+        "roundTripSequence": {
+          "healthy": "sourceCatalog populates workspaceById and workspace/list returns discovered workspaces with ordered sessions.",
+          "transientFault": "client.listWorkspaces/listSessions transiently throws; catalogFlight clears in finally and workspace/list continues returning intact known workspace views.",
+          "recovered": "After upstream recovers, sourceCatalog succeeds and workspace/list reflects updated workspaces and sessions with no stale failure state."
+        },
+        "recoverabilityInvariant": "Transient discovery faults clear catalogFlight and never corrupt workspaceById or trap workspace/list in an empty poisoned snapshot.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::workspace/create": {
+      "guard": "request.path is a non-empty trimmed string identifying a working directory.",
+      "trigger": "dispatch('workspace/create', { args: { request: { path } } })",
+      "postcondition": "Selects or creates the ACP virtual workspace for path, publishes workspace baseline to subscribers, and returns { ok: true, value: { workspace, created: true } }.",
+      "negativeInvariant": "Empty or missing request.path is rejected with failure('bad-request') without creating a workspace or emitting baseline updates.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "selectOrCreateWorkspace invokes client.listSessions and client.createSession to attach or seed an initial session.",
+        "roundTripSequence": {
+          "healthy": "workspace/create attaches discovered/initial session, publishes baseline, and returns { workspace, created: true }.",
+          "transientFault": "client.listSessions or client.createSession transiently throws; workspace/create returns structured transport error ok: false without wedging selectedWorkspaceId.",
+          "recovered": "Upstream client recovers; retrying workspace/create for the same path discovers/creates the initial session and succeeds cleanly."
+        },
+        "recoverabilityInvariant": "Transient session discovery/creation failure during workspace/create leaves no stuck lock or broken workspace state preventing retry.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::workspace/rename": {
+      "guard": "request.workspaceId exists in workspaceById and request.title is a non-empty trimmed string.",
+      "trigger": "dispatch('workspace/rename', { args: { request: { workspaceId, title } } })",
+      "postcondition": "Updates workspace.title and updatedAt in workspaceById, publishes workspace baseline, and returns { ok: true, value: { workspace } }.",
+      "negativeInvariant": "Unknown workspaceId returns failure('workspace-not-found'); missing/blank title returns failure('bad-request'); missing workspaceId rejects via requiredString without mutating existing workspaces.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "renameWorkspace performs a pure in-memory Map replacement on workspaceById and synchronous publishWorkspaceBaseline with zero upstream RPCs, async caches, or locks."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::workspace/delete": {
+      "guard": "ACP virtual workspaces are read-only for deletion from Desktop.",
+      "trigger": "dispatch('workspace/delete', { args: { request: { workspaceId } } })",
+      "postcondition": "Always returns structured failure('workspace-read-only') explaining deletion is unsupported.",
+      "negativeInvariant": "Never deletes or unregisters any workspace or session from workspaceById.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "AcpVirtualHarness dispatch case 'workspace/delete' is a constant synchronous read-only rejection returning failure('workspace-read-only') with no upstream I/O, caches, or locks."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::workspace/insertBefore": {
+      "guard": "AcpVirtualHarness is active.",
+      "trigger": "dispatch('workspace/insertBefore', { args: { request: { workspaceId } } })",
+      "postcondition": "Returns { ok: true, value: { workspaceIds: string[] } } reflecting current visibleWorkspaces order.",
+      "negativeInvariant": "Never drops registered workspaces or throws on arbitrary workspaceId order requests.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "dispatch case 'workspace/insertBefore' synchronously maps visibleWorkspaces().map(item => item.workspaceId) in memory with no upstream connection, cache, or lock."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::workspace/insertSessionBefore": {
+      "guard": "request.sessionId belongs to a workspace's sessionIds in workspaceById.",
+      "trigger": "dispatch('workspace/insertSessionBefore', { args: { request: { sessionId } } })",
+      "postcondition": "Resolves the owning workspace and returns { ok: true, value: { workspace } }.",
+      "negativeInvariant": "Unknown or unattached sessionId returns failure('workspace-not-found') without mutating session ordering.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "workspaceForSession synchronously scans workspaceById.values() in memory to locate sessionId without calling upstream clients, touching historyCache, or acquiring locks."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::workspace/archiveSession": {
+      "guard": "request contains valid sessionId; native archiving is only enabled for opencode backend when client.supportsArchive('opencode') and client.archiveSession exist.",
+      "trigger": "dispatch('workspace/archiveSession', { args: { request: { sessionId } } })",
+      "postcondition": "For supported opencode backends archives upstream, removes session from workspace, emits api-session/removed, and returns { archivedSessionIds }; for non-opencode backends returns failure('archive-unavailable').",
+      "negativeInvariant": "Non-opencode backends (e.g. antigravity) reject cleanly with failure('archive-unavailable') and leave archivedSessionIds unchanged; missing sessionId rejects via extractSessionId.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "For opencode backend, client.archiveSession must succeed before applyArchived mutates archivedSessionIds and evicts historyCache.",
+        "roundTripSequence": {
+          "healthy": "workspace/archiveSession calls client.archiveSession, updates archivedSessionIds, evicts historyCache, and returns archivedSessionIds.",
+          "transientFault": "client.archiveSession transiently rejects; archiveSession returns transport error without adding sessionId to archivedSessionIds or evicting historyCache.",
+          "recovered": "client.archiveSession recovers; retrying workspace/archiveSession archives the session cleanly and emits api-session/removed."
+        },
+        "recoverabilityInvariant": "Transient upstream archive failure never prematurely mutates archivedSessionIds or poisons historyCache.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/list": {
+      "guard": "AcpVirtualHarness is active and client.listSessions/createSession are available for discovered workspaces.",
+      "trigger": "dispatch('session/list', { args: {} })",
+      "postcondition": "Discovers and attaches sessions for each workspace (creating an initial session if empty) and returns { ok: true, value: { items } } excluding archived sessions, sorted by updatedAt descending.",
+      "negativeInvariant": "Never includes deletedSessionIds or archivedSessionIds in returned items.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "handleSessionList calls discoverAndAttachSessions (client.listSessions) and ensureInitialSession (client.createSession).",
+        "roundTripSequence": {
+          "healthy": "session/list discovers workspace sessions via client.listSessions and returns sorted items.",
+          "transientFault": "client.listSessions transiently throws; session/list returns structured transport error without wiping already-registered sessions or workspaceById.",
+          "recovered": "client.listSessions recovers; the next session/list discovers and returns updated sessions cleanly."
+        },
+        "recoverabilityInvariant": "Transient listSessions failure leaves no poison cache or half-mutated workspace session list.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/projections": {
+      "guard": "request contains sessionId (or address.sessionId).",
+      "trigger": "dispatch('session/projections', { args: { request: { sessionId } } })",
+      "postcondition": "Hydrates the session if registered and returns { ok: true, value: projections } (or null if session is absent), including title, sessionListMetadata, modelSelection, permissions, and imageLimits.",
+      "negativeInvariant": "Missing sessionId/address throws in extractSessionId and returns structured transport error ok: false.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "hydrateSession via client.loadSessionHistory, historyCache, and pendingHistory single-flight map.",
+        "roundTripSequence": {
+          "healthy": "session/projections hydrates session history and returns sequenced projections at latest seq.",
+          "transientFault": "client.loadSessionHistory transiently throws; pendingHistory clears in finally and session remains unhydrated (or staleHistory=true on stale fallback).",
+          "recovered": "client.loadSessionHistory recovers; retrying session/projections hydrates fresh events and returns updated projections."
+        },
+        "recoverabilityInvariant": "Transient loadSessionHistory failure clears pendingHistory and never locks projections at a stale empty baseline.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/search": {
+      "guard": "AcpVirtualHarness is active and request provides a non-empty query or searchTerm.",
+      "trigger": "dispatch('session/search', { args: { request: { query?, searchTerm?, limit?, cursor?, archived? } } })",
+      "postcondition": "Delegates to thread/search across hydrated ACP sessions and returns real search matches { ok: true, value: { items: [{ thread, snippet, ... }], data: [{ thread, snippet, ... }], nextCursor: string | null, hasMore: boolean } }; an empty array is valid only when no session content or title matches or query is blank (never a hardcoded empty stub).",
+      "negativeInvariant": "Never hardcodes an empty items array when matching sessions exist; never throws on empty/blank query or returns non-array items/data.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Cooperative per-session hydrateSession via client.loadSessionHistory and sessions map.",
+        "roundTripSequence": {
+          "healthy": "session/search scans sessions, hydrates transcripts, and returns matching items with snippets.",
+          "transientFault": "client.loadSessionHistory transiently throws for one session; session/search skips the faulted session without marking hydrated=true and still returns matches from healthy sessions.",
+          "recovered": "client.loadSessionHistory recovers; retrying session/search hydrates the previously skipped session and returns its matching item."
+        },
+        "recoverabilityInvariant": "Transient hydration failures during session/search never poison hydrated state or permanently hide matching sessions.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/create": {
+      "guard": "Either request.cwd or a resolvable workspaceId/selectedWorkspaceId provides a working directory.",
+      "trigger": "dispatch('session/create', { args: { request: { cwd } } })",
+      "postcondition": "Reuses an idle blank session if requestedSessionId matches cwd, otherwise calls client.createSession, registers and attaches session to workspace, persists durable state, emits api-session/added + projections, and returns { sessionId }.",
+      "negativeInvariant": "Missing cwd with no selected workspace returns failure('workspace-not-found'); duplicate non-cursor backend sessionId returns failure('session-already-exists').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "client.createSession(cwd, 'agent', backend, signal) and registration into sessions / workspaceById / AcpDurableStateStore.",
+        "roundTripSequence": {
+          "healthy": "session/create creates upstream session, registers it locally, persists durable state, and returns { sessionId }.",
+          "transientFault": "client.createSession transiently throws; dispatch returns structured error without registering a phantom session or mutating workspaceById.",
+          "recovered": "client.createSession recovers; retrying session/create creates and attaches a new session cleanly."
+        },
+        "recoverabilityInvariant": "Transient createSession failure never leaves ghost session IDs in sessions or durableStore.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/history": {
+      "guard": "request.sessionId resolves to a registered (or auto-registerable prefixed) ACP session.",
+      "trigger": "dispatch('session/history', { args: { request: { sessionId, beforeSeq?, maxMessages? } } })",
+      "postcondition": "Hydrates session history, records opened session when beforeSeq is omitted, and returns paginated { header, cursor, nextTurn, records, events, hasMore, projections }.",
+      "negativeInvariant": "Unregistered non-prefixed or deleted sessionId returns failure('session-not-found'); missing sessionId rejects with ok: false.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "hydrateSession backed by client.loadSessionHistory, AcpSessionHistoryCache, and pendingHistory single-flight map.",
+        "roundTripSequence": {
+          "healthy": "session/history loads authoritative events via client.loadSessionHistory and populates historyCache.",
+          "transientFault": "client.loadSessionHistory transiently throws; pendingHistory clears in finally and either returns stale fallback with staleHistory=true or propagates error without marking hydrated=true.",
+          "recovered": "client.loadSessionHistory recovers with fresh events; retrying session/history hydrates and returns the updated events and clears staleHistory."
+        },
+        "recoverabilityInvariant": "Transient loadSessionHistory failures never poison historyCache with empty baselines or leak rejected promises in pendingHistory.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/events": {
+      "guard": "request.sessionId (or address) resolves to a registered ACP session.",
+      "trigger": "dispatch('session/events', { args: { request: { sessionId, beforeSeq?, throughSeq?, limit? } } })",
+      "postcondition": "Delegates to sessionPage, hydrates session history, and returns { records, hasMore, cursor }.",
+      "negativeInvariant": "Unregistered or deleted sessionId returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "sessionPage -> hydrateSession backed by client.loadSessionHistory and AcpSessionHistoryCache.",
+        "roundTripSequence": {
+          "healthy": "session/events hydrates session and returns paginated { records, hasMore, cursor }.",
+          "transientFault": "client.loadSessionHistory transiently throws; pendingHistory clears and session stays unhydrated/staleHistory=true.",
+          "recovered": "client.loadSessionHistory recovers; retrying session/events hydrates fresh records and returns exact cursor."
+        },
+        "recoverabilityInvariant": "Transient history read errors clear pendingHistory and never poison session/events with stale empty records.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/page": {
+      "guard": "request.sessionId (or address) resolves to a registered ACP session.",
+      "trigger": "dispatch('session/page', { args: { request: { sessionId, beforeSeq?, throughSeq?, limit? } } })",
+      "postcondition": "Hydrates session history and returns bounded slice { records, hasMore, cursor } ordered by seq ascending.",
+      "negativeInvariant": "Unregistered or deleted sessionId returns failure('session-not-found') without modifying session state.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "hydrateSession via client.loadSessionHistory, pendingHistory, and historyCache.",
+        "roundTripSequence": {
+          "healthy": "session/page returns bounded ascending history slice and cursor.",
+          "transientFault": "client.loadSessionHistory transiently throws; pendingHistory clears in finally without marking session.hydrated=true.",
+          "recovered": "client.loadSessionHistory recovers; next session/page hydrates authoritative records and returns updated cursor."
+        },
+        "recoverabilityInvariant": "Transient history load failures leave session/page re-hydratable with zero poison cache entries.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/prompt": {
+      "guard": "Session exists, harness is open, no transcript mutation is active, content has non-blank text or <=4 valid supported images, and no unsupported part types exist.",
+      "trigger": "dispatch('session/prompt', { args: { request: { sessionId, content, steer?, requestId? } } })",
+      "postcondition": "Serialized via promptAdmissions; if idle starts live turn (session.running=true, emits turn/start + user/message + client.prompt); if running/waiting queues item (or interrupts & drains head when steer=true) and returns { accepted: true, queued? }.",
+      "negativeInvariant": "Whitespace-only or empty content returns failure('attachment-error'); >4 images or unsupported part type returns failure('attachment-error'); unknown session returns failure('session-not-found'); busy surgery returns failure('acp-session-busy').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "promptAdmissions per-session mutex, live.ensureFollow stream, client.prompt, submittingPrompts tracking, and historyCache.markStale.",
+        "roundTripSequence": {
+          "healthy": "session/prompt acquires promptAdmissions, starts turn, calls client.prompt, and returns { accepted: true }.",
+          "transientFault": "client.prompt transiently throws; catch resets session.running=false, closes follow turn with error, clears submittingPrompts, and finally releases promptAdmissions.",
+          "recovered": "client.prompt recovers; subsequent session/prompt acquires promptAdmissions cleanly, runs a new turn, and returns { accepted: true }."
+        },
+        "recoverabilityInvariant": "Transient client.prompt failures never leave session.running stuck true or deadlock promptAdmissions.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/cancel": {
+      "guard": "request.sessionId resolves to an existing ACP session.",
+      "trigger": "dispatch('session/cancel', { args: { request: { sessionId } } })",
+      "postcondition": "Sets autoDrainPaused=true, records abortedTurnWatermark, invokes client.cancel, closes active follow turns with aborted/user, sets session.running=false, emits api-session/status(false), preserves queuedPrompts, and returns { accepted: true }.",
+      "negativeInvariant": "Unknown sessionId returns failure('session-not-found'); cancellation never drops queued prompts (INV-DURABILITY).",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "client.cancel(acpSessionId, signal) plus finally cleanup of follows, session.running, brokerInFlight, and ThreadQueueContainer durability.",
+        "roundTripSequence": {
+          "healthy": "session/cancel calls client.cancel, sets session.running=false, preserves queuedPrompts, and returns { accepted: true }.",
+          "transientFault": "client.cancel transiently throws; finally still closes active follows, resets session.running=false and brokerInFlight=false, syncs cache, and preserves queuedPrompts.",
+          "recovered": "client.cancel recovers; subsequent session/cancel or session/prompt executes normally without stuck running state."
+        },
+        "recoverabilityInvariant": "Transient client.cancel errors never strand session.running=true or drop queuedPrompts.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::thread/queue/list": {
+      "guard": "request.sessionId/threadId resolves to an existing ACP session.",
+      "trigger": "dispatch('thread/queue/list', { args: { request: { sessionId } } })",
+      "postcondition": "Returns { data: QueuedSubmission[], nextCursor: null } in exact FIFO queue order, caching any queued image attachments.",
+      "negativeInvariant": "Unknown sessionId returns failure('session-not-found') without modifying queue contents.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ThreadQueueContainer state persisted in AcpDurableStateStore and imageAttachments cache.",
+        "roundTripSequence": {
+          "healthy": "thread/queue/list returns all queued submissions in FIFO order.",
+          "transientFault": "An upstream prompt or cancel fails transiently while items are queued; ThreadQueueContainer preserves all queued items untouched.",
+          "recovered": "After upstream recovers (or harness reloads from AcpDurableStateStore), thread/queue/list returns the intact FIFO queue."
+        },
+        "recoverabilityInvariant": "Transient upstream turn/cancel faults never lose or reorder queued items visible via thread/queue/list.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::hhpi/queue/list": {
+      "guard": "request.sessionId/threadId resolves to an existing ACP session.",
+      "trigger": "dispatch('hhpi/queue/list', { args: { request: { sessionId } } })",
+      "postcondition": "Shares listQueue handler with thread/queue/list and returns { data, nextCursor: null }.",
+      "negativeInvariant": "Unknown sessionId returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Shared listQueue reader over durable ThreadQueueContainer and imageAttachments cache.",
+        "roundTripSequence": {
+          "healthy": "hhpi/queue/list returns FIFO queued submissions matching thread/queue/list.",
+          "transientFault": "Upstream prompt/cancel fails transiently; queued items stay durably persisted.",
+          "recovered": "After recovery, hhpi/queue/list returns the exact preserved FIFO queue."
+        },
+        "recoverabilityInvariant": "Transient upstream failures never drop or desynchronize hhpi/queue/list from persisted ThreadQueueContainer state.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::thread/queue/update": {
+      "guard": "Session exists, request.queuedSubmissionId matches an item in ThreadQueueContainer, and edited text in request.input is non-blank.",
+      "trigger": "dispatch('thread/queue/update', { args: { request: { sessionId, queuedSubmissionId, input } } })",
+      "postcondition": "Updates queued item text in place, persists durable state, and returns { updated: true }.",
+      "negativeInvariant": "Missing session returns failure('session-not-found'); missing item returns failure('queue-item-not-found'); empty text returns failure('bad-request') without mutating the item.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ThreadQueueContainer in-place edit and AcpDurableStateStore persistence.",
+        "roundTripSequence": {
+          "healthy": "thread/queue/update edits queued text in place and persists durable state.",
+          "transientFault": "Upstream cancel/prompt fails leaving auto-drain paused; queued item remains intact and editable.",
+          "recovered": "Editing via thread/queue/update succeeds and the updated text is dispatched when upstream recovers and drains."
+        },
+        "recoverabilityInvariant": "Transient upstream turn faults never corrupt queued item IDs or block durable queue edits.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::thread/queue/delete": {
+      "guard": "Session exists and request.queuedSubmissionId is a non-empty string.",
+      "trigger": "dispatch('thread/queue/delete', { args: { request: { sessionId, queuedSubmissionId } } })",
+      "postcondition": "Removes matching item from ThreadQueueContainer, persists durable state if deleted, and returns { deleted: boolean }.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found'); missing queuedSubmissionId rejects via requiredString; deleting an absent id on a valid session is idempotent with deleted: false.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ThreadQueueContainer removal and AcpDurableStateStore flush.",
+        "roundTripSequence": {
+          "healthy": "thread/queue/delete removes the target item and persists durable state.",
+          "transientFault": "Upstream turn fails transiently while multiple items are queued; queue remains intact.",
+          "recovered": "Deleting a queued item succeeds cleanly and subsequent deletes of the same id return { deleted: false } idempotently."
+        },
+        "recoverabilityInvariant": "Queue deletion remains atomic and idempotent across transient upstream outages.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::hhpi/queue/pause": {
+      "guard": "Session exists and is Broker-managed (or supports queue pause).",
+      "trigger": "dispatch('hhpi/queue/pause', { args: { request: { sessionId, expectedRevision } } })",
+      "postcondition": "Delegates pause_queue to the source-machine Broker SQLite Single-Writer and returns updated queuePaused=true and executorRevision.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found'); non-Broker session returns failure without mutating queue state; idempotent when already paused.",
+      "testFile": "packages/plugin/tests/acp-primitives-queue-steer.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Source-machine Broker executorOperate(pause_queue) RPC reachable.",
+        "roundTripSequence": {
+          "healthy": "hhpi/queue/pause pauses auto-drain in Broker SQLite and projects queuePaused=true.",
+          "transientFault": "Broker RPC temporarily rejects or times out without dropping queued items.",
+          "recovered": "Retrying hhpi/queue/pause succeeds idempotently and pauses auto-drain cleanly."
+        },
+        "recoverabilityInvariant": "Pausing auto-drain never drops queued items or corrupts active runs.",
+        "reproTestFile": "packages/plugin/tests/acp-primitives-queue-steer.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::hhpi/queue/resume": {
+      "guard": "Session exists, is Broker-managed, and has no unresolved unverified head item.",
+      "trigger": "dispatch('hhpi/queue/resume', { args: { request: { sessionId, expectedRevision } } })",
+      "postcondition": "Delegates resume_queue to Broker SQLite Single-Writer, clears queuePaused, and dispatches head ready item if session is idle.",
+      "negativeInvariant": "Blocks resume when an unverified head item awaits user resolution; unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/acp-primitives-queue-steer.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Source-machine Broker executorOperate(resume_queue) RPC reachable and no unverified item blocks head.",
+        "roundTripSequence": {
+          "healthy": "hhpi/queue/resume clears queuePaused and drains ready queued item once.",
+          "transientFault": "Resume blocked while unverified head item exists or Broker RPC transiently fails.",
+          "recovered": "Once unverified item is resolved and Broker responds, hhpi/queue/resume resumes queue cleanly."
+        },
+        "recoverabilityInvariant": "Resuming queue never double-dispatches or bypasses unverified item safety.",
+        "reproTestFile": "packages/plugin/tests/acp-primitives-queue-steer.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::hhpi/queue/resolveUnverified": {
+      "guard": "Session exists, itemId is in unverified state with matching expectedVersion, and choice is resend_copy or skip_and_continue after verified absent receipt.",
+      "trigger": "dispatch('hhpi/queue/resolveUnverified', { args: { request: { sessionId, itemId, expectedVersion, choice } } })",
+      "postcondition": "Atomically resolves the unverified head item in Broker SQLite: either creates a new explicit resend_copy or marks skipped and resumes ready queue.",
+      "negativeInvariant": "Refuses resend/skip if evidence is unreadable/incomplete or if a late receipt proves original message was received; rejects stale expectedVersion.",
+      "testFile": "packages/plugin/tests/acp-primitives-queue-steer.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Broker SQLite receipt evidence cleanly verified absent and expectedVersion matches.",
+        "roundTripSequence": {
+          "healthy": "User explicitly selects resend_copy or skip_and_continue and Broker resolves item atomically.",
+          "transientFault": "Unreadable evidence or version conflict rejects mutation without duplicating prompts.",
+          "recovered": "After clean verification or snapshot refresh, explicit user choice resolves the queue head cleanly."
+        },
+        "recoverabilityInvariant": "Never silently auto-resends unverified items; preserves single-writer idempotency across retries.",
+        "reproTestFile": "packages/plugin/tests/acp-primitives-queue-steer.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::thread/queue/start": {
+      "guard": "Session exists, is idle (not running/waiting/under transcript mutation), and request.queuedSubmissionId exists in ThreadQueueContainer.",
+      "trigger": "dispatch('thread/queue/start', { args: { request: { sessionId, queuedSubmissionId } } })",
+      "postcondition": "Dequeues target item and starts a live turn via startPrompt; on acceptance persists updated durable queue and returns { started: true }. If startPrompt/client.prompt fails or returns ok:false, the exact dequeued item (preserving id, requestId, content, references, attachments, and queue head position) MUST be restored into ThreadQueueContainer and re-persisted to AcpDurableStateStore before returning ok:false.",
+      "negativeInvariant": "A failed start MUST NEVER lose or drop the queued item; busy session returns failure('session-busy') keeping queue intact; missing item returns failure('queue-item-not-found'); unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ThreadQueueContainer atomic dequeue-with-rollback, AcpDurableStateStore persistence, live.ensureFollow stream, transcriptMutations guard, and startPrompt -> client.prompt.",
+        "roundTripSequence": {
+          "healthy": "thread/queue/start dequeues target item, starts live turn via client.prompt, persists queue removal, and returns { started: true }.",
+          "transientFault": "client.prompt transiently throws or fails inside startPrompt; catch restores the exact dequeued item back to ThreadQueueContainer, persists durable state, resets session.running=false, and returns structured failure.",
+          "recovered": "client.prompt recovers; retrying thread/queue/start with the SAME queuedSubmissionId finds the restored item, dispatches it cleanly, and returns { started: true }."
+        },
+        "recoverabilityInvariant": "Transient startPrompt failure inside thread/queue/start preserves the exact queued item durably and never strands session.running=true.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::hhpi/queue/steer": {
+      "guard": "Session exists and request.queuedSubmissionId exists in ThreadQueueContainer.",
+      "trigger": "dispatch('hhpi/queue/steer', { args: { request: { sessionId, queuedSubmissionId } } })",
+      "postcondition": "Promotes target item to queue head and persists; if waiting leaves at head (INV-SCHEDULER-ORDER); if running interrupts active turn and drains head; if idle drains immediately; returns { steered: true }.",
+      "negativeInvariant": "Missing item returns failure('queue-item-not-found'); unknown session returns failure('session-not-found'); uninterruptible external terminal turn returns failure('acp-external-turn') with item kept at head.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ThreadQueueContainer head promotion, live.ensureFollow, and interruptAndDrainSteer -> client.cancel + drainQueuedPrompt.",
+        "roundTripSequence": {
+          "healthy": "hhpi/queue/steer promotes item to queue head, cancels active turn, drains head, and returns { steered: true }.",
+          "transientFault": "client.cancel transiently throws during interruptAndDrainSteer; promoted item remains safely persisted at queue head without being dropped.",
+          "recovered": "client.cancel recovers; retrying hhpi/queue/steer on the head item interrupts cleanly and drains it."
+        },
+        "recoverabilityInvariant": "Transient client.cancel failure during steer never drops the promoted submission from queue head.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/rename": {
+      "guard": "Session exists and request.title is a non-empty trimmed string.",
+      "trigger": "dispatch('session/rename', { args: { request: { sessionId, title } } })",
+      "postcondition": "Sets session.title, marks titleOverridden=true, updates updatedAt, syncs history cache, persists durable state, publishes title projection, and returns { sessionId }.",
+      "negativeInvariant": "Blank title returns failure('bad-request') preserving prior title; unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "AcpSessionHistoryCache syncSessionCache and AcpDurableStateStore customTitle persistence.",
+        "roundTripSequence": {
+          "healthy": "session/rename sets titleOverridden=true, updates historyCache and durableStore, and emits title projection.",
+          "transientFault": "Upstream discovery/history read transiently fails after rename; persisted customTitle remains intact.",
+          "recovered": "After upstream discovery recovers and re-scans sessions, titleOverridden protects the custom title from being overwritten."
+        },
+        "recoverabilityInvariant": "Custom titles persisted by session/rename survive transient discovery outages and post-recovery re-hydration.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/updateQueue": {
+      "guard": "ACP backends do not expose the legacy DSH inbox queue.",
+      "trigger": "dispatch('session/updateQueue', { args: { request: { sessionId } } })",
+      "postcondition": "Always returns structured failure('queue-item-not-found').",
+      "negativeInvariant": "Never mutates ThreadQueueContainer or session state.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "AcpVirtualHarness dispatch case 'session/updateQueue' unconditionally returns failure('queue-item-not-found') synchronously with zero upstream RPCs, caches, or locks."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/attachment": {
+      "guard": "Backend is antigravity or hermes, session exists, and attachmentId starts with 'agy-image:' and is cached for sessionId after hydration.",
+      "trigger": "dispatch('session/attachment', { args: { request: { sessionId, attachmentId } } })",
+      "postcondition": "Returns { ok: true, value: { attachment, data } } for cached image belonging to sessionId.",
+      "negativeInvariant": "Non-matching prefix, unknown session, wrong session ownership, or expired attachment returns failure('attachment-error').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "hydrateSession -> client.loadSessionHistory populates imageAttachments LRU map for sessionId.",
+        "roundTripSequence": {
+          "healthy": "session/attachment hydrates session history if needed and returns cached { attachment, data }.",
+          "transientFault": "client.loadSessionHistory transiently throws on cold cache; pendingHistory clears without caching a missing-attachment marker.",
+          "recovered": "client.loadSessionHistory recovers; retrying session/attachment hydrates imageAttachments and returns the image bytes."
+        },
+        "recoverabilityInvariant": "Transient history load failures never negatively cache attachment misses in imageAttachments.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/modelCatalog": {
+      "guard": "AcpVirtualHarness is active.",
+      "trigger": "dispatch('session/modelCatalog', { args: {} })",
+      "postcondition": "Returns Host session models catalog (default, routableProviders, groups, failures) from preferredSessionId or static backend modelCatalog fallback when no session exists.",
+      "negativeInvariant": "Never overwrites explicit sticky model selections (INV-EXPLICIT-CONFIG-STICKY) during passive catalog read.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "hostSessionModels(sessionId) invokes client.sessionModels without caching degraded fallback responses.",
+        "roundTripSequence": {
+          "healthy": "session/modelCatalog reads client.sessionModels and returns routableProviders with live model groups.",
+          "transientFault": "client.sessionModels transiently throws; hostSessionModels degrades to routable: false without caching the failure.",
+          "recovered": "client.sessionModels recovers; the next session/modelCatalog immediately returns routableProviders and full model groups."
+        },
+        "recoverabilityInvariant": "Transient sessionModels failures never stick session/modelCatalog in a read-only (routableProviders: []) fallback state.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/models": {
+      "guard": "request.sessionId resolves to an existing registered ACP session via resolveSessionId.",
+      "trigger": "dispatch('session/models', { args: { request: { sessionId } } })",
+      "postcondition": "Returns { current, routable, groups, failures } from hostSessionModels while protecting explicit model selections from passive drift.",
+      "negativeInvariant": "Empty or unknown sessionId rejects with session-not-found; upstream model read error returns failure('model-unavailable').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "hostSessionModels(sessionId) -> client.sessionModels and explicitModelSessionIds sticky guard.",
+        "roundTripSequence": {
+          "healthy": "session/models returns routable: true and live model groups while preserving explicit selection.",
+          "transientFault": "client.sessionModels transiently throws; hostSessionModels degrades to routable: false without overwriting selectedModels or caching the degraded state.",
+          "recovered": "client.sessionModels recovers; the next session/models immediately returns routable: true with full model groups and intact sticky selection."
+        },
+        "recoverabilityInvariant": "Transient client.sessionModels failures never poison routable state or clobber sticky explicit model selections.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/selectModel": {
+      "guard": "Session exists, host model catalog is routable, provider+model exist in catalog groups, optional reasoningEffort is supported, and client.selectModel is available.",
+      "trigger": "dispatch('session/selectModel', { args: { request: { sessionId, provider, model, reasoningEffort? } } })",
+      "postcondition": "Calls client.selectModel, marks selection explicit/sticky, marks deferredModelRespawn if running (INV-CONFIG-ANYTIME), syncs cache, persists durable state, publishes modelSelection projection, and returns { selected }.",
+      "negativeInvariant": "Unknown session rejects with session-not-found; non-routable catalog, unknown model, or unsupported reasoningEffort returns failure('model-unavailable') without mutating current selection.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "hostSessionModels routability check and client.selectModel upstream confirmation before mutating selectedModels / durableStore.",
+        "roundTripSequence": {
+          "healthy": "session/selectModel confirms model upstream, marks selection sticky, persists durable state, and returns { selected }.",
+          "transientFault": "client.sessionModels or client.selectModel transiently throws; selectModel returns model-unavailable or transport error without mutating selectedModels.",
+          "recovered": "Upstream recovers; retrying session/selectModel validates against live routable catalog and confirms the new model cleanly."
+        },
+        "recoverabilityInvariant": "Transient upstream model read/select failures never corrupt selectedModels or leave catalog permanently read-only.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/selectPermission": {
+      "guard": "Session exists and request.preset is a valid AcpPermissionPreset ('workspace-write' | 'danger-full-access').",
+      "trigger": "dispatch('session/selectPermission', { args: { request: { sessionId, preset } } })",
+      "postcondition": "Persists selected permission preset, publishes permissions projection, forwards to client.selectPermission if supported, and returns { preset }.",
+      "negativeInvariant": "Unknown preset returns failure('invalid-preset') without altering current permission; unknown session rejects with session-not-found.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "selectedPermissions map, AcpDurableStateStore, historyCache sync, and async client.selectPermission forwarding.",
+        "roundTripSequence": {
+          "healthy": "session/selectPermission persists the preset, emits projection, and forwards to client.selectPermission.",
+          "transientFault": "Async client.selectPermission transiently rejects; catch swallows unhandled rejection while durable permission state remains consistent.",
+          "recovered": "client.selectPermission recovers; subsequent session/selectPermission forwards and applies the requested preset cleanly."
+        },
+        "recoverabilityInvariant": "Transient async client.selectPermission rejections never cause unhandled rejections or wedge subsequent permission changes.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/initializeDefaultModel": {
+      "guard": "AcpVirtualHarness is active.",
+      "trigger": "dispatch('session/initializeDefaultModel', { args: { request: { sessionId } } })",
+      "postcondition": "No-op compatibility acknowledgement returning { ok: true }.",
+      "negativeInvariant": "Never clobbers an explicit user model selection.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "dispatch case 'session/initializeDefaultModel' is a constant synchronous compatibility no-op returning business(success(undefined)) with zero upstream I/O, caches, or locks."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/canOpenWorkspacePath": {
+      "guard": "AcpVirtualHarness is active.",
+      "trigger": "dispatch('session/canOpenWorkspacePath', { args: { request: { sessionId } } })",
+      "postcondition": "Returns boolean indicating whether selectedWorkspaceId is defined.",
+      "negativeInvariant": "Never throws when no workspace is selected (returns false).",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "dispatch case 'session/canOpenWorkspacePath' evaluates synchronous boolean `this.selectedWorkspaceId !== undefined` with no upstream RPCs, caches, or locks."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::session/openWorkspacePath": {
+      "guard": "Opening host paths via Desktop shell is disabled in ACP virtual mode.",
+      "trigger": "dispatch('session/openWorkspacePath', { args: { request: { sessionId, path } } })",
+      "postcondition": "Always returns structured failure('bad-request').",
+      "negativeInvariant": "Never spawns host shell or opens local filesystem paths.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "dispatch case 'session/openWorkspacePath' is a constant synchronous rejection returning failure('bad-request') because host shell opening is disabled in ACP mode."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::host/describe": {
+      "guard": "AcpVirtualHarness is active.",
+      "trigger": "dispatch('host/describe', { args: {} })",
+      "postcondition": "Returns { version, cwd, home, provider, model, attachedSessions, canOpenPath } describing the virtual host.",
+      "negativeInvariant": "Never throws when no workspace is selected (returns empty cwd/home and canOpenPath: false).",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "AcpVirtualHarness.describeHost() synchronously reads workspaceById, sessions.size, and static modelCatalog(backend) in memory with zero upstream I/O, caches, or locks."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::host/listDirectory": {
+      "guard": "A workspace is selected in selectedWorkspaceId.",
+      "trigger": "dispatch('host/listDirectory', { args: { request: { path? } } })",
+      "postcondition": "Delegates to client.listDirectory(path ?? workspace.path, signal) and returns structured directory listing.",
+      "negativeInvariant": "Returns failure('workspace-not-found') if no workspace is selected.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Direct upstream delegation to client.listDirectory(path, signal).",
+        "roundTripSequence": {
+          "healthy": "host/listDirectory returns structured directory entries from client.listDirectory.",
+          "transientFault": "client.listDirectory transiently throws; dispatch returns structured transport error without caching failure.",
+          "recovered": "client.listDirectory recovers; retrying host/listDirectory immediately returns fresh directory entries."
+        },
+        "recoverabilityInvariant": "Transient client.listDirectory faults leave zero poison cache and recover on the next call.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::directoryPicker/list": {
+      "guard": "A workspace is selected in selectedWorkspaceId.",
+      "trigger": "dispatch('directoryPicker/list', { args: { request: { path? } } })",
+      "postcondition": "Shares listDirectory handler with host/listDirectory and returns directory entries for picker UI.",
+      "negativeInvariant": "Returns failure('workspace-not-found') if no workspace is selected.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Shared listDirectory delegation to client.listDirectory(path, signal).",
+        "roundTripSequence": {
+          "healthy": "directoryPicker/list returns live directory entries from client.listDirectory.",
+          "transientFault": "client.listDirectory transiently throws; dispatch returns structured error without caching failure.",
+          "recovered": "client.listDirectory recovers; retrying directoryPicker/list immediately returns directory entries."
+        },
+        "recoverabilityInvariant": "Transient upstream directory listing errors never negatively cache picker directories.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::job/kill": {
+      "guard": "AcpVirtualHarness is active.",
+      "trigger": "dispatch('job/kill', { args: { request: { jobId } } })",
+      "postcondition": "Delegates to hostCarrier when present; otherwise returns { ok: true, value: { outcome: 'already-finished' } }.",
+      "negativeInvariant": "Never throws unhandled errors when hostCarrier is absent.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Optional hostCarrier.dispatch('job/kill', payload, signal) transport when attached.",
+        "roundTripSequence": {
+          "healthy": "job/kill delegates to hostCarrier (or returns already-finished when detached).",
+          "transientFault": "Attached hostCarrier transiently throws on dispatch; failFrom returns structured error without wedging harness state.",
+          "recovered": "Attached hostCarrier reconnects; retrying job/kill dispatches cleanly."
+        },
+        "recoverabilityInvariant": "Transient hostCarrier dispatch failures leave no stuck state in AcpVirtualHarness.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::commands/list": {
+      "guard": "request contains valid sessionId/address resolving via resolveSessionId.",
+      "trigger": "dispatch('commands/list', { args: { request: { sessionId } } })",
+      "postcondition": "Returns slash command descriptors including /permission with hint '<preset>'.",
+      "negativeInvariant": "Unknown or missing sessionId rejects with session-not-found / bad-request.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "AcpVirtualHarness.commandList synchronously validates sessionId in memory and returns a static single-item /permission descriptor with zero upstream I/O, caches, or locks."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-harness.ts::dispatch::commands/execute": {
+      "guard": "request provides agentId/sessionId resolving to a registered session and non-empty line.",
+      "trigger": "dispatch('commands/execute', { args: { request: { agentId, line } } })",
+      "postcondition": "Executes /permission (querying or applying workspace-write/danger-full-access) and returns { commandId, result: { kind, text } }, or undefined for non-matching slash commands.",
+      "negativeInvariant": "Missing/blank line or unknown agentId rejects with ok: false; invalid preset returns result.kind === 'error' without changing permissions.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "setPermissionSelection persistence to AcpDurableStateStore, historyCache sync, and async client.selectPermission forwarding.",
+        "roundTripSequence": {
+          "healthy": "commands/execute '/permission <preset>' updates durable permission state and forwards upstream.",
+          "transientFault": "Async client.selectPermission transiently rejects; rejection is caught without crashing or blocking subsequent commands.",
+          "recovered": "Upstream client.selectPermission recovers; retrying /permission executes and forwards cleanly."
+        },
+        "recoverabilityInvariant": "Transient async permission forwarding errors never wedge /permission command execution or corrupt durable presets.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/list": {
+      "guard": "AcpPrimitivesContext is active and method is available for backend.",
+      "trigger": "sourceCall(nativeId, 'thread/list', { archived? })",
+      "postcondition": "Returns { data: NativeThread[], nextCursor: null } filtered by archived flag and sorted by updatedAt descending.",
+      "negativeInvariant": "Archived threads are excluded when archived !== true and non-archived threads are excluded when archived === true.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.sessions populated by sourceCatalog (client.listWorkspaces / client.listSessions) on cold discovery.",
+        "roundTripSequence": {
+          "healthy": "thread/list returns non-archived discovered threads sorted by updatedAt descending.",
+          "transientFault": "Cold sourceCatalog transiently fails; catalogFlight clears without poisoning ctx.sessions.",
+          "recovered": "Upstream discovery recovers; retrying thread/list triggers discovery and returns complete thread inventory."
+        },
+        "recoverabilityInvariant": "Transient cold discovery failure never leaves thread/list stuck on an empty cached session map.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/loaded/list": {
+      "guard": "AcpPrimitivesContext is active.",
+      "trigger": "sourceCall(nativeId, 'thread/loaded/list', {})",
+      "postcondition": "Returns { data: string[], nextCursor: null } containing acpSessionIds of non-archived sessions that are hydrated, running, or have events.",
+      "negativeInvariant": "Never returns archived or completely unloaded empty sessions.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Session hydrated/running/events state populated via sourceCatalog and hydrateSession.",
+        "roundTripSequence": {
+          "healthy": "thread/loaded/list includes hydrated or running session acpSessionIds.",
+          "transientFault": "Transient hydration fault leaves session unhydrated and excluded rather than falsely loaded with empty events.",
+          "recovered": "After upstream history recovers and session hydrates, thread/loaded/list accurately reports the recovered session."
+        },
+        "recoverabilityInvariant": "Failed hydration never falsely marks a session loaded or blocks it from appearing once hydrated after recovery.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/read": {
+      "guard": "request resolves to an existing session via resolveQueueSession.",
+      "trigger": "sourceCall(nativeId, 'thread/read', { includeTurns? })",
+      "postcondition": "Hydrates session when includeTurns=true, enriches model and reasoningEffort from hostSessionModels, and returns { thread }.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found') (sourceCall throws).",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.hydrateSession(session) (client.loadSessionHistory, historyCache, sessionTurnIndexCache) and ctx.hostSessionModels(sessionId).",
+        "roundTripSequence": {
+          "healthy": "thread/read({ includeTurns: true }) hydrates turns and model metadata and returns { thread }.",
+          "transientFault": "client.loadSessionHistory or client.sessionModels transiently throws; pendingHistory clears without caching empty turns or stale model errors.",
+          "recovered": "Upstream recovers; retrying thread/read hydrates authoritative turns and live model/reasoningEffort cleanly."
+        },
+        "recoverabilityInvariant": "Transient history or model lookup faults never poison sessionTurnIndexCache or historyCache.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/start": {
+      "guard": "ctx.createSession succeeds with request.cwd, first known session cwd, or process.cwd().",
+      "trigger": "sourceCall(nativeId, 'thread/start', { cwd? })",
+      "postcondition": "Creates and registers a new ACP session and returns { thread: nativeThreadShape }.",
+      "negativeInvariant": "Propagates createSession failure or returns failure('internal') if created session cannot be located in ctx.sessions.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.createSession -> client.createSession(cwd, 'agent', backend, signal) and ctx.sessions registration.",
+        "roundTripSequence": {
+          "healthy": "thread/start creates an upstream ACP session and returns { thread }.",
+          "transientFault": "client.createSession transiently throws; thread/start rejects without inserting a half-registered session in ctx.sessions.",
+          "recovered": "client.createSession recovers; retrying thread/start creates and registers the new thread cleanly."
+        },
+        "recoverabilityInvariant": "Transient upstream creation failure never leaves orphan sessions or blocks subsequent thread/start calls.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/resume": {
+      "guard": "request resolves to an existing session via resolveQueueSession.",
+      "trigger": "sourceCall(nativeId, 'thread/resume', {})",
+      "postcondition": "Hydrates session events and returns { thread: nativeThreadShape }.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.hydrateSession(session) via client.loadSessionHistory and pendingHistory.",
+        "roundTripSequence": {
+          "healthy": "thread/resume hydrates session events and returns { thread }.",
+          "transientFault": "client.loadSessionHistory transiently throws; pendingHistory clears without marking session.hydrated=true.",
+          "recovered": "client.loadSessionHistory recovers; retrying thread/resume hydrates full history cleanly."
+        },
+        "recoverabilityInvariant": "Transient history load failures during thread/resume never leave pendingHistory stuck or poison hydrated status.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/fork": {
+      "guard": "Session exists, no transcript mutation is in flight, and optional maxTurn/lastTurnId identifies a non-negative integer turn.",
+      "trigger": "sourceCall(nativeId, 'thread/fork', { maxTurn?, lastTurnId? })",
+      "postcondition": "Creates a new session, clones events truncated to turnNumber, persists cloned parent events beyond 500 events (up to MAX_PERSISTED_FORK_EVENTS=50000, setting forkedEventsTruncated: true whenever cloned history exceeds the persisted tail cap), forkedFromNativeId, forkBoundaryTurn, and head+tail bounded forkContextPrelude (up to 128 KiB preserving earliest and latest turns) in AcpDurableStateStore so the child engine receives both earliest and latest inherited context on its first native prompt and cold reopen/host restart distinguishes partial snapshots (`forkedEventsTruncated: true`) from complete snapshots, rehydrating full parent history via `ensureForkedEventsRehydrated` through `forkBoundaryTurn`, syncs cache, and returns { sessionId, forkedFrom, forkedOnDisk: false, thread }.",
+      "negativeInvariant": "Child engine MUST NEVER receive an uncontextualized first prompt when parent turns were cloned; cold reopen MUST NOT truncate >500 cloned parent events, MUST NOT treat a nonempty partial snapshot marked `forkedEventsTruncated: true` as complete, and MUST recover earliest and latest parent turns from parent history via `ensureForkedEventsRehydrated` alongside `forkContextPrelude`, `forkedFromNativeId`, and `sourceSnapshot`; negative/non-integer maxTurn or lastTurnId returns failure('bad-request'); busy surgery returns failure('acp-session-busy'); unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "transcriptMutations guard, ctx.hydrateSession, ctx.createSession -> client.createSession, AcpDurableStateStore persistence of forkedFromNativeId + forkBoundaryTurn + forkContextPrelude + forkedEventsTruncated, and ensureForkedEventsRehydrated parent recovery.",
+        "roundTripSequence": {
+          "healthy": "thread/fork hydrates source events, creates forked session upstream, persists forkedFromNativeId + forkBoundaryTurn + forkContextPrelude (marking forkedEventsTruncated: true when cloned history exceeds MAX_PERSISTED_FORK_EVENTS), and injects the prelude on the child's first native prompt.",
+          "transientFault": "client.loadSessionHistory or client.createSession transiently throws, or host restarts with a partial tail snapshot (`forkedEventsTruncated: true`) before the child's first prompt; source session remains intact, no phantom fork is registered, and cold reopen triggers ensureForkedEventsRehydrated to recover full parent history instead of short-circuiting on the partial snapshot.",
+          "recovered": "Upstream recovers or restarts; retrying thread/fork or reopening/prompting the child restores complete earliest-to-latest parent history and delivers the inherited context prelude cleanly."
+        },
+        "recoverabilityInvariant": "Transient fork failures never mutate the parent session or lock transcriptMutations, and committed forks preserve forkedFromNativeId + forkContextPrelude and distinguish `forkedEventsTruncated: true` partial snapshots from complete ones across cold reopen for full parent recovery.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::session/fork": {
+      "guard": "Session exists, no transcript mutation is in flight, and optional maxTurn/lastTurnId is a non-negative integer.",
+      "trigger": "sourceCall(nativeId, 'session/fork', { maxTurn?, lastTurnId? })",
+      "postcondition": "Shares fork handler with thread/fork, producing a forked session with cloned truncated history, durable forkedFromNativeId, forkBoundaryTurn, forkedEventsTruncated flag when tail-capped, and durable forkContextPrelude injected on the child engine's first prompt with full parent recovery on cold reopen.",
+      "negativeInvariant": "Invalid lastTurnId (e.g. 'turn:-5') or maxTurn returns failure('bad-request'); unknown session returns failure('session-not-found'); never drops fork origin, earliest/latest inherited history on `forkedEventsTruncated: true`, or context prelude across cold reopen.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Shared fork handler guarded by transcriptMutations, ctx.hydrateSession, ctx.createSession, and AcpDurableStateStore forkedFromNativeId + forkContextPrelude.",
+        "roundTripSequence": {
+          "healthy": "session/fork creates a forked session with truncated history, durable forkedFromNativeId, and forkContextPrelude.",
+          "transientFault": "Upstream createSession or hydration transiently throws, or host restarts before first child turn; parent session stays unmutated and committed fork retains forkContextPrelude.",
+          "recovered": "Upstream recovers; retrying session/fork or sending the child's first prompt delivers inherited context cleanly."
+        },
+        "recoverabilityInvariant": "Transient failures in session/fork leave parent session state and surgery guards clean, and persisted forks retain inherited context prelude across restart.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/name/set": {
+      "guard": "Session exists and request.name or request.title is a non-empty trimmed string.",
+      "trigger": "sourceCall(nativeId, 'thread/name/set', { name })",
+      "postcondition": "Renames session via ctx.renameSession (persisting and publishing title projection) and returns { thread }.",
+      "negativeInvariant": "Blank name/title returns failure('bad-request') leaving existing title intact; unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.renameSession writing titleOverridden to historyCache and AcpDurableStateStore.",
+        "roundTripSequence": {
+          "healthy": "thread/name/set persists customTitle and returns renamed { thread }.",
+          "transientFault": "Subsequent upstream discovery/hydration transiently fails; customTitle remains durably stored.",
+          "recovered": "After upstream discovery recovers, thread/name/set custom title survives catalog refresh untouched."
+        },
+        "recoverabilityInvariant": "Durable thread names set via thread/name/set never revert after transient discovery outages.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/archive": {
+      "guard": "Session exists and is not busy/running/waiting (INV-SURGERY-MUTEX).",
+      "trigger": "sourceCall(nativeId, 'thread/archive', {})",
+      "postcondition": "Syncs native archive if supported, adds sessionId to archivedSessionIds, removes from active workspace, persists durable state, and returns { archived: true, thread }.",
+      "negativeInvariant": "Busy/running session returns failure('acp-session-busy') without archiving; unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "transcriptMutations surgery mutex, ctx.syncNativeArchive (opencode dsh/sessionArchive), archivedSessionIds, and historyCache.",
+        "roundTripSequence": {
+          "healthy": "thread/archive acquires transcriptMutations, syncs native archive, updates archivedSessionIds, releases mutex, and returns { archived: true }.",
+          "transientFault": "syncNativeArchive transiently throws; finally releases transcriptMutations without adding sessionId to archivedSessionIds.",
+          "recovered": "Upstream recovers; retrying thread/archive succeeds cleanly without permanent acp-session-busy lock."
+        },
+        "recoverabilityInvariant": "Transient native archive failures always release transcriptMutations in finally and never prematurely archive locally.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/unarchive": {
+      "guard": "Session exists in ctx.sessions.",
+      "trigger": "sourceCall(nativeId, 'thread/unarchive', {})",
+      "postcondition": "Syncs native unarchive if supported, removes sessionId from archivedSessionIds, reattaches to workspace, publishes baseline, persists durable state, and returns { archived: false, thread }.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "transcriptMutations surgery mutex, ctx.syncNativeArchive(false), archivedSessionIds, and durableStore.",
+        "roundTripSequence": {
+          "healthy": "thread/unarchive syncs upstream, removes sessionId from archivedSessionIds, reattaches workspace, and returns { archived: false }.",
+          "transientFault": "syncNativeArchive transiently throws; finally releases transcriptMutations keeping archivedSessionIds unchanged.",
+          "recovered": "Upstream recovers; retrying thread/unarchive reattaches the session cleanly."
+        },
+        "recoverabilityInvariant": "Transient native unarchive failures always release transcriptMutations and keep archivedSessionIds consistent.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/delete": {
+      "guard": "Session exists and is not busy/running/waiting both before and after hydration (INV-SURGERY-MUTEX).",
+      "trigger": "sourceCall(nativeId, 'thread/delete', {})",
+      "postcondition": "Deletes transcript on disk when present, removes session from sessions/persistedSessions/workspaces, marks deletedSessionIds, persists state, and returns { deleted: true, deletedOnDisk }.",
+      "negativeInvariant": "Running/waiting session returns failure('acp-session-busy') without deleting transcript or state; unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "transcriptMutations mutex, ctx.hydrateSession, deleteTranscriptOnDisk, and ctx.deleteSession (upstream archive + durableStore).",
+        "roundTripSequence": {
+          "healthy": "thread/delete verifies idle state, deletes transcript on disk, removes session state, and releases transcriptMutations.",
+          "transientFault": "Hydration or upstream archive transiently throws; finally releases transcriptMutations without marking deletedSessionIds prematurely.",
+          "recovered": "Upstream recovers; retrying thread/delete completes cleanly without being permanently blocked as acp-session-busy."
+        },
+        "recoverabilityInvariant": "Transient failures during thread/delete always release transcriptMutations in finally and never strand a half-deleted session.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/unsubscribe": {
+      "guard": "Session exists via resolveQueueSession.",
+      "trigger": "sourceCall(nativeId, 'thread/unsubscribe', {})",
+      "postcondition": "Returns { unsubscribed: true } without deleting or archiving session state.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "dispatchAcpPrimitive case 'thread/unsubscribe' synchronously checks resolveQueueSession in memory and returns success({ unsubscribed: true }) with zero upstream RPCs, caches, or locks."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/metadata/update": {
+      "guard": "Session exists via resolveQueueSession.",
+      "trigger": "sourceCall(nativeId, 'thread/metadata/update', { metadata })",
+      "postcondition": "Shallow-merges record request.metadata into session.metadata, bumps updatedAt, syncs cache, persists durable state, and returns { metadata, thread }.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found'); non-object metadata leaves existing keys intact.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "session.metadata sync to historyCache and AcpDurableStateStore.",
+        "roundTripSequence": {
+          "healthy": "thread/metadata/update merges metadata, syncs historyCache, and flushes AcpDurableStateStore.",
+          "transientFault": "Subsequent upstream history/discovery fault occurs; persisted metadata remains intact in durableStore.",
+          "recovered": "After upstream recovers, thread/read and metadata reads reflect the preserved merged metadata."
+        },
+        "recoverabilityInvariant": "Metadata updates synced to durableStore survive transient upstream discovery and hydration failures.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::turn/start": {
+      "guard": "Session exists and request.input or request.content contains non-blank text or valid image blocks.",
+      "trigger": "sourceCall(nativeId, 'turn/start', { input, clientUserMessageId? })",
+      "postcondition": "Normalizes input items to ACP content and delegates to ctx.prompt, starting or queueing the turn.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found'); empty/blank input returns failure('attachment-error').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.prompt -> promptAdmissions mutex, live.ensureFollow, and client.prompt.",
+        "roundTripSequence": {
+          "healthy": "turn/start normalizes input and dispatches live turn via client.prompt.",
+          "transientFault": "client.prompt transiently throws; session.running resets to false and promptAdmissions releases in finally.",
+          "recovered": "client.prompt recovers; retrying turn/start executes cleanly without stuck running state or queued deadlock."
+        },
+        "recoverabilityInvariant": "Transient upstream failures in turn/start always reset session.running and release promptAdmissions.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::turn/steer": {
+      "guard": "Session exists and request.input or request.content contains non-blank text or valid image blocks.",
+      "trigger": "sourceCall(nativeId, 'turn/steer', { input, clientUserMessageId? })",
+      "postcondition": "Delegates to ctx.prompt with steer: true, interrupting active turn and draining steered submission at head.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found'); empty input returns failure('attachment-error').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.prompt(..., steer: true) -> promptAdmissions, ThreadQueueContainer head enqueue, and interruptAndDrainSteer (client.cancel).",
+        "roundTripSequence": {
+          "healthy": "turn/steer enqueues at head, cancels active turn, and drains the steered turn.",
+          "transientFault": "client.cancel transiently throws; promptAdmissions releases in finally and steered item remains persisted at queue head.",
+          "recovered": "client.cancel recovers; retrying steer or draining executes the preserved head item cleanly."
+        },
+        "recoverabilityInvariant": "Transient client.cancel faults during turn/steer never drop the steered message or deadlock promptAdmissions.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::turn/interrupt": {
+      "guard": "Session exists via resolveQueueSession.",
+      "trigger": "sourceCall(nativeId, 'turn/interrupt', {})",
+      "postcondition": "Delegates to ctx.cancel, interrupting active turn, setting autoDrainPaused=true, and preserving queued submissions.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found'); never drops queued prompts.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.cancel -> client.cancel plus finally cleanup of session.running and queuedPrompts durability.",
+        "roundTripSequence": {
+          "healthy": "turn/interrupt cancels active turn, resets session.running=false, and preserves queue.",
+          "transientFault": "client.cancel transiently throws; finally still clears session.running=false and preserves queuedPrompts.",
+          "recovered": "client.cancel recovers; subsequent turn/start or turn/interrupt operates normally."
+        },
+        "recoverabilityInvariant": "Transient client.cancel faults during turn/interrupt never leave session.running wedged true or drop queued submissions.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::turn/settings/update": {
+      "guard": "Session exists; if model/effort specified, must exist in hostSessionModels and pass ctx.selectModel (allowed mid-turn per INV-CONFIG-ANYTIME).",
+      "trigger": "sourceCall(nativeId, 'turn/settings/update', { model?, effort?, permissions?, approvalPolicy?, collaborationMode? })",
+      "postcondition": "Updates model selection, permission preset/approvalMode, and/or collaborationMode, syncs cache, persists durable state, and returns { thread }.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found'); invalid model/effort propagates selectModel failure('model-unavailable') without corrupting settings.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.hostSessionModels -> client.sessionModels, ctx.selectModel -> client.selectModel, and AcpDurableStateStore.",
+        "roundTripSequence": {
+          "healthy": "turn/settings/update confirms model/effort upstream, updates permissions/collaborationMode, and persists durable state.",
+          "transientFault": "client.sessionModels or client.selectModel transiently throws; update fails cleanly without corrupting prior model or permissions.",
+          "recovered": "Upstream model endpoints recover; retrying turn/settings/update succeeds cleanly."
+        },
+        "recoverabilityInvariant": "Transient model read/select errors never leave hostSessionModels cached as non-routable or partially mutate settings.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/settings/update": {
+      "guard": "Session exists; optional model/effort/permissions/approvalPolicy/collaborationMode are valid.",
+      "trigger": "sourceCall(nativeId, 'thread/settings/update', { approvalPolicy?, collaborationMode?, model?, effort?, permissions? })",
+      "postcondition": "Shares settings update handler with turn/settings/update, persists durable state, and returns updated { thread }.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found'); invalid model selection fails cleanly.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Shared settings handler backed by hostSessionModels, selectModel, and durableStore.",
+        "roundTripSequence": {
+          "healthy": "thread/settings/update persists updated model, approvalPolicy, and collaborationMode.",
+          "transientFault": "Upstream model catalog or selectModel transiently throws; existing thread settings remain uncorrupted.",
+          "recovered": "Upstream recovers; retrying thread/settings/update applies and persists all settings cleanly."
+        },
+        "recoverabilityInvariant": "Transient model failures leave thread settings intact and immediately retryable after recovery.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/compact/start": {
+      "guard": "Session exists, backend natively supports compaction (Antigravity), and session is idle (not running/waiting per INV-SURGERY-MUTEX).",
+      "trigger": "sourceCall(nativeId, 'thread/compact/start', {})",
+      "postcondition": "Dispatches '/compact' via ctx.prompt, checks the returned prompt result, propagates any upstream prompt failure (e.g. session-closed, acp-session-busy, transport error) as ok:false without clearing context pressure or claiming compacted:true, and only on prompt acceptance clears context pressure and returns { compacted: true, persistedOnDisk: false, thread }.",
+      "negativeInvariant": "MUST NEVER ignore a failed ctx.prompt result or report { compacted: true } when upstream compaction failed; running/waiting session returns failure('acp-session-busy'); unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "transcriptMutations surgery mutex and inspected ctx.prompt('/compact') result -> client.prompt.",
+        "roundTripSequence": {
+          "healthy": "thread/compact/start acquires transcriptMutations, dispatches '/compact', verifies ctx.prompt ok:true, releases mutex, and returns { compacted: true }.",
+          "transientFault": "ctx.prompt returns ok:false (e.g. session-closed or acp-session-busy) or client.prompt throws during '/compact'; failure propagates to caller, context pressure is preserved, session.running resets to false, and finally releases transcriptMutations.",
+          "recovered": "client.prompt recovers; retrying thread/compact/start succeeds cleanly without permanent acp-session-busy lock."
+        },
+        "recoverabilityInvariant": "Upstream compaction prompt failures propagate honestly to callers while always releasing transcriptMutations and session.running in finally.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::rollout/compress": {
+      "guard": "Session exists, backend natively supports compaction (Antigravity), and session is idle (not running/waiting per INV-SURGERY-MUTEX).",
+      "trigger": "sourceCall(nativeId, 'rollout/compress', {})",
+      "postcondition": "Shares compaction handler with thread/compact/start, inspecting ctx.prompt('/compact') and propagating any upstream failure as ok:false while returning { compacted: true, persistedOnDisk: false, thread } only on upstream acceptance.",
+      "negativeInvariant": "MUST NEVER swallow upstream ctx.prompt failure; running/waiting session returns failure('acp-session-busy'); unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Shared compaction handler guarded by transcriptMutations mutex and inspected ctx.prompt('/compact') result.",
+        "roundTripSequence": {
+          "healthy": "rollout/compress dispatches '/compact' under transcriptMutations, confirms upstream acceptance, and returns { compacted: true }.",
+          "transientFault": "ctx.prompt returns failure or client.prompt throws; failure propagates cleanly and session.running + transcriptMutations both release in finally.",
+          "recovered": "client.prompt recovers; retrying rollout/compress succeeds cleanly."
+        },
+        "recoverabilityInvariant": "Transient failures during rollout/compress propagate honestly and never strand transcriptMutations or session.running.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/queue/add": {
+      "guard": "Session exists, request.input is non-empty with non-blank text or valid images, and queue capacity is not exceeded.",
+      "trigger": "sourceCall(nativeId, 'thread/queue/add', { input, clientUserMessageId? })",
+      "postcondition": "Appends item to ThreadQueueContainer tail, caches image attachments, persists durable state, starts external drain watcher if needed, and returns { queuedSubmission: { id, clientUserMessageId } }.",
+      "negativeInvariant": "Empty/blank input returns failure('bad-request'); unknown session returns failure('session-not-found'); full queue returns failure('rate-limited').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ThreadQueueContainer tail append, imageAttachments cache, AcpDurableStateStore persistence, and externalDrainTimers.",
+        "roundTripSequence": {
+          "healthy": "thread/queue/add appends submission to tail, persists durable state, and returns queuedSubmission id.",
+          "transientFault": "An active upstream turn or drain poll fails transiently; queued items stay durably stored without being lost.",
+          "recovered": "Once upstream recovers and session becomes idle, queued submissions remain intact and drain/start cleanly."
+        },
+        "recoverabilityInvariant": "Submissions added via thread/queue/add survive transient upstream prompt/drain failures without loss.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/queue/reorder": {
+      "guard": "Session exists and request.queuedSubmissionIds is an exact permutation of current queued item IDs.",
+      "trigger": "sourceCall(nativeId, 'thread/queue/reorder', { queuedSubmissionIds })",
+      "postcondition": "Reorders ThreadQueueContainer in place, persists durable state, and returns { reordered: true }.",
+      "negativeInvariant": "Length mismatch returns failure('bad-request'); unknown/missing IDs return failure('queue-item-not-found') leaving original order intact; unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ThreadQueueContainer permutation validation and AcpDurableStateStore persistence.",
+        "roundTripSequence": {
+          "healthy": "thread/queue/reorder atomically reorders queued submissions and persists durable state.",
+          "transientFault": "A stale permutation fails with bad-request/queue-item-not-found (or upstream turn fails concurrently) leaving queue intact.",
+          "recovered": "Re-reading thread/queue/list and retrying thread/queue/reorder with live IDs succeeds cleanly."
+        },
+        "recoverabilityInvariant": "Failed reorder attempts or concurrent upstream failures never partially permute or drop queued items.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::model/list": {
+      "guard": "AcpPrimitivesContext is active.",
+      "trigger": "sourceCall(nativeId, 'model/list', {})",
+      "postcondition": "Flattens hostSessionModels groups into { data: ModelDescriptor[], nextCursor: null } with supportedReasoningEfforts and standard serviceTier.",
+      "negativeInvariant": "Returns empty data array gracefully if hostSessionModels fails or no session exists.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.hostSessionModels(sessionId) -> client.sessionModels without negative caching.",
+        "roundTripSequence": {
+          "healthy": "model/list flattens live hostSessionModels groups into model descriptors.",
+          "transientFault": "client.sessionModels transiently throws; model/list degrades gracefully without caching empty/fallback descriptors.",
+          "recovered": "client.sessionModels recovers; the next model/list immediately returns all live upstream models and reasoning efforts."
+        },
+        "recoverabilityInvariant": "Transient sessionModels failures never leave model/list pinned to an empty or fallback model list.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::modelProvider/capabilities/read": {
+      "guard": "AcpPrimitivesContext is active.",
+      "trigger": "sourceCall(nativeId, 'modelProvider/capabilities/read', {})",
+      "postcondition": "Returns { provider, syncTier, traits, supportsImages, supportsSteer: true, supportsQueue: true, supportsGoals: true, supportsModelSwitchWhileRunning: true }.",
+      "negativeInvariant": "Capabilities reported always match resolveAcpCapabilityTraits for the active backend.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "dispatchAcpPrimitive case 'modelProvider/capabilities/read' is a pure synchronous projection of static resolveAcpCapabilityTraits(ctx.backend) with zero upstream RPCs, caches, or locks."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::permissionProfile/list": {
+      "guard": "AcpPrimitivesContext is active.",
+      "trigger": "sourceCall(nativeId, 'permissionProfile/list', {})",
+      "postcondition": "Returns { data: [read-only, workspace-write, danger-full-access], nextCursor: null }.",
+      "negativeInvariant": "Always returns the canonical three permission profiles with allowed: true.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "dispatchAcpPrimitive case 'permissionProfile/list' synchronously returns a hardcoded 3-element array constant (read-only, workspace-write, danger-full-access) with zero external dependencies."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::collaborationMode/list": {
+      "guard": "AcpPrimitivesContext is active.",
+      "trigger": "sourceCall(nativeId, 'collaborationMode/list', {})",
+      "postcondition": "Returns { data: [default, plan], nextCursor: null }.",
+      "negativeInvariant": "Always returns deterministic default and plan collaboration mode entries.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "dispatchAcpPrimitive case 'collaborationMode/list' synchronously returns a hardcoded 2-element array constant (default, plan) with zero upstream I/O, caches, or locks."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/turns/list": {
+      "guard": "Session exists and optional cursor is either a non-negative integer string within bounds or an existing turnId.",
+      "trigger": "sourceCall(nativeId, 'thread/turns/list', { cursor?, limit? })",
+      "postcondition": "Hydrates session, builds cached turn index, and returns paginated { data: BuiltSessionTurn[], nextCursor }.",
+      "negativeInvariant": "Invalid/unknown cursor returns failure('bad-request'); unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.hydrateSession(session) and sessionTurnIndexCache keyed by eventsRef/eventsLen/lastSeq.",
+        "roundTripSequence": {
+          "healthy": "thread/turns/list hydrates events and returns paginated BuiltSessionTurn entries.",
+          "transientFault": "client.loadSessionHistory transiently throws; pendingHistory clears without caching empty turns in sessionTurnIndexCache.",
+          "recovered": "client.loadSessionHistory recovers with updated events; retrying thread/turns/list invalidates stale WeakMap index and returns full turns."
+        },
+        "recoverabilityInvariant": "Transient history faults never poison sessionTurnIndexCache with an empty or stale turn index.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/items/list": {
+      "guard": "Session exists and optional cursor is valid for the target item list.",
+      "trigger": "sourceCall(nativeId, 'thread/items/list', { turnId?, cursor?, limit? })",
+      "postcondition": "Hydrates session and returns paginated { data: Item[], nextCursor } for all turns or filtered by turnId.",
+      "negativeInvariant": "Invalid cursor returns failure('bad-request'); unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.hydrateSession(session) and getSessionTurnIndex(session) allItems cache.",
+        "roundTripSequence": {
+          "healthy": "thread/items/list hydrates session and returns paginated items.",
+          "transientFault": "client.loadSessionHistory transiently throws; pendingHistory clears without poisoning allItems.",
+          "recovered": "client.loadSessionHistory recovers; retrying thread/items/list rebuilds index and returns fresh items."
+        },
+        "recoverabilityInvariant": "Transient hydration errors never poison getSessionTurnIndex.allItems.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/items/read": {
+      "guard": "Session exists and request.itemId/id matches an item id or seq in getSessionTurnIndex.",
+      "trigger": "sourceCall(nativeId, 'thread/items/read', { itemId })",
+      "postcondition": "Hydrates session and returns { item } matching the requested itemId.",
+      "negativeInvariant": "Unknown itemId returns failure('item-not-found'); unknown session returns failure('session-not-found'); missing itemId throws requiredString.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.hydrateSession(session) and getSessionTurnIndex(session).itemById.",
+        "roundTripSequence": {
+          "healthy": "thread/items/read hydrates session and returns { item } for itemId.",
+          "transientFault": "client.loadSessionHistory transiently throws; pendingHistory clears without caching item-not-found.",
+          "recovered": "client.loadSessionHistory recovers; retrying thread/items/read rebuilds itemById and returns the exact item."
+        },
+        "recoverabilityInvariant": "Transient history load failures never leave itemById poisoned with stale or missing items.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/timeline/list": {
+      "guard": "Session exists and optional cursor is valid.",
+      "trigger": "sourceCall(nativeId, 'thread/timeline/list', { cursor?, limit? })",
+      "postcondition": "Hydrates session and returns paginated per-turn summary entries { turnId, turnNumber, status, itemCount, summary }.",
+      "negativeInvariant": "Invalid cursor returns failure('bad-request'); unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.hydrateSession(session) and getSessionTurnIndex(session).timeline.",
+        "roundTripSequence": {
+          "healthy": "thread/timeline/list hydrates session and returns paginated per-turn summaries.",
+          "transientFault": "client.loadSessionHistory transiently throws; pendingHistory clears without poisoning idx.timeline.",
+          "recovered": "client.loadSessionHistory recovers; retrying thread/timeline/list rebuilds timeline summaries cleanly."
+        },
+        "recoverabilityInvariant": "Transient hydration failures never cache empty timeline summaries in sessionTurnIndexCache.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/search": {
+      "guard": "request.searchTerm or request.query is a non-empty trimmed string.",
+      "trigger": "sourceCall(nativeId, 'thread/search', { searchTerm?, query?, archived?, cursor?, limit? })",
+      "postcondition": "Accepts both searchTerm (Web contract) and query (legacy/ACP), filters by archived flag, iterates sessions cooperatively with real cursor pagination, and returns Web-compatible { data: [{ id, threadId, seq, thread, snippet, matchStart, matchEnd }], nextCursor } up to limit.",
+      "negativeInvariant": "Blank searchTerm and query returns failure('bad-request'); cursor never stalls or repeats; archived filter is honored cleanly.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Per-session ctx.hydrateSession(session).catch(() => undefined) during cooperative cursor-paginated search scan.",
+        "roundTripSequence": {
+          "healthy": "thread/search accepts searchTerm or query, hydrates sessions, and returns matching thread snippets with advancing nextCursor.",
+          "transientFault": "client.loadSessionHistory transiently throws for an unhydrated session; search skips its events gracefully without marking session.hydrated=true.",
+          "recovered": "client.loadSessionHistory recovers; the next thread/search hydrates that session and returns its matching snippet and offsets."
+        },
+        "recoverabilityInvariant": "Swallowed hydration failures inside thread/search never poison session.hydrated or suppress future search hits after recovery.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/searchOccurrences": {
+      "guard": "Session exists and request.searchTerm or request.query is a non-empty trimmed string.",
+      "trigger": "sourceCall(nativeId, 'thread/searchOccurrences', { threadId?, searchTerm?, query?, cursor?, limit? })",
+      "postcondition": "Hydrates session, accepts both searchTerm and query with pagination cursor, and returns Web-compatible occurrence rows { data: [{ id, threadId, seq, type, turn, turnId, itemId, turnCursor, snippet, matchStart, matchEnd, snippetMatchRange: { start, end } }], nextCursor } for every matching event.",
+      "negativeInvariant": "Blank searchTerm and query returns failure('bad-request'); unknown session returns failure('session-not-found'); matchStart/matchEnd and snippetMatchRange always satisfy 0 <= start <= end <= snippet.length.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.hydrateSession(session) via client.loadSessionHistory and historyCache.",
+        "roundTripSequence": {
+          "healthy": "thread/searchOccurrences accepts searchTerm or query, hydrates session, and returns Web-compatible paginated occurrence rows.",
+          "transientFault": "client.loadSessionHistory transiently throws; pendingHistory clears without marking session hydrated.",
+          "recovered": "client.loadSessionHistory recovers; retrying thread/searchOccurrences hydrates events and returns all matching occurrences with valid matchStart/matchEnd and nextCursor."
+        },
+        "recoverabilityInvariant": "Transient history load failures leave thread/searchOccurrences cleanly retryable with no stale empty cache.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/goal/get": {
+      "guard": "Session exists via resolveQueueSession.",
+      "trigger": "sourceCall(nativeId, 'thread/goal/get', {})",
+      "postcondition": "Returns { goal: null } when unset or { goal: { threadId, revision, objective, status, tokenBudget, tokensUsed, timeUsedSeconds } } with live elapsed time for active goals.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "session.goal persisted in AcpDurableStateStore across transient upstream prompt failures and reloads.",
+        "roundTripSequence": {
+          "healthy": "thread/goal/get returns persisted goal state with accurate revision and elapsed time.",
+          "transientFault": "An active goal's upstream prompt fails transiently; session.goal remains intact in memory and durableStore.",
+          "recovered": "After upstream recovers, thread/goal/get continues reporting the intact goal revision and progress."
+        },
+        "recoverabilityInvariant": "Transient upstream prompt faults never erase or corrupt persisted goal metadata read by thread/goal/get.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/goal/set": {
+      "guard": "Session exists, request.objective is non-blank, optional tokenBudget is null or positive safe integer, and optional expectedRevision matches prior revision.",
+      "trigger": "sourceCall(nativeId, 'thread/goal/set', { objective, status?, tokenBudget?, expectedRevision?, autoDispatch? })",
+      "postcondition": "Creates/updates session.goal with incremented revision, syncs cache, persists durable state, optionally kicks off goal prompt when active+idle+autoDispatch!==false, and returns { goal }.",
+      "negativeInvariant": "Blank objective or non-positive tokenBudget returns failure('bad-request'); mismatched expectedRevision returns failure('conflict'); unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Goal expectedRevision CAS, AcpDurableStateStore flush, and background kickoff ctx.prompt.",
+        "roundTripSequence": {
+          "healthy": "thread/goal/set increments revision, persists durable state, and kicks off autonomous prompt when active.",
+          "transientFault": "Background kickoff client.prompt transiently throws; rejection is caught, session.running resets to false, and durable goal revision stays consistent.",
+          "recovered": "Upstream recovers; updating/resuming via thread/goal/set with current expectedRevision kicks off and succeeds cleanly."
+        },
+        "recoverabilityInvariant": "Transient goal kickoff prompt errors never cause unhandled rejections, corrupt goal revision, or wedge session.running.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/goal/clear": {
+      "guard": "Session exists via resolveQueueSession and optional request.expectedRevision matches current session.goal.revision (or current goal is null when expectedRevision is omitted).",
+      "trigger": "sourceCall(nativeId, 'thread/goal/clear', { expectedRevision? })",
+      "postcondition": "Validates expectedRevision CAS when provided, sets session.goal = null, records a durable cleared watermark/tombstone (goalClearedAtSeq / clearedAt) in AcpDurableStateStore so re-hydrating an Antigravity transcript containing an earlier '/goal' command never resurrects the cleared goal, syncs cache, and returns { goal: null }.",
+      "negativeInvariant": "Mismatched expectedRevision returns failure('conflict') without cancelling the active turn or mutating session.goal; reloading transcript history after clear MUST NOT recreate the cleared goal; unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "expectedRevision CAS check, durable goal clear tombstone in AcpDurableStateStore, and reconcileAntigravityNativeGoal transcript reload watermark.",
+        "roundTripSequence": {
+          "healthy": "thread/goal/clear checks expectedRevision, clears session.goal, persists cleared watermark, and returns { goal: null }.",
+          "transientFault": "A stale expectedRevision clear arrives concurrently (rejected with conflict without harming the newer goal), OR after a valid clear the host restarts and reloads an Antigravity transcript containing the historical '/goal' message.",
+          "recovered": "After transcript reload and host restart, reconcileAntigravityNativeGoal respects the durable cleared watermark so thread/goal/get remains { goal: null } until a strictly newer /goal or thread/goal/set arrives."
+        },
+        "recoverabilityInvariant": "Stale goal/clear calls never delete newer goals, and validly cleared Antigravity goals stay cleared across transcript reloads and host restarts.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::skills/list": {
+      "guard": "AcpPrimitivesContext is active with absolute cwds or session/harness cwds.",
+      "trigger": "sourceCall(nativeId, 'skills/list', { cwds? })",
+      "postcondition": "Scans skills for backend across resolved cwds and homeDirOverride and returns { data, items, skills, nextCursor: null }.",
+      "negativeInvariant": "Non-absolute cwds are ignored safely without path traversal.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Filesystem scan scanSkillsForBackend across ecosystemCwds and homeDirOverride.",
+        "roundTripSequence": {
+          "healthy": "skills/list scans skill directories and returns discovered skills.",
+          "transientFault": "A skill directory is transiently absent or unreadable; scan degrades cleanly to empty without negative caching.",
+          "recovered": "Once the skill directory is restored on disk, the next skills/list immediately discovers and returns the skills."
+        },
+        "recoverabilityInvariant": "Transient missing skill directories are never negatively cached across subsequent skills/list scans.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::plugin/installed": {
+      "guard": "AcpPrimitivesContext is active.",
+      "trigger": "sourceCall(nativeId, 'plugin/installed', { cwds? })",
+      "postcondition": "Scans installed plugins for backend across ecosystemCwds and homeDirOverride and returns structured plugin list.",
+      "negativeInvariant": "Missing plugin directories return empty list cleanly without throwing.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Filesystem scan scanInstalledPlugins across ecosystemCwds and homeDirOverride.",
+        "roundTripSequence": {
+          "healthy": "plugin/installed discovers installed plugin manifests on disk.",
+          "transientFault": "Plugin directory is transiently missing/unreadable; scan degrades to empty list without caching failure.",
+          "recovered": "Once plugin manifests are present on disk, retrying plugin/installed immediately discovers them."
+        },
+        "recoverabilityInvariant": "Transient filesystem unavailability never poisons plugin/installed with cached empty results.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::hooks/list": {
+      "guard": "AcpPrimitivesContext is active.",
+      "trigger": "sourceCall(nativeId, 'hooks/list', { cwds? })",
+      "postcondition": "Scans configured hooks for backend across ecosystemCwds and homeDirOverride and returns structured hook list.",
+      "negativeInvariant": "Missing hook configs return empty list cleanly without throwing.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Filesystem scan scanConfiguredHooks across ecosystemCwds and homeDirOverride.",
+        "roundTripSequence": {
+          "healthy": "hooks/list parses configured hook definitions from disk.",
+          "transientFault": "Hook config file is transiently absent or invalid JSON; scan degrades cleanly to empty without negative caching.",
+          "recovered": "Once valid hook config is restored on disk, retrying hooks/list returns the configured hooks."
+        },
+        "recoverabilityInvariant": "Transient config parse or ENOENT faults never negatively cache empty hook lists.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/memory/read": {
+      "guard": "Session exists via resolveQueueSession.",
+      "trigger": "sourceCall(nativeId, 'thread/memory/read', {})",
+      "postcondition": "Reads thread memory entries for backend and session.cwd and returns { threadId, mode: 'enabled', entries }.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Filesystem read readThreadMemory for backend and session.cwd / homeDirOverride.",
+        "roundTripSequence": {
+          "healthy": "thread/memory/read returns memory entries from disk.",
+          "transientFault": "Memory directory is transiently missing/unreadable; returns empty entries without caching failure.",
+          "recovered": "Once memory files are restored on disk, retrying thread/memory/read immediately returns the entries."
+        },
+        "recoverabilityInvariant": "Transient disk misses never negatively cache empty memory entries.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::memory/status": {
+      "guard": "AcpPrimitivesContext is active.",
+      "trigger": "sourceCall(nativeId, 'memory/status', {})",
+      "postcondition": "Returns { enabled: true, mode: 'enabled', backend }.",
+      "negativeInvariant": "Always reports the active context backend string without side effects.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "dispatchAcpPrimitive case 'memory/status' synchronously returns constant object `{ enabled: true, mode: 'enabled', backend: ctx.backend }` with zero filesystem, upstream RPC, cache, or lock dependencies."
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::mcpServerStatus/list": {
+      "guard": "AcpPrimitivesContext is active.",
+      "trigger": "sourceCall(nativeId, 'mcpServerStatus/list', { cwds? })",
+      "postcondition": "Scans MCP server status for backend across ecosystemCwds and homeDirOverride and returns structured status list.",
+      "negativeInvariant": "Missing MCP configuration files degrade cleanly to empty list without throwing.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Filesystem scan scanMcpServerStatus across ecosystemCwds and homeDirOverride.",
+        "roundTripSequence": {
+          "healthy": "mcpServerStatus/list reads MCP configuration files and returns server status entries.",
+          "transientFault": "MCP config is transiently missing or corrupt; scan degrades cleanly to empty without caching failure.",
+          "recovered": "Once valid MCP config is restored on disk, retrying mcpServerStatus/list returns all configured servers."
+        },
+        "recoverabilityInvariant": "Transient config read faults never poison subsequent mcpServerStatus/list scans.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/backgroundTerminals/list": {
+      "guard": "Session exists via resolveQueueSession.",
+      "trigger": "sourceCall(nativeId, 'thread/backgroundTerminals/list', {})",
+      "postcondition": "Lists non-terminated background terminals for session and returns { data, nextCursor: null }.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Disk scan listBackgroundTerminals filtered by terminatedBackgroundTerminals set.",
+        "roundTripSequence": {
+          "healthy": "thread/backgroundTerminals/list discovers active background terminals for the session.",
+          "transientFault": "Brain/terminal state directory is transiently absent; returns empty data without caching negative status.",
+          "recovered": "Once terminal logs appear on disk, retrying thread/backgroundTerminals/list discovers them immediately."
+        },
+        "recoverabilityInvariant": "Transient missing terminal directories never poison subsequent background terminal discovery.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/backgroundTerminals/terminate": {
+      "guard": "Session exists and request.processId is a non-empty string.",
+      "trigger": "sourceCall(nativeId, 'thread/backgroundTerminals/terminate', { processId })",
+      "postcondition": "Marks/terminates background terminal processId in terminatedBackgroundTerminals and returns termination result.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found'); missing processId rejects via requiredString.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "terminatedBackgroundTerminals set and OS process/file state accessed by terminateBackgroundTerminal.",
+        "roundTripSequence": {
+          "healthy": "thread/backgroundTerminals/terminate marks processId terminated and reports outcome.",
+          "transientFault": "Target process already exited (ESRCH) or log file transiently unavailable; handler returns cleanly without throwing unhandled errors.",
+          "recovered": "Subsequent terminate or list calls reflect terminated status idempotently."
+        },
+        "recoverabilityInvariant": "Transient ESRCH or disk races during terminate never wedge terminatedBackgroundTerminals.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/backgroundTerminals/clean": {
+      "guard": "Session exists via resolveQueueSession.",
+      "trigger": "sourceCall(nativeId, 'thread/backgroundTerminals/clean', {})",
+      "postcondition": "Cleans exited/terminated background terminal records for session and returns cleanup summary.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found').",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "cleanBackgroundTerminals filesystem cleanup and terminatedBackgroundTerminals set.",
+        "roundTripSequence": {
+          "healthy": "thread/backgroundTerminals/clean removes exited/terminated terminal records and returns summary.",
+          "transientFault": "Terminal state directory is transiently absent; cleanup completes idempotently without throwing.",
+          "recovered": "After new terminals exit on disk, retrying thread/backgroundTerminals/clean cleans them cleanly."
+        },
+        "recoverabilityInvariant": "Transient missing files during background terminal cleanup never leave inconsistent state.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::thread/backgroundTerminals/dismiss": {
+      "guard": "Session exists via resolveQueueSession; strictly non-destructive (never terminates processes or unlinks logs).",
+      "trigger": "sourceCall(nativeId, 'thread/backgroundTerminals/dismiss', { processIds, expectedUpdatedAt })",
+      "postcondition": "Records dismissedIds (per-ID) or dismissedUpTo cutoff durably in session.interruptedBackground, republishes workspace baseline, and returns { dismissed: true, preservedRunning: true, cleaned: 0 }.",
+      "negativeInvariant": "Unknown session returns failure('session-not-found'); never calls cleanBackgroundTerminals, never kills live processes, never unlinks log files, and never hides unselected or newer interrupted tasks.",
+      "testFile": "packages/plugin/tests/acp-primitives-goals-skills-services.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Durable interruptedBackground ledger persistence and workspace baseline publication.",
+        "roundTripSequence": {
+          "healthy": "thread/backgroundTerminals/dismiss hides only specified processIds (or items <= expectedUpdatedAt) while keeping running processes and logs untouched.",
+          "transientFault": "RPC failure or indeterminate receipt leaves interrupted tasks visible in UI without destructive side effects.",
+          "recovered": "Retrying thread/backgroundTerminals/dismiss persists dismissedIds idempotently and clears the dismissed notice."
+        },
+        "recoverabilityInvariant": "Dismissing interrupted notices is idempotent, strictly non-destructive, and scoped by ID or timestamp watermark.",
+        "reproTestFile": "packages/plugin/tests/acp-primitives-goals-skills-services.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/antigravity-engine-host.ts::dispatchCall::dsh/directoryList": {
+      "guard": "AntigravityEngineHost direct client is open and parameters satisfy dsh/directoryList validation.",
+      "trigger": "directClient.call('dsh/directoryList', params)",
+      "postcondition": "Executes dsh/directoryList directly against AntigravityAcpClient, transcript-loader, or SessionExecutor and returns structured canonical result.",
+      "negativeInvariant": "Invalid parameters, missing workspace/session, or closed client rejects cleanly with structured RpcError without corrupting session CWD, prompt slot, or executor state.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "AntigravityEngineHost.dispatchCall depends on AntigravityAcpClient process readiness, local transcript disk availability, or EngineBroker socket health.",
+        "roundTripSequence": {
+          "healthy": "Direct call('dsh/directoryList', params) succeeds against healthy AntigravityEngineHost and returns authoritative response.",
+          "transientFault": "Transient engine unavailability, disk ENOENT, or broker socket error rejects with structured retryable RpcError while clearing any transient in-flight slot.",
+          "recovered": "Once AntigravityAcpClient / Broker / transcript recovers, subsequent call('dsh/directoryList', params) succeeds cleanly with zero stuck lock or poisoned cache."
+        },
+        "recoverabilityInvariant": "Transient failures in dsh/directoryList never leave permanently wedged prompt slots, stale session locks, or unrecoverable cached errors in AntigravityEngineHost.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/antigravity-engine-host.ts::dispatchCall::dsh/workspaceList": {
+      "guard": "AntigravityEngineHost direct client is open and parameters satisfy dsh/workspaceList validation.",
+      "trigger": "directClient.call('dsh/workspaceList', params)",
+      "postcondition": "Executes dsh/workspaceList directly against AntigravityAcpClient, transcript-loader, or SessionExecutor and returns structured canonical result.",
+      "negativeInvariant": "Invalid parameters, missing workspace/session, or closed client rejects cleanly with structured RpcError without corrupting session CWD, prompt slot, or executor state.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "AntigravityEngineHost.dispatchCall depends on AntigravityAcpClient process readiness, local transcript disk availability, or EngineBroker socket health.",
+        "roundTripSequence": {
+          "healthy": "Direct call('dsh/workspaceList', params) succeeds against healthy AntigravityEngineHost and returns authoritative response.",
+          "transientFault": "Transient engine unavailability, disk ENOENT, or broker socket error rejects with structured retryable RpcError while clearing any transient in-flight slot.",
+          "recovered": "Once AntigravityAcpClient / Broker / transcript recovers, subsequent call('dsh/workspaceList', params) succeeds cleanly with zero stuck lock or poisoned cache."
+        },
+        "recoverabilityInvariant": "Transient failures in dsh/workspaceList never leave permanently wedged prompt slots, stale session locks, or unrecoverable cached errors in AntigravityEngineHost.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/antigravity-engine-host.ts::dispatchCall::dsh/sessionList": {
+      "guard": "AntigravityEngineHost direct client is open and parameters satisfy dsh/sessionList validation.",
+      "trigger": "directClient.call('dsh/sessionList', params)",
+      "postcondition": "Executes dsh/sessionList directly against AntigravityAcpClient, transcript-loader, or SessionExecutor and returns structured canonical result.",
+      "negativeInvariant": "Invalid parameters, missing workspace/session, or closed client rejects cleanly with structured RpcError without corrupting session CWD, prompt slot, or executor state.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "AntigravityEngineHost.dispatchCall depends on AntigravityAcpClient process readiness, local transcript disk availability, or EngineBroker socket health.",
+        "roundTripSequence": {
+          "healthy": "Direct call('dsh/sessionList', params) succeeds against healthy AntigravityEngineHost and returns authoritative response.",
+          "transientFault": "Transient engine unavailability, disk ENOENT, or broker socket error rejects with structured retryable RpcError while clearing any transient in-flight slot.",
+          "recovered": "Once AntigravityAcpClient / Broker / transcript recovers, subsequent call('dsh/sessionList', params) succeeds cleanly with zero stuck lock or poisoned cache."
+        },
+        "recoverabilityInvariant": "Transient failures in dsh/sessionList never leave permanently wedged prompt slots, stale session locks, or unrecoverable cached errors in AntigravityEngineHost.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/antigravity-engine-host.ts::dispatchCall::dsh/sessionResolve": {
+      "guard": "AntigravityEngineHost direct client is open and parameters satisfy dsh/sessionResolve validation.",
+      "trigger": "directClient.call('dsh/sessionResolve', params)",
+      "postcondition": "Executes dsh/sessionResolve directly against AntigravityAcpClient, transcript-loader, or SessionExecutor and returns structured canonical result.",
+      "negativeInvariant": "Invalid parameters, missing workspace/session, or closed client rejects cleanly with structured RpcError without corrupting session CWD, prompt slot, or executor state.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "AntigravityEngineHost.dispatchCall depends on AntigravityAcpClient process readiness, local transcript disk availability, or EngineBroker socket health.",
+        "roundTripSequence": {
+          "healthy": "Direct call('dsh/sessionResolve', params) succeeds against healthy AntigravityEngineHost and returns authoritative response.",
+          "transientFault": "Transient engine unavailability, disk ENOENT, or broker socket error rejects with structured retryable RpcError while clearing any transient in-flight slot.",
+          "recovered": "Once AntigravityAcpClient / Broker / transcript recovers, subsequent call('dsh/sessionResolve', params) succeeds cleanly with zero stuck lock or poisoned cache."
+        },
+        "recoverabilityInvariant": "Transient failures in dsh/sessionResolve never leave permanently wedged prompt slots, stale session locks, or unrecoverable cached errors in AntigravityEngineHost.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/antigravity-engine-host.ts::dispatchCall::dsh/sessionHistory": {
+      "guard": "AntigravityEngineHost direct client is open and parameters satisfy dsh/sessionHistory validation.",
+      "trigger": "directClient.call('dsh/sessionHistory', params)",
+      "postcondition": "Executes dsh/sessionHistory directly against AntigravityAcpClient, transcript-loader, or SessionExecutor and returns structured canonical result.",
+      "negativeInvariant": "Invalid parameters, missing workspace/session, or closed client rejects cleanly with structured RpcError without corrupting session CWD, prompt slot, or executor state.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "AntigravityEngineHost.dispatchCall depends on AntigravityAcpClient process readiness, local transcript disk availability, or EngineBroker socket health.",
+        "roundTripSequence": {
+          "healthy": "Direct call('dsh/sessionHistory', params) succeeds against healthy AntigravityEngineHost and returns authoritative response.",
+          "transientFault": "Transient engine unavailability, disk ENOENT, or broker socket error rejects with structured retryable RpcError while clearing any transient in-flight slot.",
+          "recovered": "Once AntigravityAcpClient / Broker / transcript recovers, subsequent call('dsh/sessionHistory', params) succeeds cleanly with zero stuck lock or poisoned cache."
+        },
+        "recoverabilityInvariant": "Transient failures in dsh/sessionHistory never leave permanently wedged prompt slots, stale session locks, or unrecoverable cached errors in AntigravityEngineHost.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/antigravity-engine-host.ts::dispatchCall::session/new": {
+      "guard": "AntigravityEngineHost direct client is open and parameters satisfy session/new validation.",
+      "trigger": "directClient.call('session/new', params)",
+      "postcondition": "Executes session/new directly against AntigravityAcpClient, transcript-loader, or SessionExecutor and returns structured canonical result.",
+      "negativeInvariant": "Invalid parameters, missing workspace/session, or closed client rejects cleanly with structured RpcError without corrupting session CWD, prompt slot, or executor state.",
+      "testFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "AntigravityEngineHost.dispatchCall depends on AntigravityAcpClient process readiness, local transcript disk availability, or EngineBroker socket health.",
+        "roundTripSequence": {
+          "healthy": "Direct call('session/new', params) succeeds against healthy AntigravityEngineHost and returns authoritative response.",
+          "transientFault": "Transient engine unavailability, disk ENOENT, or broker socket error rejects with structured retryable RpcError while clearing any transient in-flight slot.",
+          "recovered": "Once AntigravityAcpClient / Broker / transcript recovers, subsequent call('session/new', params) succeeds cleanly with zero stuck lock or poisoned cache."
+        },
+        "recoverabilityInvariant": "Transient failures in session/new never leave permanently wedged prompt slots, stale session locks, or unrecoverable cached errors in AntigravityEngineHost.",
+        "reproTestFile": "packages/plugin/tests/utg-all-remote-endpoints.spec.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::account/usage/read": {
+      "guard": "Target backend supports account usage reading (Antigravity CLI via `agy usage --json`) and caller provides optional force boolean.",
+      "trigger": "dispatchAcpPrimitive(session, 'account/usage/read', { force })",
+      "postcondition": "Executes `agy usage --json` (or serves cached 60s snapshot when force is false) and returns structured AntigravityAccountUsage groups, 5h/weekly remaining fractions, and reset timestamps.",
+      "negativeInvariant": "Non-Antigravity backends or unavailable CLI return structured error without creating any native conversation or caching a failed promise.",
+      "testFile": "packages/plugin/tests/antigravity-usage.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Local `agy usage --json` subprocess exit status, JSON output validity, and in-flight promise cleanup in usage.ts",
+        "roundTripSequence": {
+          "healthy": "account/usage/read returns parsed 5h/weekly model-group quota buckets and caches for 60s.",
+          "transientFault": "`agy usage --json` transiently fails or times out; in-flight slot is cleared in finally and no error is cached.",
+          "recovered": "Next account/usage/read or force:true call invokes `agy usage --json` cleanly and populates fresh quota buckets."
+        },
+        "recoverabilityInvariant": "Failed `agy usage --json` invocations never poison the usage cache or wedge in-flight deduplication.",
+        "reproTestFile": "packages/plugin/tests/antigravity-usage.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::account/list": {
+      "guard": "Backend is antigravity; optional threadId names the native conversation.",
+      "trigger": "dispatchAcpPrimitive(ctx, 'account/list', { threadId? })",
+      "postcondition": "Returns { supported, accounts, defaultEmail, sessionEmail, effectiveEmail, storeEmail } after capturing the current store account as a snapshot.",
+      "negativeInvariant": "Non-antigravity backends return method-unavailable; hosts without the file credential report supported:false and never write snapshots.",
+      "testFile": "packages/plugin/tests/antigravity-accounts.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Saved per-account snapshots and prefs.json under the HHPI agy-accounts state directory, plus the agy file credential store.",
+        "roundTripSequence": {
+          "healthy": "account/list returns saved accounts and the conversation/default choice; account/select persists the choice atomically.",
+          "transientFault": "The credential store or prefs file is missing or unreadable; the call returns supported:false or a structured failure without changing prefs.",
+          "recovered": "Once the store or prefs are readable again, the next call reports fresh state; nothing was cached in memory."
+        },
+        "recoverabilityInvariant": "Account state is re-read from disk on every call, so a transient file error never leaves a stale or poisoned in-memory account choice.",
+        "reproTestFile": "packages/plugin/tests/antigravity-accounts.test.ts"
+      }
+    },
+    "remote:packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive::account/select": {
+      "guard": "Backend is antigravity, the host keeps a file credential, and email is null or an account with a saved snapshot.",
+      "trigger": "dispatchAcpPrimitive(ctx, 'account/select', { email, threadId? })",
+      "postcondition": "Persists the conversation's account (threadId) or the host default atomically; an idle HHPI-owned pane of that conversation restarts with the chosen account.",
+      "negativeInvariant": "Unknown accounts or hosts without a file credential fail without changing prefs; running or attached panes are never restarted for an account change.",
+      "testFile": "packages/plugin/tests/antigravity-accounts.test.ts",
+      "verificationMode": "executable_unit",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Saved per-account snapshots and prefs.json under the HHPI agy-accounts state directory, plus the agy file credential store.",
+        "roundTripSequence": {
+          "healthy": "account/list returns saved accounts and the conversation/default choice; account/select persists the choice atomically.",
+          "transientFault": "The credential store or prefs file is missing or unreadable; the call returns supported:false or a structured failure without changing prefs.",
+          "recovered": "Once the store or prefs are readable again, the next call reports fresh state; nothing was cached in memory."
+        },
+        "recoverabilityInvariant": "Account state is re-read from disk on every call, so a transient file error never leaves a stale or poisoned in-memory account choice.",
+        "reproTestFile": "packages/plugin/tests/antigravity-accounts.test.ts"
+      }
+    }
+  }
+}

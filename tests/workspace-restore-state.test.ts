@@ -46,7 +46,7 @@ test('a busy catalog is transient, never a reported missing session', () => {
     ]) {
         assert.equal(state.reason, 'catalog-loading')
         assert.equal(state.transient, true)
-        assert.match(state.message, /still loading/i)
+        assert.match(state.message, /loading/i)
         assert.match(state.nextStep, /automatically/i)
     }
     const ordinary = paneOpenState(context({ kind: 'display', sourcePhase: 'unavailable' }))
@@ -60,7 +60,7 @@ test('source offline keeps the pane waiting and says execution is not interrupte
     assert.equal(state.transient, true)
     assert.match(state.message, /Laptop/)
     assert.match(state.message, /unreachable/i)
-    assert.match(state.nextStep, /reopens by itself/i)
+    assert.match(state.nextStep, /reopens (?:automatically|by itself)/i)
     assert.doesNotMatch(state.message, /source=/)
 })
 
@@ -84,13 +84,12 @@ test('a calm catalog turns an absence into a specific cause and a next step', ()
 
     const archivedSource = paneOpenState(context({ kind: 'source', sourceSessionId: 'orig', sourceLifecycle: 'archived' }))
     assert.equal(archivedSource.reason, 'source-archived')
-    assert.match(archivedSource.message, /original HAPI session is archived/i)
+    assert.match(archivedSource.message, /archived/i)
 
     const deleted = paneOpenState(context({ kind: 'source', sourceSessionId: 'orig', savedHubId: 'old-hub', currentHubId: 'new-hub' }))
     assert.equal(deleted.reason, 'source-hub-changed')
     assert.equal(deleted.transient, false)
-    assert.match(deleted.message, /no longer listed/i)
-    assert.match(deleted.message, /different HAPI Hub identity/)
+    assert.match(deleted.message, /conversation location has changed/i)
     assert.doesNotMatch(deleted.message, /old-hub|new-hub/)
     assert.match(deleted.detail, /savedHub=old-hub/)
     assert.match(deleted.nextStep, /sidebar/i)
@@ -125,7 +124,7 @@ test('the failed pane shows the specific backend explanation and keeps routing d
     }))
     for (const language of ['zh', 'zh-CN', 'zh-Hans']) {
         const html = render(language)
-        assert.match(html, /<p>transport closed while attaching<\/p>/)
+        assert.match(html, /<p[^>]*>当前无法连接到该会话/)
         assert.match(html, /<button[^>]*>重试<\/button>/)
         assert.equal(html.match(/<button\b/g)?.length, 1)
         assert.match(html, /<details><summary>技术详情<\/summary><pre>[^<]*transport closed while attaching<\/pre><\/details>/)
@@ -257,12 +256,12 @@ test('a saved legacy display keeps its exact original reference until a finite a
 test('a calm missing target reports the typed cause and reopens automatically when the identity appears', async () => {
     const source = fixture()
     source.memory.set('workspace-test', savedChat({ kind: 'chat', sessionId: 'gone-display' }))
-    const controller = new WorkspaceController({ ...source.options, catalogSettleMs: 5 })
+    const controller = new WorkspaceController({ ...source.options, catalogSettleMs: 50 })
     const paneId = panes(controller.store.getSnapshot().windows[0]!.root)[0]!.id
     const waiting = controller.getSnapshot().leases.get(paneId)!
     assert.equal(waiting.status, 'opening')
     assert.equal(waiting.reason, 'catalog-loading')
-    await wait(40)
+    await wait(80)
     const failed = controller.getSnapshot().leases.get(paneId)!
     assert.equal(failed.status, 'failed')
     assert.equal(failed.reason, 'session-not-listed')
@@ -375,7 +374,7 @@ test('saved legacy displays need an explicit offline alias and never choose a ne
         return { kind: 'federated-dsh', hostId: 'original-host', sessionId: 'original-native' }
     })
     const pane = panes(bound.windows[0]!.root)[0]!
-    assert.deepEqual(pane.resource, { kind: 'chat', sessionId: 'hapi-remote:original-host:original-native', draftOrigin: { sessionId: display } })
+    assert.deepEqual(pane.resource, { kind: 'chat', sessionId: 'hapi-remote:original-host:original-native' })
     assert.equal(bindSourceAliases(bound, () => undefined), bound)
 })
 

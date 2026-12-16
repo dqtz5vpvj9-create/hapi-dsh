@@ -15,7 +15,7 @@ const binding = { target: { hostId: 'selected-host', sessionId: session }, machi
 function fixture(service: WorkspaceUploadService, checkpoint?: Parameters<typeof installRemoteFileUpload>[2], resolving?: () => Promise<void>) {
   let provider!: FileUploadProvider, disposed = false
   const failures: unknown[][] = []
-  const ctx = { get: () => ({ reportUploadFailure: (...args: unknown[]) => failures.push(args) }),
+  const ctx = { get: (key: string) => key === 'hapiWorkspaceUi' ? { reportUploadFailure: (...args: unknown[]) => failures.push(args) } : undefined,
     fileUpload: { registerProvider(value: FileUploadProvider) { provider = value; return () => { disposed = true } } } } as unknown as Context
   const client: SourceFileClient = { async resolve(id, signal) { assert.equal(id, session); signal.throwIfAborted();
     await resolving?.(); signal.throwIfAborted()
@@ -185,7 +185,7 @@ test('the installed public FileUpload service routes HHPI to its source provider
   const require = createRequire(import.meta.url), ctx = new Context(), s = source()
   t.after(async () => { await ctx.fiber.dispose() })
   const metadata = require('@deepseek-ai/dsh-client-file-upload/package.json')
-  assert.equal(metadata.version, '0.2.2-rc.1')
+  assert.equal(metadata.version, '0.3.0-rc.2')
   let official!: { factory(resolve: NodeRequire): { apply(ctx: Context): void } }
   new Function('window', readFileSync(require.resolve('@deepseek-ai/dsh-client-file-upload/client'), 'utf8'))({
     __ModuleLoader__: { load(value: typeof official) { official = value } },

@@ -3,7 +3,9 @@ import assert from 'node:assert/strict'
 import test, { type TestContext } from 'node:test'
 import { createRequire } from 'node:module'
 import type { Context } from '@deepseek-ai/cordis'
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { Session } from '@deepseek-ai/dsh-session-store'
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data'
+import { buildSessionHeader, checkSessionLog, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { createAssistantMessage, createUserMessage, createToolResultMessage, ToolCallId, type LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import type { SessionBinding, SessionEventLikeEntry, SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ConversationNodeAssembler } from '@deepseek-ai/dsh-client-ui-conversation/client'
@@ -31,7 +33,9 @@ function fixture(t: TestContext, options: { hostId?: string; paneId?: string; fo
     window.cancelAnimationFrame = handle => { frames.delete(handle) }
     Object.defineProperties(port, { clientHeight: { value: 500 }, clientWidth: { value: 800 } })
     port.getBoundingClientRect = () => ({ top: 0, bottom: 500, left: 0, right: 800, width: 800, height: 500 }) as DOMRect
-    const native = Session.create(SessionId('same-native-session')), chat = officialChat(), entries: SessionEventLikeEntry[] = []
+    const id = SessionId('same-native-session')
+    const data = new ArraySessionData(checkSessionLog(id, buildSessionHeader(id), [], undefined, 'snapshot'), {} as never)
+    const native = Session.fromData(data, { mode: 'create' }), chat = officialChat(), entries: SessionEventLikeEntry[] = []
     const assembler = chat.assembler as unknown as Pick<ConversationNodeAssembler, 'append' | 'flush'>
     chat.assembler.replaceWindow([], false); chat.assembler.activateTarget('chat'); chat.assembler.flush()
     const rendered = store(chat.assembler.snapshot('chat'))

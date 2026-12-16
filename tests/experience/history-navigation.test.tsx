@@ -40,29 +40,63 @@ test('a failed source page remains visible with a retry action until a retry suc
     hasMoreAfter: false, before: { at: 10, seq: 4 }, pagingError: true,
   }
   const window = createSnapshotStore(initialWindow)
-  const loadOlder = vi.fn().mockResolvedValue(undefined)
+  const loadOlder = vi.fn().mockRejectedValueOnce(new Error('The backend returned an invalid response (TARGET_UNAVAILABLE)')).mockResolvedValue(undefined)
   const session = createSnapshotStore({ loadingOlder: false })
-  const ctx = context({ slots: registered.registry, sessions: { binding: () => ({ session: { sourceWindow: window, loadOlder } }) } })
+  const ctx = context({ slots: registered.registry, locale: { getSnapshot: () => ({ active: 'zh-CN' }) },
+    sessions: { binding: () => ({ session: { sourceWindow: window, loadOlder } }) } })
   const stop = installSourceWindowNavigation(ctx), Latest = registered.component('hapi.source-latest')
   const current = pane('current')
   const props = {
     sessionId: 'fixture-session',
-    t: (key: string, args?: { message?: string; code?: string }) => ({
-      'chat.toBottom': 'Latest messages', 'chat.loadOlder': 'Retry older', 'chat.loadingHistory': 'Loading history',
-      'chat.loadError': `历史加载失败：${args?.message}（${args?.code}）`,
-    }[key] ?? key),
+    t: (key: string) => key === 'chat.loadingHistory' ? '正在加载…' : key,
     useSession: (select: (value: { loadingOlder: boolean }) => boolean) =>
       useSyncExternalStore(session.subscribe, () => select(session.getSnapshot())),
   } as unknown as PropsRuntime<'conversation.input.dock'>
   function View() { return <WorkspacePaneProvider value={current}><Latest {...props}/></WorkspacePaneProvider> }
   const view = render(<View/>), status = screen.getByRole('status')
-  expect(status).toHaveTextContent('历史加载失败：Retry older（history_page_failed）')
-  const retry = within(status).getByRole('button', { name: 'Retry older' })
+  expect(status).toHaveTextContent('暂时无法加载更早的消息，请稍后重试。')
+  const retry = within(status).getByRole('button', { name: '重试加载' })
   await user.click(retry)
   expect(loadOlder).toHaveBeenCalledOnce()
+  expect(status).toHaveTextContent('所在机器或会话暂时不可用，请点击重试。')
+  expect(status).not.toHaveTextContent('(TARGET_UNAVAILABLE)')
+  expect(status).not.toHaveTextContent('The backend returned')
+  await user.click(retry)
+  expect(loadOlder).toHaveBeenCalledTimes(2)
   await act(async () => session.set({ loadingOlder: true }))
-  expect(within(status).getByRole('button', { name: 'Loading history' })).toBeDisabled()
+  expect(within(status).getByRole('button', { name: '正在加载…' })).toBeDisabled()
   await act(async () => { window.set({ hasMoreAfter: false, before: { at: 10, seq: 4 } }) })
+  expect(screen.queryByRole('status')).not.toBeInTheDocument()
+  view.unmount(); stop()
+})
+
+test('an offline reader offers retry during reconnect and auto-refreshes when connection recovers', async () => {
+  const registered = slots()
+  const connectionState = createSnapshotStore<'disconnected' | 'connected'>('disconnected')
+  const reading = createSnapshotStore({ phase: 'error', busy: false, correction: 'failed', entries: [], version: null as string | null, hasBefore: false, hasAfter: false })
+  const refresh = vi.fn().mockImplementation(async () => {
+    reading.set({ phase: 'ready', busy: false, correction: 'applied', entries: [], version: 'v2', hasBefore: false, hasAfter: false })
+  })
+  const window = createSnapshotStore({ hasMoreAfter: false, before: null })
+  const session = createSnapshotStore({ loadingOlder: false })
+  const ctx = context({
+    slots: registered.registry,
+    locale: { getSnapshot: () => ({ active: 'zh-CN' }) },
+    connection: { state: connectionState },
+    sessions: { binding: () => ({ session: { sourceWindow: window, readingView: { snapshot: reading, refresh } } }) },
+  })
+  const stop = installSourceWindowNavigation(ctx), Latest = registered.component('hapi.source-latest')
+  const current = pane('current')
+  const props = {
+    sessionId: 'fixture-session',
+    t: (key: string) => key,
+    useSession: (select: (value: { loadingOlder: boolean }) => boolean) =>
+      useSyncExternalStore(session.subscribe, () => select(session.getSnapshot())),
+  } as unknown as PropsRuntime<'conversation.input.dock'>
+  const view = render(<WorkspacePaneProvider value={current}><Latest {...props}/></WorkspacePaneProvider>)
+  expect(within(screen.getByRole('status')).getByRole('button', { name: '重试' })).toBeEnabled()
+  await act(async () => { connectionState.set('connected') })
+  expect(refresh).toHaveBeenCalledOnce()
   expect(screen.queryByRole('status')).not.toBeInTheDocument()
   view.unmount(); stop()
 })
@@ -147,7 +181,10 @@ test('a naturally reached saved body retires Continue reading only when its real
 test('clicking Continue reading keeps the original target until its accepted render actually arrives', async () => {
   const f = resumeFixture(), user = userEvent.setup()
   try {
-    f.frame(); await user.click(screen.getByRole('button', { name: /继续上次阅读/ }))
+    f.frame()
+    const continueBtn = screen.getByRole('button', { name: /继续上次阅读/ })
+    expect(continueBtn).toBeInTheDocument()
+    await user.click(continueBtn)
     expect(f.current.locate).toHaveBeenCalledExactlyOnceWith({ kind: 'message', messageId: '900', origin: 'link' })
     expect(screen.getByRole('button', { name: /继续上次阅读/ })).toBeInTheDocument()
     f.rendered(false); f.move(150); f.frame()

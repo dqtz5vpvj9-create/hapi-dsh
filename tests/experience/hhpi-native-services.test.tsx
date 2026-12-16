@@ -38,14 +38,15 @@ test('More opens real source connections, refreshes within the same popup and re
   draft.setSelectionRange(3, 7)
   expect(f.calls).toHaveLength(0)
   await user.click(screen.getByRole('button', { name: 'More input controls' }))
-  await user.click(screen.getByRole('button', { name: 'Source connections & background work' }))
+  expect(screen.getByRole('dialog', { name: 'More input controls' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Connections & background tasks' }))
   expect(await screen.findByText('Repository service')).toBeVisible()
   expect(screen.getByText('Connected · Token configured · 1 tools')).toBeVisible()
-  expect(screen.getByText('This conversation returned no background processes.')).toBeVisible()
+  expect(screen.getByText('No background processes are currently running.')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Refresh connections' }))
   expect(screen.getByRole('dialog', { name: 'More input controls' })).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Back to conversation actions' }))
-  expect(screen.getByRole('button', { name: 'Source connections & background work' })).toHaveFocus()
+  expect(screen.getByRole('button', { name: 'Connections & background tasks' })).toHaveFocus()
   await user.click(screen.getByRole('button', { name: 'Close picker' }))
   expect(draft).toHaveValue('中文 original draft'); expect(draft.selectionStart).toBe(3); expect(draft.selectionEnd).toBe(7)
   expect(f.submit).not.toHaveBeenCalled(); expect(f.persistDraft).not.toHaveBeenCalled(); expect(f.insertText).not.toHaveBeenCalled()
@@ -63,16 +64,17 @@ test('one source section can recover without hiding another, inventing completio
     return { status: 'accepted', message: 'Read', result: { data: [{ processId: 'source-process', itemId: 'original-item', command: 'python original_worker.py', cwd: '/original', cpuPercent: 0, rssKb: 2048, osPid: 42 }], nextCursor: null } }
   })
   await user.click(screen.getByRole('button', { name: 'More input controls' }))
-  await user.click(screen.getByRole('button', { name: 'Source connections & background work' }))
-  expect(await screen.findByText(/This source read did not finish/)).toBeVisible()
-  const background = screen.getByRole('region', { name: 'Codex background processes' })
+  expect(screen.getByRole('dialog', { name: 'More input controls' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Connections & background tasks' }))
+  expect(await screen.findByText(/Could not finish loading/)).toBeVisible()
+  const background = screen.getByRole('region', { name: 'Background processes' })
   expect(within(background).getByText('python original_worker.py', { selector: 'strong' })).toBeVisible()
   expect(within(background).queryByText(/completed|failed|running/i)).toBeNull()
   expect(screen.queryByText(/Failed to fetch/)).toBeNull()
   failing = false; await user.click(screen.getByRole('button', { name: 'Refresh connections' }))
   expect(await screen.findByText(/Authorization required · Not logged in/)).toBeVisible()
-  expect(screen.getByText(/Complete authorization in Codex on this source machine/)).toBeVisible()
-  expect(screen.queryByText(/This source read did not finish/)).toBeNull(); expect(f.writes).toHaveLength(0)
+  expect(screen.getByText(/Complete authorization on this machine/)).toBeVisible()
+  expect(screen.queryByText(/Could not finish loading/)).toBeNull(); expect(f.writes).toHaveLength(0)
 })
 
 test('switching the owning session removes old service results and an already revoked owner stays inside an actionable page', async () => {
@@ -83,6 +85,42 @@ test('switching the owning session removes old service results and an already re
   second.application.clear()
   view.rerender(<RemoteNativeServicesPanel session={second.session} api={second.api} captureAccess={second.captureAccess} chinese={false} back={() => {}}/>)
   await waitFor(() => expect(screen.queryByText('Repository service')).toBeNull())
-  expect(screen.getByText(/This account or source changed/)).toBeVisible()
+  expect(screen.getByText(/The conversation changed/)).toBeVisible()
   expect(second.calls).toHaveLength(0); expect(first.writes).toHaveLength(0)
+})
+
+test('configured-only ACP MCP servers render a distinct configured label instead of claiming an observed runtime state', async () => {
+  const f = nativeServicesFixture()
+  f.onRead(async request => {
+    if (request.method === 'mcpServerStatus/list') {
+      return {
+        status: 'accepted',
+        message: 'Read',
+        result: {
+          data: [
+            { name: 'filesystem', status: 'configured', configuredOnly: true, runtimeStatus: null, authStatus: 'unknown', tools: {} },
+          ],
+          nextCursor: null,
+        },
+      }
+    }
+    return { status: 'accepted', message: 'Read', result: { data: [], nextCursor: null } }
+  })
+
+  const enView = render(<RemoteNativeServicesPanel session={f.session} api={f.api} captureAccess={f.captureAccess} chinese={false} back={() => {}}/>)
+  onTestFinished(() => { enView.unmount(); f.close() })
+  expect(await screen.findByText('filesystem')).toBeVisible()
+  const enStatus = screen.getByText('Configured (not probed) · Authorization state unknown · 0 tools')
+  expect(enStatus).toBeVisible()
+  expect(enStatus).toHaveAttribute('data-state', 'configured')
+  expect(screen.queryByText(/Not started/)).toBeNull()
+  enView.unmount()
+
+  const zhView = render(<RemoteNativeServicesPanel session={f.session} api={f.api} captureAccess={f.captureAccess} chinese={true} back={() => {}}/>)
+  onTestFinished(() => { zhView.unmount() })
+  expect(await screen.findByText('filesystem')).toBeVisible()
+  const zhStatus = screen.getByText('已配置（未探活） · 授权状态未知 · 0 项工具')
+  expect(zhStatus).toBeVisible()
+  expect(zhStatus).toHaveAttribute('data-state', 'configured')
+  expect(screen.queryByText(/尚未启动/)).toBeNull()
 })

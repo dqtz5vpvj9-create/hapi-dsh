@@ -3,9 +3,11 @@
 import type { OperationTransactions } from '../../src/client/remote-operation-ledger.ts'
 export function memoryOperations(): OperationTransactions {
   const records = new Map<string, string | null>()
-  return { async read(id) { return records.get(id) }, async transition(id, update, mirror) {
+  const missing = new Set<string>()
+  return { unmirrored: () => [...missing].map(id => records.get(id)!), async read(id) { return records.get(id) }, async transition(id, update, mirror) {
     const prior = records.get(id)
     const next = update(prior ?? undefined, prior === null)
-    mirror(next); records.set(id, next); return next
+    if (mirror(next) === false && next !== null) missing.add(id); else missing.delete(id)
+    records.set(id, next); return next
   } }
 }

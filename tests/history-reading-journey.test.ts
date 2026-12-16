@@ -98,3 +98,17 @@ test('a resident turn selection survives a superseded around response in the off
   assert.equal(h.snapshot().version, initial.version)
   assert.ok(h.body().includes('Question 30'))
 })
+
+test('a deferred Chat request consumes exactly one accepted page', async t => {
+  const { session } = await readingJourney(t, 8, 200)
+  const before = session.getSnapshot()
+  assert.equal(before.hasMore, true)
+  await session.loadOlder({ deferConsumption: true })
+  assert.equal(session.getSnapshot().historyLoadStatus, 'pendingConsumption')
+  const committed = session.sourceWindow.getSnapshot().olderRevision
+  await session.loadOlder({ deferConsumption: true })
+  assert.equal(session.sourceWindow.getSnapshot().olderRevision, committed)
+  assert.equal(session.consumeOlder(), true)
+  assert.equal(session.consumeOlder(), false)
+  assert.equal(session.getSnapshot().historyLoadStatus, 'idle')
+})

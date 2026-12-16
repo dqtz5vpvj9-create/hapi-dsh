@@ -1,0 +1,1110 @@
+{
+  "schemaVersion": 1,
+  "domain": "web",
+  "generatedFrom": "specs/system-action-catalog.json",
+  "shard": 2,
+  "files": [
+    "src/client/sidebar-search-controls.tsx",
+    "src/client/source-file-actions.tsx"
+  ],
+  "totalActions": 64,
+  "specs": {
+    "web:src/client/sidebar-search-controls.tsx::SidebarSearchControls::div::onKeyDown@0": {
+      "guard": "Sidebar search controls container is mounted and receives keyboard focus within the search bar or date popover.",
+      "trigger": "User presses Escape (or another navigation key) inside SidebarSearchControls.",
+      "postcondition": "If the date-range calendar popover is open, Escape closes only the calendar and returns focus to the search input or date trigger; otherwise in collapsible mode Escape collapses the search bar and moves focus back to the search-open chip.",
+      "negativeInvariant": "Non-Escape keys (such as ArrowDown or Enter) do not collapse the search bar or close the calendar; in persistent mode Escape never invokes onExpandedChange(false).",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "SidebarSearchControls container onKeyDown only inspects event.key==='Escape' to toggle local React calendar visibility or call onExpandedChange(false) and move DOM focus synchronously; it performs no RPC, cache read, polling, or async lock."
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::SidebarSearchControls::input::onChange@0": {
+      "guard": "Search controls are expanded or persistent so the sidebar search input is visible.",
+      "trigger": "User types, edits, or clears text in the sidebar search box (dsh.web.sidebar.search).",
+      "postcondition": "Invokes onQueryChange with the exact current input string so local session metadata filtering updates immediately.",
+      "negativeInvariant": "Editing the local sidebar filter input never issues remote native search RPCs or mutates date-range filter bounds.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The sidebar search box (dsh.web.sidebar.search) is a pure controlled input that forwards event.currentTarget.value synchronously to onQueryChange for in-memory session filtering with zero network I/O, storage writes, or async locks."
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::SidebarSearchControls::button::onClick@0": {
+      "guard": "Search bar is visible (expanded or persistent) and the current query string is non-empty.",
+      "trigger": "User clicks the clear-search button (dsh.web.sidebar.search.clear) inside the expanded search bar.",
+      "postcondition": "Resets the search query to empty string via onQueryChange('') and keeps keyboard focus on the search input.",
+      "negativeInvariant": "When query is empty the clear button is absent; clearing the text query never wipes the selected date range or collapses the search input.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The expanded search-bar clear button synchronously invokes onQueryChange('') and focuses inputRef.current; it holds no async flight state, remote RPC dependency, or persistent cache that could experience a transient fault."
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::SidebarSearchControls::button::onClick@1": {
+      "guard": "Search controls are non-persistent and currently collapsed, rendering the compact search chip.",
+      "trigger": "User clicks the search-open chip button (dsh.web.sidebar.search.open).",
+      "postcondition": "Requests expansion via onExpandedChange(true), revealing and focusing the sidebar search input while preserving any active query.",
+      "negativeInvariant": "Expanding the search chip never clears an existing query or date filter.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The collapsed search-open chip button only calls onExpandedChange(true) synchronously to reveal the local search input and trigger focus; it has no remote service, storage, retry timer, or async lock."
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::SidebarSearchControls::button::onClick@2": {
+      "guard": "Search controls are collapsed (non-persistent) while a non-empty filter query remains active.",
+      "trigger": "User clicks the clear button (dsh.web.sidebar.search.clear) embedded in the collapsed search chip.",
+      "postcondition": "Clears the active query via onQueryChange('') and moves focus to the search-open chip button.",
+      "negativeInvariant": "Clearing from the collapsed chip does not expand the search input or alter active date-range boundaries.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The collapsed-chip clear button executes a pure synchronous onQueryChange('') and focuses searchButton.current without touching any network endpoint, storage engine, or asynchronous mutex."
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::SidebarSearchControls::button::onClick@3": {
+      "guard": "SidebarSearchControls is mounted and renders the date-range trigger button.",
+      "trigger": "User clicks the calendar trigger button (dsh.web.sidebar.date-range).",
+      "postcondition": "Toggles the SidebarCalendar dialog open or closed and updates aria-expanded and aria-controls accordingly.",
+      "negativeInvariant": "Toggling the calendar popover never mutates the search text query or clears an already selected date range.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The date-range trigger button only flips the local React boolean state via setCalendar(v => !v) to mount or unmount SidebarCalendar; it depends on no remote transport, storage journal, or async lock."
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::SidebarSearchControls::button::onClick@4": {
+      "guard": "The date-range calendar popover is currently open, rendering the dismissal backdrop.",
+      "trigger": "User clicks the calendar backdrop button outside the calendar dialog.",
+      "postcondition": "Closes the calendar popover and restores focus to the visible search input or the date-range trigger button.",
+      "negativeInvariant": "Dismissing via the backdrop preserves any partially or fully selected start/end dates without firing onDatesChange.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The calendar backdrop dismissal button synchronously invokes closeCalendar() (setCalendar(false) plus local DOM focus restoration) with zero network, storage, or asynchronous concurrency state."
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::SidebarCalendar::button::onClick@0": {
+      "guard": "SidebarCalendar dialog is open and displaying a calendar month grid.",
+      "trigger": "User clicks the previous-month navigation button ('‹').",
+      "postcondition": "Steps the displayed calendar grid back by exactly one calendar month (rolling across year boundaries) and updates the live month heading.",
+      "negativeInvariant": "Navigating to a previous month never modifies the selected start/end filter dates or closes the calendar dialog.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "SidebarCalendar's previous-month button purely decrements the local React Date state `month` in memory to compute the prior month's grid; no RPC, browser storage, or async operation is involved."
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::SidebarCalendar::button::onClick@1": {
+      "guard": "SidebarCalendar dialog is open and displaying a calendar month grid.",
+      "trigger": "User clicks the next-month navigation button ('›').",
+      "postcondition": "Advances the displayed calendar grid forward by exactly one calendar month and updates the live month heading.",
+      "negativeInvariant": "Advancing the displayed month never mutates the active date filter or prematurely closes the calendar popover.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "SidebarCalendar's next-month button purely increments the local React Date state `month` in memory to render the following month's days; it never accesses external I/O, caches, or async locks."
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::SidebarCalendar::button::onClick@2": {
+      "guard": "SidebarCalendar dialog is open with clickable day cells for the active month.",
+      "trigger": "User clicks a day button in the calendar grid.",
+      "postcondition": "First click sets the start date and clears any prior end date while keeping the calendar open; second click completes the inclusive range—automatically swapping reversed selections so start <= end—and closes the calendar.",
+      "negativeInvariant": "Selecting dates never emits an inverted range from grid clicks and preserves activity-date indicators without corrupting the search query.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Each SidebarCalendar day cell computes the next inclusive date range via pure synchronous `selectSidebarDate(start, end, value)` and invokes onDatesChange/onComplete in memory without any RPC or async lock."
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::SidebarCalendar::input::onChange@0": {
+      "guard": "SidebarCalendar dialog is open with the start-date input visible.",
+      "trigger": "User enters or clears a local YYYY-MM-DD value in the date-from input.",
+      "postcondition": "Propagates the updated start date paired with the current end date to onDatesChange without prematurely closing the calendar.",
+      "negativeInvariant": "Clearing or editing the start-date field does not discard the existing end-date value or clear the text search query.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "SidebarCalendar's date-from `<input type='date'>` synchronously forwards `(event.currentTarget.value, end)` to onDatesChange for local sidebar filtering, with no remote RPC, persistence, or async lock."
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::SidebarCalendar::input::onChange@1": {
+      "guard": "SidebarCalendar dialog is open with the end-date input visible.",
+      "trigger": "User enters or clears a local YYYY-MM-DD value in the date-through input.",
+      "postcondition": "Propagates the current start date paired with the updated end date to onDatesChange while keeping the calendar open for further adjustment.",
+      "negativeInvariant": "Editing the end-date input does not overwrite the start date or trigger unintended network calls.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "SidebarCalendar's date-through `<input type='date'>` synchronously forwards `(start, event.currentTarget.value)` to onDatesChange in memory; it initiates no remote query, cache mutation, or async flight."
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::SidebarCalendar::button::onClick@3": {
+      "guard": "SidebarCalendar dialog is open and at least one of start or end date is non-empty.",
+      "trigger": "User clicks the clear-date-range button in the calendar footer.",
+      "postcondition": "Clears both start and end dates via onDatesChange('', '') and restores focus to the search input or date trigger.",
+      "negativeInvariant": "When neither start nor end is set, the clear button is hidden; clearing dates never clears the sidebar text query.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "SidebarCalendar's footer clear button synchronously calls onDatesChange('', '') and restores local DOM focus; it has no dependency on remote search RPCs, IndexedDB, or async lock lifecycles."
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel::input::onChange@0": {
+      "guard": "A current conversationSessionId is provided and no search, occurrence lookup, or navigation is in progress.",
+      "trigger": "User selects the 'Current conversation' scope radio button.",
+      "postcondition": "Switches search scope to 'conversation', cancels any active search/occurrence requests, clears previous source rows and stale local errors, and updates panel copy to single-conversation search.",
+      "negativeInvariant": "While a search, occurrence lookup, or navigation is in flight, the scope fieldset is disabled and cannot split results across scopes; switching scope alone never fires an RPC.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Scope fieldset is enabled only when !(state.busy || state.occurrenceBusy || opening); controller.setScope('conversation') relies on prior async search/open RPCs releasing busy and opening locks.",
+        "roundTripSequence": {
+          "healthy": "Source-scope search succeeds, scope fieldset is enabled, and clicking the 'Current conversation' radio switches scope cleanly to 'conversation' with empty error.",
+          "transientFault": "A source-scope thread/search RPC fails transiently with 503 while fieldset is disabled during flight, surfacing an error alert.",
+          "recovered": "After the 503 finishes, state.busy resets to false and unlocks the scope fieldset; selecting 'Current conversation' clears the stale alert, switches scope cleanly, and a subsequent conversation search succeeds."
+        },
+        "recoverabilityInvariant": "Transient source search or open failures never leave the scope fieldset permanently disabled or retain stale source-scope error alerts after switching to 'conversation'.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel::input::onChange@1": {
+      "guard": "A current conversationSessionId is provided and no search, occurrence lookup, or navigation is in progress.",
+      "trigger": "User selects the 'This Agent’s conversations' scope radio button.",
+      "postcondition": "Switches search scope to 'source', cancels active lookups, clears prior conversation-scoped selection and stale local errors, and exposes the archived-history toggle.",
+      "negativeInvariant": "While busy or opening, the radio group is disabled and cannot discard in-flight state; switching to source scope never invokes thread/search until submitted.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Scope fieldset is enabled only when !(state.busy || state.occurrenceBusy || opening); switching back to 'source' depends on failed conversation-scope thread/read or occurrence RPCs releasing busy/opening.",
+        "roundTripSequence": {
+          "healthy": "In conversation scope, a healthy searchConversation completes and switching to 'This Agent’s conversations' restores source scope and exposes the archived checkbox.",
+          "transientFault": "In conversation scope, thread/read rejects with a transient 503, disabling the scope fieldset during flight and showing an error alert.",
+          "recovered": "Once the failed conversation RPC settles, busy returns to false, clicking 'This Agent’s conversations' unlocks and clears the alert, and submitting a source-wide search succeeds."
+        },
+        "recoverabilityInvariant": "A transient failure in conversation-scoped search never deadlocks the scope radio group or leaks conversation error state into source scope.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel::form::onSubmit@0": {
+      "guard": "Panel is idle (not searching, not opening, no active submission token) and the trimmed query is non-empty.",
+      "trigger": "User clicks the submit button or presses Enter inside the native search form.",
+      "postcondition": "Prevents default browser navigation and event bubbling, clears local error, and dispatches either searchConversation (in conversation scope) or source-wide thread/search with the current archived flag.",
+      "negativeInvariant": "Whitespace-only queries, duplicate synchronous submissions (Enter + button click), or submissions while busy/opening dispatch zero duplicate RPCs; RPC errors and malformed payloads surface an alert without crashing or leaving submit permanently stuck.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "NativeSourceReads.call caches this.capabilities promise and executes nativeCapabilities + thread/search (or thread/read + thread/searchOccurrences) guarded by submission.current, state.busy, and opening.",
+        "roundTripSequence": {
+          "healthy": "Submitting a non-empty query resolves nativeCapabilities and thread/search, rendering matching thread rows and clearing submission.current.",
+          "transientFault": "nativeCapabilities and/or thread/search rejects with a transient 503/network disconnect, surfacing an alert and clearing the rejected capabilities promise instead of caching the failure.",
+          "recovered": "Backend recovers; submission.current and state.busy are cleared, the submit button is re-enabled, and re-submitting re-fetches capabilities and returns fresh thread matches with the alert cleared."
+        },
+        "recoverabilityInvariant": "Transient 503 or transport errors on nativeCapabilities, thread/search, or thread/read never poison NativeSourceReads.capabilities or leave submission.current/busy wedged.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel::input::onChange@2": {
+      "guard": "NativeSourceSearchPanel is mounted with the message query searchbox rendered.",
+      "trigger": "User types, edits, or clears text in the message query input.",
+      "postcondition": "Updates the controlled local query state and enables or disables the submit button according to whether the trimmed text is non-empty.",
+      "negativeInvariant": "Typing into the native message query box never fires speculative remote RPCs before explicit form submission or archived-filter toggle.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The native message query `<input type='search'>` solely calls React setQuery(event.currentTarget.value) synchronously; it never dispatches speculative RPCs, touches storage, or acquires async submission locks."
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel::input::onChange@3": {
+      "guard": "Search scope is 'source' and the panel is neither searching nor opening a target.",
+      "trigger": "User toggles the 'Search archived history' checkbox.",
+      "postcondition": "Submits the current query with the toggled archived boolean: updates archived state immediately, and if the query is non-empty runs thread/search with archived set accordingly.",
+      "negativeInvariant": "Disabled while searching or opening; toggling when the query is blank updates archived preference without sending a remote thread/search RPC.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Archived checkbox is guarded by disabled={searching || opening} and dispatches submit(checked) -> controller.search(query, archived) -> thread/search RPC under submission.current.",
+        "roundTripSequence": {
+          "healthy": "With a query entered, checking 'Search archived history' executes thread/search with archived=true and renders archived results.",
+          "transientFault": "Toggling archived triggers thread/search which fails transiently with 503, surfacing an alert while releasing submission.current and state.busy.",
+          "recovered": "Once the backend recovers, the checkbox is enabled again; toggling or resubmitting succeeds with archived results and clears the prior error alert."
+        },
+        "recoverabilityInvariant": "A transient 503 during an archived-history search releases submission.current and busy so the archived checkbox never deadlocks.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel::button::onClick@0": {
+      "guard": "A native thread search or message occurrence lookup is currently in flight.",
+      "trigger": "User clicks the 'Cancel search' button.",
+      "postcondition": "Releases the submission lock, aborts both active search and occurrence AbortControllers, clears nextCursor, keeps already discovered matches visible, and re-enables searching.",
+      "negativeInvariant": "Late RPC responses resolving after cancellation are discarded and never appended or marked as a completed scan.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "In-flight thread/search or thread/searchOccurrences RPC holds submission.current and AbortController locks (searchAbort/occurrenceAbort) until settled or explicitly cancelled.",
+        "roundTripSequence": {
+          "healthy": "A healthy search runs to completion and clears busy without requiring cancellation.",
+          "transientFault": "A subsequent search hangs indefinitely on a stalled network RPC, keeping busy=true and showing 'Cancel search'.",
+          "recovered": "Clicking 'Cancel search' clears submission.current, aborts both controllers, ignores any late resolution from the hung RPC, and immediately allows a fresh search to succeed."
+        },
+        "recoverabilityInvariant": "Cancelling a stalled search unconditionally releases submission.current, busy, and occurrenceBusy and discards late-arriving responses so the panel recovers immediately.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel::button::onClick@1": {
+      "guard": "Search scope is 'source', at least one thread match row is displayed, and no navigation is currently opening.",
+      "trigger": "User clicks 'Open conversation' on a matched thread row.",
+      "postcondition": "Sets opening state, verifies the exact thread via thread/read, records origin if provided, and invokes open() with the verified hostId and sessionId.",
+      "negativeInvariant": "Disabled while another open is in flight to prevent race navigation; if thread/read or open() rejects, an alert is shown and opening resets to false so the user can retry or pick another action.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "navigate(row) acquires the local `opening` lock and awaits thread/read verification RPC followed by async open(target) navigation.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Open conversation' verifies the thread via thread/read and invokes open() with the exact hostId and sessionId.",
+          "transientFault": "thread/read or open() rejects with a transient 503/network error, setting local error alert while finally resets opening=false.",
+          "recovered": "After the backend recovers, 'Open conversation' is enabled again; clicking it clears the stale alert, succeeds on thread/read, and completes navigation."
+        },
+        "recoverabilityInvariant": "Transient thread/read or open() rejections always reset opening=false in finally so conversation navigation never permanently wedges.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel::button::onClick@2": {
+      "guard": "Search scope is 'source' and this thread row is not already actively fetching occurrences.",
+      "trigger": "User clicks 'Show message matches' on a matched thread row.",
+      "postcondition": "Clears stale local error, aborts any prior occurrence lookup for another thread, selects the row, and loads its first page of highlighted message occurrences via thread/searchOccurrences.",
+      "negativeInvariant": "Disabled for the currently loading thread row to prevent duplicate requests; rows belonging to a stale query or foreign source are rejected without opening an occurrence list.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "select(row) dispatches thread/searchOccurrences under controller.occurrenceBusy and row-level disabled lock.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Show message matches' loads and renders highlighted message occurrences for the chosen thread.",
+          "transientFault": "thread/searchOccurrences rejects with a transient 503, surfacing occurrenceError while finally resets occurrenceBusy=false and re-enables the row button.",
+          "recovered": "After recovery, clicking 'Show message matches' on the same thread clears occurrenceError and renders the loaded occurrences cleanly."
+        },
+        "recoverabilityInvariant": "A transient 503 on thread/searchOccurrences never leaves occurrenceBusy latched true or disables retrying the same thread row.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel::button::onClick@3": {
+      "guard": "Search scope is 'source', a non-null nextCursor remains after the previous scan batch, and the panel is neither busy nor opening.",
+      "trigger": "User clicks 'Load more matches'.",
+      "postcondition": "Clears stale local error and fetches subsequent scan pages starting from nextCursor, appending deduplicated thread rows.",
+      "negativeInvariant": "Disabled during active search or navigation; if the source returns a non-advancing or previously seen cursor, paging aborts with an explicit cursor-error alert instead of looping infinitely.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "controller.next() executes paginated thread/search starting from state.nextCursor guarded by state.busy and opening.",
+        "roundTripSequence": {
+          "healthy": "After an 8-page initial scan exposes nextCursor, clicking 'Load more matches' fetches and appends additional deduplicated thread rows.",
+          "transientFault": "Clicking 'Load more matches' hits a transient 503 or non-advancing cursor fault, surfacing an alert, resetting busy=false, and clearing nextCursor while preserving already fetched rows.",
+          "recovered": "Once the backend recovers, re-submitting the search clears the error and searchCursors set, and clicking 'Load more matches' on the fresh scan loads subsequent pages cleanly."
+        },
+        "recoverabilityInvariant": "A transient failure during paginated thread/search resets busy=false and clears invalidated cursor state so subsequent searches and paging recover cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel::button::onClick@4": {
+      "guard": "Search scope is 'source' and a thread row is currently selected showing the Message matches section.",
+      "trigger": "User clicks 'Back to results'.",
+      "postcondition": "Clears stale local error, aborts any in-flight occurrence lookup, and closes the selected occurrence section while retaining the thread search result list.",
+      "negativeInvariant": "Returning to results never discards the source thread list or triggers a new thread/search RPC.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "controller.closeOccurrences() aborts any in-flight or failed occurrenceAbort controller and resets selected, occurrenceBusy, and occurrenceError.",
+        "roundTripSequence": {
+          "healthy": "Opening message matches for a thread and clicking 'Back to results' closes the occurrence panel while keeping thread rows intact.",
+          "transientFault": "An occurrence lookup hangs or fails with a transient 503, leaving occurrenceBusy or occurrenceError active inside the selected thread section.",
+          "recovered": "Clicking 'Back to results' aborts the hung lookup, clears local and occurrence errors, returns cleanly to the thread list, and subsequent occurrence lookups succeed."
+        },
+        "recoverabilityInvariant": "Clicking 'Back to results' during or after a transient occurrence fault always aborts in-flight occurrence RPCs, clears occurrenceBusy/errors, and keeps the panel recoverable.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel::button::onClick@5": {
+      "guard": "Search scope is 'source', a thread is selected, and thread/searchOccurrences is actively in flight.",
+      "trigger": "User clicks 'Cancel message lookup'.",
+      "postcondition": "Aborts the active occurrence AbortController and sets occurrenceBusy to false while keeping the thread selection open.",
+      "negativeInvariant": "Any late occurrence payload resolving after cancellation is ignored and cannot populate the occurrences list.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "controller.cancelOccurrences() aborts the active occurrenceAbort controller for an in-flight thread/searchOccurrences RPC and releases occurrenceBusy.",
+        "roundTripSequence": {
+          "healthy": "Normal occurrence lookup finishes promptly without needing cancellation.",
+          "transientFault": "thread/searchOccurrences stalls indefinitely on a hung connection, holding occurrenceBusy=true.",
+          "recovered": "Clicking 'Cancel message lookup' aborts the stalled controller, drops late replies, sets occurrenceBusy=false, and allows retrying the thread lookup cleanly once healthy."
+        },
+        "recoverabilityInvariant": "Aborting a hung occurrence lookup immediately clears occurrenceBusy and discards late responses so message-match inspection never locks up.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel::button::onClick@6": {
+      "guard": "A thread is selected with at least one verified message occurrence and no navigation is currently opening.",
+      "trigger": "User clicks 'Open this match' on an occurrence item.",
+      "postcondition": "Verifies the occurrence still matches the active query/thread, confirms thread identity via thread/read, and invokes open() with the exact native turnId, itemId, and opaque turnCursor.",
+      "negativeInvariant": "Disabled while opening; stale occurrences from a superseded search or failed open() calls surface an error alert and never navigate to a wrong conversation or position.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "navigate(selected, occurrence) acquires the `opening` lock and awaits thread/read verification plus async open() navigation with turnCursor.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Open this match' verifies the thread and navigates directly to the exact turnId, itemId, and turnCursor.",
+          "transientFault": "thread/read or open() rejects with a transient 503, showing an alert while resetting opening=false without losing the selected occurrences list.",
+          "recovered": "After recovery, clicking 'Open this match' clears the stale alert and navigates cleanly to the exact occurrence target."
+        },
+        "recoverabilityInvariant": "Transient thread/read or navigation errors release opening=false and preserve verified occurrences so retrying 'Open this match' succeeds.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel::button::onClick@7": {
+      "guard": "A thread is selected, occurrenceCursor is non-null, and occurrenceBusy is false.",
+      "trigger": "User clicks 'Read next matches'.",
+      "postcondition": "Requests the next page of occurrences from thread/searchOccurrences using occurrenceCursor and appends deduplicated matches.",
+      "negativeInvariant": "Disabled while occurrenceBusy is true; if the remote returns a non-advancing cursor or malformed occurrence item, an occurrenceError alert is shown without corrupting already loaded matches.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "controller.nextOccurrences() executes paginated thread/searchOccurrences with state.occurrenceCursor under state.occurrenceBusy and clears stale local navigation errors.",
+        "roundTripSequence": {
+          "healthy": "After loading page 1 of occurrences with occurrenceCursor='occ-2', clicking 'Read next matches' fetches and appends page 2.",
+          "transientFault": "Page 2 hits a transient 503 or non-advancing cursor error, surfacing occurrenceError while preserving occurrenceCursor and already loaded page-1 matches and resetting occurrenceBusy=false.",
+          "recovered": "Once the backend recovers, clicking 'Read next matches' again clears both occurrenceError and any stale local error, retries occurrenceCursor, and appends page-2 matches."
+        },
+        "recoverabilityInvariant": "Transient failure during occurrence pagination preserves occurrenceCursor, resets occurrenceBusy=false, and clears stale alerts upon successful retry.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel::button::onClick@8": {
+      "guard": "An origin navigation target is available (from controller state or prop) and no navigation is currently opening.",
+      "trigger": "User clicks 'Return to origin'.",
+      "postcondition": "Clears stale local error, cancels active search and occurrence requests, verifies the source connection is still current, and invokes open(origin).",
+      "negativeInvariant": "Disabled while opening; if the source account changed or open(origin) rejects, displays an alert instead of swallowing the failure.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "back() invokes controller.returnToOrigin(open, origin), which cancels active RPCs and awaits async open(origin) navigation while disabled={opening}.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Return to origin' cancels any active lookup and navigates smoothly back to origin.",
+          "transientFault": "open(origin) transiently rejects (e.g., origin pane temporarily unavailable), surfacing an alert without clearing the stored origin target or wedging opening.",
+          "recovered": "Once the origin pane recovers, clicking 'Return to origin' clears the error alert and completes navigation to origin."
+        },
+        "recoverabilityInvariant": "Transient rejection from open(origin) surfaces an alert without dropping origin or locking the button, allowing immediate retry.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceDialog::button::onClick@0": {
+      "guard": "SourceDialog modal is open and no save, file mutation, or upload work is currently pending.",
+      "trigger": "User clicks the header close ('×') button in SourceDialog.",
+      "postcondition": "Closes the source tools modal dialog cleanly while preserving any retained editor draft in SourceActions.",
+      "negativeInvariant": "While actions.pending is true (save/mutation/upload in flight), the header close button is disabled and clicking it cannot dismiss the dialog or abandon pending durability work.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Header close button is gated by disabled={actions.pending} (derived from actions.work, editor.busy==='save', and mutation.busy) and clears dialog-level error on close.",
+        "roundTripSequence": {
+          "healthy": "When idle, clicking the header '×' button closes SourceDialog cleanly.",
+          "transientFault": "While a save, file mutation, or upload RPC is in flight, actions.pending is true and disables '×'; the RPC then fails transiently with 503/network drop.",
+          "recovered": "When the failed RPC settles, actions.pending returns to false, re-enabling '×'; clicking '×' clears any latched dialog error and closes SourceDialog cleanly."
+        },
+        "recoverabilityInvariant": "Transient save, mutation, or upload failures always release actions.pending so the dialog header close button never remains permanently locked.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceEdit::button::onClick@0": {
+      "guard": "SourceEdit is displaying an editor or persistence error (such as a cross-tab browser draft conflict) and no editor operation is busy.",
+      "trigger": "User clicks 'Compare saved browser draft' (inspectBrowser).",
+      "postcondition": "Waits for pending local writes, reads the authoritative saved draft entry from the browser document journal, and reveals the side-by-side browser draft resolution controls.",
+      "negativeInvariant": "Disabled while busy; inspecting the browser draft is strictly read-only and never overwrites the visible textarea or submits a remote file save.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "editor.inspectBrowserDraft() awaits this.durableWrite and NativeDocumentJournal.read() under state.busy='inspect'.",
+        "roundTripSequence": {
+          "healthy": "On a browser draft conflict, clicking 'Compare saved browser draft' reads the journal entry and shows the saved draft comparison panel.",
+          "transientFault": "NativeDocumentJournal.read() transiently throws an IndexedDB storage error, surfacing the alert while finally resets state.busy=null.",
+          "recovered": "After browser storage recovers, clicking 'Compare saved browser draft' again succeeds, populates browserDraft, and reveals keep/use resolution buttons."
+        },
+        "recoverabilityInvariant": "A transient IndexedDB read failure during browser draft inspection releases state.busy=null so retrying succeeds once storage recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceEdit::textarea::onChange@0": {
+      "guard": "The file document loaded as editable text and both workspace permissions and document metadata allow writing.",
+      "trigger": "User types or edits text inside the file contents textarea.",
+      "postcondition": "Updates the in-memory editor draft text and selection range, marks the editor dirty, clears any prior 'Saved.' indicator, and queues a durable browser journal write.",
+      "negativeInvariant": "When read-only (session lacks save permission or file is non-writable), even a synthetic DOM change event cannot mutate editor draft state or mark the editor dirty; editing never triggers an implicit remote save.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "editor.edit() chains durable persistence onto this.durableWrite via NativeDocumentJournal.write() and tracks persistenceError / retained status.",
+        "roundTripSequence": {
+          "healthy": "Editing textarea text updates in-memory draft and commits cleanly to NativeDocumentJournal so editor.retained stays true.",
+          "transientFault": "NativeDocumentJournal.write() transiently fails (e.g. quota/IDB lock), setting persistenceError and surfacing the browser-draft persistence alert without losing in-memory text.",
+          "recovered": "Once browser storage recovers, a subsequent textarea edit chains a fresh journal write that succeeds, clears persistenceError, and restores editor.retained=true."
+        },
+        "recoverabilityInvariant": "Transient browser journal write failures never reject the durableWrite promise chain permanently or lose typed text; subsequent edits recover persistence cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceEdit::textarea::onKeyDown@0": {
+      "guard": "The file contents textarea has focus and the document text is rendered.",
+      "trigger": "User presses Ctrl+S or Cmd+S (or another key) in the editor textarea.",
+      "postcondition": "Intercepts Ctrl/Cmd+S via preventDefault() and triggers editor.save() when writable, dirty, idle, and not in an uncertain conflict state.",
+      "negativeInvariant": "Non-save shortcuts do not trigger saves; when read-only, clean, busy, or uncertain after a prior conflict/error, Ctrl+S never dispatches a remote save RPC.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Ctrl/Cmd+S delegates to editor.save(), which runs version-checked CAS mutations.save RPC guarded by initialized, writable, dirty, !busy, and !uncertain.",
+        "roundTripSequence": {
+          "healthy": "Editing text and pressing Ctrl+S commits via mutations.save and transitions editor to clean 'Saved.' state.",
+          "transientFault": "Pressing Ctrl+S during a transient 503/network drop transitions editor to uncertain=true and releases busy=null so repeated Ctrl+S safely no-ops until inspected.",
+          "recovered": "After backend recovers and user runs inspect + keepDraft to adopt the verified baseline, pressing Ctrl+S dispatches a new CAS save and commits cleanly."
+        },
+        "recoverabilityInvariant": "After a transient save failure transitions through inspect and baseline acceptance, Ctrl/Cmd+S resumes saving cleanly without permanent lock or duplicate replay.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceEdit::button::onClick@1": {
+      "guard": "Editor is writable, dirty, idle (not loading/saving/inspecting), and not awaiting conflict/uncertain resolution.",
+      "trigger": "User clicks 'Save file'.",
+      "postcondition": "Dispatches a version-checked CAS save RPC with a unique operationId; on applied updates baseline version and clears dirty (unless newer edits were typed during flight), and on conflict/rejection/network drop enters uncertain recovery mode.",
+      "negativeInvariant": "Disabled while clean, read-only, busy, or uncertain; edits typed while a save is in flight remain unsaved rather than being silently dropped or re-sent.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "editor.save() awaits durableWrite and dispatches mutations.save RPC with CAS baseline version under busy='save' and uncertain locks.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Save file' sends mutations.save with baseline version, updates base.version on 'applied', and shows 'Saved.'.",
+          "transientFault": "mutations.save fails with a transient 503/connection reset after dispatch, setting uncertain=true, disabling 'Save file', and releasing busy=null.",
+          "recovered": "Once backend recovers, clicking 'Refresh status' (inspect) + 'Keep current draft' clears uncertain and re-enables 'Save file'; clicking 'Save file' commits with the new baseline."
+        },
+        "recoverabilityInvariant": "A transient 503 or lost save acknowledgement releases busy=null and cleanly recovers full 'Save file' capability after explicit receipt/version inspection.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceEdit::button::onClick@2": {
+      "guard": "Editor has unsaved changes (dirty) and is not currently busy.",
+      "trigger": "User clicks 'Discard draft' and responds to the confirmation prompt.",
+      "postcondition": "When confirmed, reverts textarea content to the last baseline text, clears dirty/uncertain/error flags, and removes the retained draft from memory and browser journal.",
+      "negativeInvariant": "When the user cancels confirmation, the unsaved draft remains intact; disabled when clean or busy so no active save is aborted.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Discard button is gated by disabled={!editor.dirty || !!state.busy} and clears uncertain/pending/error while persisting draft deletion to NativeDocumentJournal.",
+        "roundTripSequence": {
+          "healthy": "With dirty edits, confirming 'Discard draft' restores baseline text and clears journal draft cleanly.",
+          "transientFault": "A save RPC fails transiently with 503, leaving uncertain=true and an error alert while finally resets state.busy=null.",
+          "recovered": "Because busy is released and dirty remains true while uncertain, confirming 'Discard draft' resets text to baseline, clears uncertain/pending/error, and restores clean editable state."
+        },
+        "recoverabilityInvariant": "Transient save failures always release busy=null so 'Discard draft' remains available as an escape hatch to recover the editor to a clean baseline.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceEdit::button::onClick@3": {
+      "guard": "Editor has loaded textual file content (available even during read-only or storage-failure recovery).",
+      "trigger": "User clicks 'Download current draft'.",
+      "postcondition": "Creates a UTF-8 Blob URL from the current editor text, triggers a browser download named '<fileName>.draft.txt', and schedules URL revocation after 30 seconds.",
+      "negativeInvariant": "Downloading a local backup never sends a remote RPC, never clears the draft, and never alters editor dirty or uncertain state.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Download current draft is an intentionally always-enabled local backup escape hatch that constructs an in-memory UTF-8 Blob URL and clicks a detached anchor element with zero RPCs, storage I/O, or async locks."
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceEdit::button::onClick@4": {
+      "guard": "A saved browser draft comparison panel is open and the editor is not busy.",
+      "trigger": "User clicks 'Keep my current draft in this browser'.",
+      "postcondition": "Adopts the inspected browser journal revision as CAS base, dismisses the comparison panel and error alert, and persists the current open editor text as the browser's saved draft.",
+      "negativeInvariant": "Disabled while busy; choosing to keep the current draft never replaces the editor textarea with the other tab's text and never issues a remote file save.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "editor.resolveBrowserDraft(false) adopts inspectedBrowserRevision, clears persistenceError, and executes async CAS write + checkpoint to NativeDocumentJournal.",
+        "roundTripSequence": {
+          "healthy": "After inspecting a conflicting browser draft, clicking 'Keep my current draft' commits the open editor text to the journal and dismisses the conflict panel.",
+          "transientFault": "NativeDocumentJournal.write() transiently fails during resolution, setting persistenceError and surfacing an error alert without losing the open draft text.",
+          "recovered": "Once browser storage recovers, re-inspecting and clicking 'Keep my current draft' succeeds, clears persistenceError and alert, and retains the draft durably."
+        },
+        "recoverabilityInvariant": "Transient journal write failures during browser-draft resolution never lose local editor text or permanently block subsequent resolution attempts.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceEdit::button::onClick@5": {
+      "guard": "A non-null saved browser draft is displayed in the comparison panel and the editor is not busy.",
+      "trigger": "User clicks 'Use this saved browser draft' and responds to the replacement confirmation.",
+      "postcondition": "When confirmed, replaces the current editor state and textarea with the saved browser draft and closes the comparison section.",
+      "negativeInvariant": "Disabled when busy or when the saved browser copy was discarded (null); cancelling confirmation preserves the current editor text untouched.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "editor.resolveBrowserDraft(true) adopts the inspected saved draft and journal revision, clears persistenceError, and checkpoints with NativeDocumentJournal.",
+        "roundTripSequence": {
+          "healthy": "Confirming 'Use this saved browser draft' replaces the editor with the other tab's saved draft and closes the comparison panel.",
+          "transientFault": "A cross-tab CAS conflict plus transient journal read/write error leaves the editor displaying an alert until storage recovers.",
+          "recovered": "Once storage recovers, inspecting and confirming 'Use this saved browser draft' adopts the saved draft cleanly, clears the alert, and restores normal editing and saving."
+        },
+        "recoverabilityInvariant": "Transient storage faults during cross-tab browser-draft recovery never wedge state.busy or prevent adopting the saved browser copy after storage recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceEdit::button::onClick@6": {
+      "guard": "Editor is in an uncertain state after a save conflict, rejection, or lost acknowledgement, and is not busy.",
+      "trigger": "User clicks 'Refresh status' inside the uncertain warning box.",
+      "postcondition": "Checks the original pending operation receipt (if any) and re-reads the current remote document version/text, rendering the current-file comparison panel.",
+      "negativeInvariant": "Inspection is strictly read-only and never automatically replays the uncertain save RPC; disabled while busy.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "editor.inspect() executes read-only mutations.receipt(operationId) and documents.open(document) RPCs under state.busy='inspect'.",
+        "roundTripSequence": {
+          "healthy": "After an uncertain save, clicking 'Refresh status' checks the receipt and fetches the latest remote document version to populate the comparison section.",
+          "transientFault": "mutations.receipt or documents.open fails transiently with 503 during inspection, surfacing an alert while preserving uncertain=true and resetting busy=null.",
+          "recovered": "Once backend recovers, 'Refresh status' remains enabled; clicking it again clears the error, reads the authoritative receipt/document, and reveals resolution controls (or confirms applied)."
+        },
+        "recoverabilityInvariant": "Transient 503 failures during editor.inspect() never clear uncertain prematurely or leave state.busy stuck, ensuring clean retry once the backend recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceEdit::button::onClick@7": {
+      "guard": "Remote current file contents have been inspected after a conflict, the remote file is writable, the session is writable, and the editor is idle.",
+      "trigger": "User clicks 'Keep current draft'.",
+      "postcondition": "Updates the editor CAS baseline to the inspected remote version while retaining the user's local draft text, clears uncertain/conflict state, and closes the current-file panel so the user can save explicitly.",
+      "negativeInvariant": "Disabled if busy or if the newly observed remote file became non-writable/binary; never triggers an automatic remote save.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "editor.acceptCurrent(true) transitions out of uncertain conflict state using the inspected remote document version and persists the updated baseline to NativeDocumentJournal.",
+        "roundTripSequence": {
+          "healthy": "After conflict inspection, clicking 'Keep current draft' adopts the observed version as baseline while retaining local edits.",
+          "transientFault": "A save fails with conflict or transient 503, locking 'Save file' under uncertain=true until inspect observes the live remote version.",
+          "recovered": "Clicking 'Keep current draft' clears uncertain/pending/error and re-enables 'Save file', allowing the next save with the refreshed CAS baseline to succeed."
+        },
+        "recoverabilityInvariant": "Accepting the inspected baseline while keeping local draft reliably unlocks uncertain save state without losing user edits or firing implicit writes.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceEdit::button::onClick@8": {
+      "guard": "Remote current file contents have been inspected and the editor is not busy.",
+      "trigger": "User clicks 'Restore file contents'.",
+      "postcondition": "Replaces the editor text and baseline with the inspected remote file contents, clears uncertain/error/pending flags, and dismisses the current-file panel.",
+      "negativeInvariant": "Disabled while busy; restoring remote contents never writes back to the remote source.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "editor.acceptCurrent(false) resolves uncertain save/conflict state by adopting state.current text and version and clearing dirty draft retention in NativeDocumentJournal.",
+        "roundTripSequence": {
+          "healthy": "After conflict inspection, clicking 'Restore file contents' replaces textarea contents with the inspected remote text and closes the comparison section.",
+          "transientFault": "A save fails transiently or conflicts, entering uncertain=true and blocking further saves until inspected.",
+          "recovered": "Clicking 'Restore file contents' clears uncertain/pending/error, synchronizes text to the inspected remote version, and allows new edits and saves to succeed."
+        },
+        "recoverabilityInvariant": "Restoring inspected remote contents cleanly exits uncertain recovery state and re-enables subsequent editing and saving.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceSearch::input::onChange@0": {
+      "guard": "SourceDialog is open in 'search' mode with the file-name query input rendered.",
+      "trigger": "User types or clears a file-name search query.",
+      "postcondition": "Debounces 250ms, aborts any superseded in-flight search request, and queries documents.search() to render matching workspace files and directories.",
+      "negativeInvariant": "When documents.search() rejects, stale results from an earlier query are cleared, an alert is displayed, and the false 'No matching files.' empty notice is suppressed.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Typing triggers a 250ms debounced useEffect calling documents.search(query, 500, access) with an AbortController and busy/error state.",
+        "roundTripSequence": {
+          "healthy": "Typing a file query invokes documents.search and renders matching workspace files and directories.",
+          "transientFault": "documents.search transiently rejects with 503/timeout, clearing stale rows, suppressing false empty state, showing an alert, and resetting busy=false.",
+          "recovered": "After the backend recovers, editing the search input triggers a fresh documents.search call that clears the alert and renders current matches cleanly."
+        },
+        "recoverabilityInvariant": "A transient documents.search failure never leaves busy=true or stale results behind and recovers cleanly on the next query update.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceSearch::button::onClick@0": {
+      "guard": "SourceSearch has rendered one or more matched workspace entries.",
+      "trigger": "User clicks a matched file or directory row button.",
+      "postcondition": "For a file entry, opens its preview in the right sidebar for the current session and closes the dialog; for a directory entry, switches to 'manage' mode scoped to that directory.",
+      "negativeInvariant": "If the mounted sidebar session changed away from this conversation, blocks navigation and reports sourceChanged instead of opening into the wrong conversation.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "BoundSourceTools.open() checks ctx.sidebarRight.mounted.getSnapshot() === props.sessionId and maintains dialog-level `error` state.",
+        "roundTripSequence": {
+          "healthy": "With sidebarRight mounted to props.sessionId, clicking a directory switches to manage mode and clicking a file opens preview and closes SourceDialog.",
+          "transientFault": "While sidebarRight.mounted transiently points elsewhere, clicking a search result blocks openResource and displays the 'sourceChanged' alert.",
+          "recovered": "Once sidebarRight.mounted returns to props.sessionId, clicking a directory or file clears the latched 'sourceChanged' alert and opens the target cleanly."
+        },
+        "recoverabilityInvariant": "A transient sidebar session mismatch never leaves the 'sourceChanged' error permanently latched once the mounted session recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceGit::button::onClick@0": {
+      "guard": "SourceDialog is open in 'git' mode and git status/numstat is not currently loading.",
+      "trigger": "User clicks the 'Refresh' button in SourceGit.",
+      "postcondition": "Increments the reload revision to re-fetch git status and staged/unstaged numstat and updates the branch and change list.",
+      "negativeInvariant": "Disabled while a git status refresh is already in flight; non-zero exit codes or RPC failures surface an alert without crashing.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Incrementing revision re-runs the Promise.all([git status, staged numstat, unstaged numstat]) RPC effect under busy/error state.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Refresh' fetches git status and numstat and renders branch name and change rows.",
+          "transientFault": "One of the git status/numstat RPCs fails transiently with 503 or non-zero exit, displaying an alert while finally resets busy=false and re-enables 'Refresh'.",
+          "recovered": "After git service recovers, clicking 'Refresh' increments revision, clears error, and loads fresh branch and change entries."
+        },
+        "recoverabilityInvariant": "Transient git status/numstat failures release busy=false and allow 'Refresh' to clear errors and restore live git state.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceGit::button::onClick@1": {
+      "guard": "SourceGit has loaded at least one modified/staged file row.",
+      "trigger": "User clicks a changed file row button in the git changes list.",
+      "postcondition": "Marks the row pressed, clears any previous diff error, aborts any prior diff request, and loads the file's textual diff (or displays 'noDiff' when stdout is empty).",
+      "negativeInvariant": "If git diff fails or exits non-zero, displays an alert without leaving a stuck 'Reading…' loading indicator, and switching to another file clears the stale diff error.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Selecting a change row triggers documents.git({ kind: 'diff' }) via useEffect([context, selected, diffRevision]) and increments diffRevision when re-clicking a failed selected row.",
+        "roundTripSequence": {
+          "healthy": "Clicking a changed file row runs git diff and renders the unified diff block.",
+          "transientFault": "git diff fails transiently with 503 or exitCode=128, setting diffError and hiding the loading spinner while keeping the row selected.",
+          "recovered": "After git recovers, clicking that same selected file row again increments diffRevision, clears diffError, re-fetches git diff, and renders the recovered patch."
+        },
+        "recoverabilityInvariant": "A transient git diff failure never traps the currently selected row in a permanent diffError state; re-clicking the same row retries and recovers cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceGit::button::onClick@2": {
+      "guard": "A git change row is currently selected in SourceGit.",
+      "trigger": "User clicks 'Open preview' in the selected diff header.",
+      "postcondition": "Resolves the change path against the workspace root, opens the document preview in the right sidebar, and closes the modal.",
+      "negativeInvariant": "Refuses to open if the right sidebar switched to another conversation, surfacing sourceChanged instead.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Open preview delegates to BoundSourceTools.open(), guarded by ctx.sidebarRight.mounted.getSnapshot() === props.sessionId and dialog-level error state.",
+        "roundTripSequence": {
+          "healthy": "With sidebarRight mounted to props.sessionId, clicking 'Open preview' opens the selected file resource and closes SourceDialog.",
+          "transientFault": "When sidebarRight.mounted transiently mismatches props.sessionId, clicking 'Open preview' blocks navigation and shows the 'sourceChanged' alert.",
+          "recovered": "When sidebarRight.mounted returns to props.sessionId, clicking 'Open preview' clears the 'sourceChanged' alert, calls openResource, and closes SourceDialog with no stale error upon reopening."
+        },
+        "recoverabilityInvariant": "Transient sidebar session mismatch during git preview open never permanently latches the 'sourceChanged' alert across recovery.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceManage::form::onSubmit@0": {
+      "guard": "Workspace is writable, no mutation/upload/submission is in flight, no unreviewed uncertain receipt blocks admission, and inputs satisfy operation validation.",
+      "trigger": "User clicks 'Apply' or submits the file-management form.",
+      "postcondition": "Validates file names/destinations, inspects target version when required, prompts for delete and dirty-editor confirmation, records a durable operation receipt, and dispatches mutation.manage once.",
+      "negativeInvariant": "Rejects blank/traversal/separator/control-char/drive-prefix names and self-contained destinations with zero RPCs; synchronous double-submits dispatch at most one RPC; cancelling delete or dirty-draft confirmation aborts cleanly with zero RPCs and preserves drafts.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "submit() acquires submitFlight + actions.beginWork() locks, awaits documents.inspect, writes a durable receipt in SourceFileMutationJournal, and dispatches mutations.manage RPC.",
+        "roundTripSequence": {
+          "healthy": "Submitting a valid file management operation inspects target version, writes the receipt, executes mutations.manage, and settles phase='confirmed'.",
+          "transientFault": "mutations.manage fails with a transient 503/connection reset, releasing submitFlight/actions.pending and transitioning the durable receipt to phase='unknown' (uncertain=true).",
+          "recovered": "After backend recovers, inspecting and reviewing the uncertain receipt unlocks mutation.blocked, and submitting a new file operation executes and confirms cleanly."
+        },
+        "recoverabilityInvariant": "Transient RPC failures before or during mutations.manage always release submitFlight and actions.pending and recover cleanly through inspect/review without wedging the form.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceManage::select::onChange@0": {
+      "guard": "SourceManage form is enabled (writable, loaded, not busy, not uncertain, no storage error).",
+      "trigger": "User selects a different file operation (create-file, create-directory, rename, move, copy, or delete).",
+      "postcondition": "Updates the active action, clears prior form error, pre-fills the basename when switching to rename, and sets target to the parent directory when switching to a create action.",
+      "negativeInvariant": "Disabled in read-only, busy, or uncertain states so operation type cannot be altered mid-flight or while recovery is pending.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Operation `<select>` is gated by disabled=(!writable || mutation.blocked || uploading || submitting) and toggling between create and non-create modes triggers debounced documents.inspect.",
+        "roundTripSequence": {
+          "healthy": "When idle and unblocked, changing the operation select updates mode and triggers background target inspection when applicable.",
+          "transientFault": "A transient mutation failure or journal storageError sets mutation.blocked=true, disabling the operation select during recovery.",
+          "recovered": "After readReceipt or inspect+review resolves the transient fault, mutation.blocked becomes false, re-enabling the operation select so switching actions works cleanly."
+        },
+        "recoverabilityInvariant": "Once transient mutation or journal storage faults are resolved, the operation selector unconditionally unlocks and resumes normal mode switching.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceManage::input::onChange@0": {
+      "guard": "SourceManage form is enabled.",
+      "trigger": "User edits the 'Original path' input.",
+      "postcondition": "Updates target path, invalidates any previously inspected WorkspaceEntry metadata/version, and schedules a debounced background inspection for non-create actions.",
+      "negativeInvariant": "Stale background inspection responses for an older path are aborted/ignored and can never supply an expectedVersion for the newly typed path.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Editing Original path invalidates cached entry/inspectedPath and triggers a 150ms debounced documents.inspect RPC guarded by an AbortController and disabled={mutation.blocked || ...}.",
+        "roundTripSequence": {
+          "healthy": "Editing the Original path triggers debounced documents.inspect and caches the authoritative WorkspaceEntry version for that path.",
+          "transientFault": "The background documents.inspect RPC fails transiently with 503, leaving entry undefined instead of poisoning cached version metadata.",
+          "recovered": "Once backend recovers, editing the path or clicking Inspect target fetches fresh WorkspaceEntry metadata cleanly and allows submitting with an exact expectedVersion."
+        },
+        "recoverabilityInvariant": "Transient failures during background path inspection never cache corrupt version metadata or leave reading/input locks stuck.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceManage::button::onClick@0": {
+      "guard": "Current action is not create-file/create-directory and no mutation, upload, submit, or manual inspect is running.",
+      "trigger": "User clicks 'Inspect target'.",
+      "postcondition": "Cancels any queued auto-inspection timer, queries documents.inspect() for the resolved path, and displays the entry type, byte size, entry count, and opaque version.",
+      "negativeInvariant": "When the target path does not exist or inspect RPC rejects, displays an error alert and clears cached entry metadata without mutating files; subsequent auto-inspect timer cannot abort this manual check.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "inspect(false) executes documents.inspect RPC under reading/inspection AbortController lock.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Inspect target' queries documents.inspect and displays path type, byte size, entry count, and version.",
+          "transientFault": "documents.inspect fails transiently with 503, displaying an alert, clearing entry metadata, and resetting reading=false so 'Inspect target' re-enables.",
+          "recovered": "After backend recovers, clicking 'Inspect target' clears the stale alert and renders the fresh WorkspaceEntry metadata."
+        },
+        "recoverabilityInvariant": "Transient documents.inspect failures always clear reading=false in finally so 'Inspect target' recovers on retry without lingering errors.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceManage::input::onChange@1": {
+      "guard": "SourceManage form is enabled and the selected operation is not 'delete'.",
+      "trigger": "User edits the 'Name' or 'Destination path' input.",
+      "postcondition": "Updates the target name/destination value and enables the Apply button once non-whitespace text is present.",
+      "negativeInvariant": "Typing invalid characters or paths into the input never triggers any remote RPC prior to explicit submit validation.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The SourceManage Name/Destination `<input>` handler only calls React setValue(event.target.value) synchronously in component state; it initiates zero RPCs, debounce timers, journal writes, or async locks."
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceManage::input::onChange@2": {
+      "guard": "SourceManage form is enabled.",
+      "trigger": "User edits the 'Upload directory' input.",
+      "postcondition": "Updates the destination directory against which subsequent uploaded files will be resolved.",
+      "negativeInvariant": "Changing upload directory does not touch the manage operation's target path or trigger any upload RPC.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The SourceManage Upload directory `<input>` handler solely updates local React state via setUploadTarget(event.target.value) synchronously without issuing any upload RPC, inspection, or journal I/O."
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceManage::button::onClick@1": {
+      "guard": "Workspace is writable, upload service is registered, and no mutation/upload/uncertain receipt blocks new work.",
+      "trigger": "User clicks 'Upload files'.",
+      "postcondition": "Programmatically activates the hidden multi-file <input type=\"file\"> picker.",
+      "negativeInvariant": "Disabled when read-only, when context.services.uploads is absent, or while an operation/upload is busy or uncertain.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Upload files button is gated by disabled=(!writable || mutation.blocked || uploading || submitting || !context.services.uploads) across durable upload recovery.",
+        "roundTripSequence": {
+          "healthy": "When idle and unblocked, clicking 'Upload files' invokes click() on the hidden file picker.",
+          "transientFault": "A mid-upload transient 503 or journal storageError sets mutation.blocked=true, disabling 'Upload files' while the interrupted transfer awaits recovery.",
+          "recovered": "Once the interrupted upload is resumed or cancelled (or storageError cleared), mutation.blocked resets to false and clicking 'Upload files' triggers the file picker again."
+        },
+        "recoverabilityInvariant": "Resolving a transient upload or storage fault reliably re-enables the 'Upload files' trigger without requiring a page reload.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceManage::input::onChange@3": {
+      "guard": "Workspace is writable, idle, and unblocked when files are chosen in the hidden upload file input.",
+      "trigger": "User selects one or more files in the upload file picker.",
+      "postcondition": "Validates each filename and 64 MiB size limit, streams chunked uploads via begin/append/finish into uploadDirectory, tracks uploadedBytes, and clears the input value on finish.",
+      "negativeInvariant": "Invalid filenames (e.g., '../evil.txt') or files exceeding 64 MiB fail locally with an error alert and zero upload RPCs; mid-transfer drops preserve a durable uncertain upload receipt instead of silently restarting.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "upload(files) holds uploading + actions.beginWork() locks, persists an upload receipt, and streams uploads.begin -> chunked uploads.append -> uploads.finish RPCs.",
+        "roundTripSequence": {
+          "healthy": "Selecting a valid file runs begin/append/finish, updates uploadedBytes to full size, confirms the receipt, and resets input.value=''.",
+          "transientFault": "uploads.append fails mid-stream with a transient 503, settling the receipt as phase='unknown' (uncertain=true), keeping uploadFile in memory, releasing uploading/actions.pending, and clearing input.value=''.",
+          "recovered": "After backend recovers, resuming or cancelling the uncertain receipt clears uncertain, and selecting a new file in the upload input completes end-to-end."
+        },
+        "recoverabilityInvariant": "A transient mid-upload RPC failure always releases uploading/actions.pending, clears input.value, and preserves a resumable receipt so upload recovers cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceManage::button::onClick@2": {
+      "guard": "SourceFileMutation encountered a browser journal storageError and is not currently busy.",
+      "trigger": "User clicks 'Refresh status' (readReceipt) to reload durable mutation receipts.",
+      "postcondition": "Re-runs mutation.load() against browser storage; when storage recovers, clears storageError and unblocks the file-management form.",
+      "negativeInvariant": "Disabled while busy; retrying storage read never submits or replays any remote file mutation.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "mutation.load() reads SourceFileMutationJournal.read() and journal.held() and clears this.loading in finally so retries never hit a sticky rejected promise.",
+        "roundTripSequence": {
+          "healthy": "When browser storage is healthy, mutation.load() resolves cleanly with loaded=true and storageError=null.",
+          "transientFault": "journal.read() transiently throws an IDB error, surfacing storageError and rendering the 'Refresh status' (readReceipt) retry button while clearing this.loading.",
+          "recovered": "After browser storage recovers, clicking 'Refresh status' re-invokes mutation.load(), clears storageError, hides readReceipt, and unblocks the manage form."
+        },
+        "recoverabilityInvariant": "Transient journal.read() failures never leave mutation.loading cached as a rejected promise or lock out storage recovery.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceManage::button::onClick@3": {
+      "guard": "An uncertain upload receipt exists, workspace is writable, and the mutation controller is idle without storage errors.",
+      "trigger": "User clicks 'Resume upload' (when the original File is still in memory) or 'Reselect original file' (after reload).",
+      "postcondition": "If the original File handle is retained in memory, immediately calls mutation.resumeUpload() from the server-confirmed offset; otherwise triggers the hidden reselect file input.",
+      "negativeInvariant": "Disabled when read-only, busy, or on storageError; never appends bytes from a different unverified file.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "mutation.resumeUpload() acquires the exclusive journal lock, queries uploads.status (or uploads.begin), streams remaining uploads.append chunks, and calls uploads.finish.",
+        "roundTripSequence": {
+          "healthy": "After an interrupted upload with retained File handle, clicking 'Resume upload' queries status, sends remaining bytes, and finishes cleanly.",
+          "transientFault": "Clicking 'Resume upload' hits a second transient 503 on uploads.status, surfacing an alert while preserving uploadFile and uncertain=true and releasing localBusy=false.",
+          "recovered": "Once the upload endpoint recovers, clicking 'Resume upload' again completes the remaining chunks, confirms phase='confirmed', and unlocks the form."
+        },
+        "recoverabilityInvariant": "A transient 503 during upload resumption never drops the retained File handle or locks localBusy, allowing immediate retry until finished.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceManage::input::onChange@4": {
+      "guard": "An uncertain upload receipt is displayed without an in-memory File handle and the user picks a file in the hidden reselect input.",
+      "trigger": "User selects a local file in the reselect-upload file input and responds to the confirmation dialog.",
+      "postcondition": "Resets the input value; when confirmed, invokes mutation.resumeUpload(file, true) which verifies exact file name, byte size, and MIME type before resuming remaining chunks.",
+      "negativeInvariant": "Cancelling the confirmation dialog dispatches zero RPCs; selecting a mismatched file is rejected with a mismatch error alert without sending any bytes.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "reselectUpload input verifies file metadata and invokes mutation.resumeUpload(file, true) -> uploads.status/append/finish under exclusive journal lock while clearing event.target.value=''.",
+        "roundTripSequence": {
+          "healthy": "After a reload with an uncertain upload receipt, reselecting the exact original file resumes from receivedBytes and finishes.",
+          "transientFault": "Reselecting the original file hits a transient 503 on uploads.status, showing an alert while keeping the receipt uncertain, resetting busy=false, and clearing input.value=''.",
+          "recovered": "Once backend recovers, reselecting or clicking Resume upload succeeds and finishes the staged upload cleanly."
+        },
+        "recoverabilityInvariant": "A transient 503 after reselecting the original file clears input.value and busy so the user can retry seamlessly without being blocked by unchanged file input state.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceManage::button::onClick@4": {
+      "guard": "An uncertain upload receipt exists, mutation is not busy, and either workspace is writable or no remote uploadId was assigned.",
+      "trigger": "User clicks 'Cancel staged upload'.",
+      "postcondition": "When a remote uploadId exists, calls uploads.cancel() and settles the receipt; when no uploadId exists, releases local admission by marking the receipt reviewed.",
+      "negativeInvariant": "Disabled while busy or when read-only with an active remote uploadId; cancelling an unbegun upload never fabricates a remote committed/cancelled status.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "mutation.cancelUpload() acquires the exclusive journal lock and executes uploads.cancel RPC before settling the durable receipt.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Cancel staged upload' cancels the remote transfer, settles the receipt, and unblocks SourceManage.",
+          "transientFault": "uploads.cancel transiently rejects with 503, surfacing an alert while keeping the uncertain upload receipt intact and releasing localBusy=false.",
+          "recovered": "Once backend recovers, clicking 'Cancel staged upload' succeeds on uploads.cancel, clears uncertain, and re-enables file management."
+        },
+        "recoverabilityInvariant": "A transient 503 on uploads.cancel never prematurely marks the upload cancelled or wedges localBusy, permitting clean retry once recovered.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceManage::button::onClick@5": {
+      "guard": "An uncertain file mutation or upload receipt exists and mutation is not busy.",
+      "trigger": "User clicks 'Refresh status' inside the uncertain mutation warning banner.",
+      "postcondition": "Queries the original operation receipt (or upload status) and inspects all affected source/destination paths, rendering observed entry metadata and enabling manual review if still unresolved.",
+      "negativeInvariant": "Strictly read-only: inspecting an uncertain receipt never re-dispatches the mutation or appends upload bytes.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "mutation.inspect() acquires the exclusive journal lock and runs mutations.receipt (or uploads.status) plus documents.inspect across affected paths.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Refresh status' reads the operation receipt and affected paths, enabling manual review (or confirming applied).",
+          "transientFault": "mutations.receipt or documents.inspect fails transiently with 503, surfacing an alert with canReview=false while releasing localBusy=false.",
+          "recovered": "After backend recovers, clicking 'Refresh status' again clears the error, populates observed paths, and enables 'I checked the file. Start a new action.'."
+        },
+        "recoverabilityInvariant": "Transient 503 failures during uncertain receipt inspection keep canReview=false and release localBusy=false so retrying recovers cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::SourceManage::button::onClick@6": {
+      "guard": "An uncertain receipt has been inspected (observed paths populated, canReview is true) and no storageError is present.",
+      "trigger": "User clicks 'I checked the file. Start a new action.' (review).",
+      "postcondition": "Persists phase='reviewed' on the exact inspected journal revision, clears the uncertain lock and cached target entry, and re-enables new file operations.",
+      "negativeInvariant": "Disabled prior to inspection or during storage errors; if another window modified the journal revision meanwhile, CAS prevents silent overwrite.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "mutation.review() acquires the exclusive journal lock and performs a CAS journal.write(phase='reviewed') checked against this.reviewRevision.",
+        "roundTripSequence": {
+          "healthy": "After inspecting an uncertain receipt, clicking review writes phase='reviewed' and unlocks SourceManage.",
+          "transientFault": "journal.write transiently fails during review, setting storageError and surfacing the readReceipt retry button while releasing localBusy=false.",
+          "recovered": "Once browser storage recovers, reloading via readReceipt and inspecting/reviewing writes phase='reviewed', clears uncertain, and unlocks new file operations."
+        },
+        "recoverabilityInvariant": "A transient journal write failure during manual review never drops uncertain protection or permanently deadlocks localBusy; recovery through readReceipt + inspect + review unlocks cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::BoundSourceTools::button::onClick@0": {
+      "guard": "Source workspace context failed to resolve (context is undefined and error is non-null).",
+      "trigger": "User clicks the 'Refresh' retry button rendered in the fallback action bar.",
+      "postcondition": "Increments the resolve revision counter to re-invoke actions.client.resolve(sessionId) and mounts full file tools upon success.",
+      "negativeInvariant": "Disabled while initial resolution is still loading (!error); aborted resolutions from a previous session never overwrite the active session's context.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Fallback 'Refresh' button increments `revision` to re-execute actions.client.resolve(props.sessionId, signal) after a failed resolution.",
+        "roundTripSequence": {
+          "healthy": "Initial actions.client.resolve succeeds and mounts the full file tools action bar.",
+          "transientFault": "When resolving a workspace fails transiently with 503/network error, context remains undefined, an error alert renders, and 'Refresh' becomes enabled.",
+          "recovered": "After the backend recovers, clicking 'Refresh' increments revision, clears the error alert, resolves SourceFileContext, and mounts the full edit/tools toolbar."
+        },
+        "recoverabilityInvariant": "Transient workspace resolution failures never permanently stick in fallback error state; clicking 'Refresh' cleanly re-resolves and restores full file tools.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::BoundSourceTools::button::onClick@1": {
+      "guard": "Source context resolved, target is a file (not directory), and session has sourceWorkspace/save permission with mutations registered.",
+      "trigger": "User clicks the inline edit ('✎') button in the document actions toolbar.",
+      "postcondition": "Opens SourceDialog directly in 'edit' mode and loads the file into SourceEdit.",
+      "negativeInvariant": "Not rendered for directories; disabled in read-only sessions so no SourceFileEdit draft can be opened for mutation.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Opening 'edit' mounts SourceEdit which invokes editor.load() (journal.read + documents.open RPC) on mount.",
+        "roundTripSequence": {
+          "healthy": "Clicking '✎' opens SourceEdit, loads file text via documents.open, and displays the editable textarea.",
+          "transientFault": "documents.open transiently fails with 503 on initial open, displaying an error alert without rendering a corrupt textarea while resetting editor.busy=null.",
+          "recovered": "After backend recovers, closing and clicking '✎' again remounts SourceEdit, re-runs editor.load(), clears the error alert, and renders the editable file contents."
+        },
+        "recoverabilityInvariant": "A transient 503 during initial editor load never poisons the cached SourceFileEdit instance in SourceActions.edits; reopening via '✎' loads cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::BoundSourceTools::button::onClick@2": {
+      "guard": "Source workspace context has resolved for an HHPI source session.",
+      "trigger": "User clicks the 'File tools' ('⋯') button.",
+      "postcondition": "Opens SourceDialog in 'search' mode when mounted on a directory slot, or 'manage' mode when mounted on a file document slot.",
+      "negativeInvariant": "Remains available even in read-only sessions for read-only search/git inspection while keeping all mutation controls disabled.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Clicking 'File tools' mounts SourceDialog in 'search' or 'manage' mode, triggering documents.search or mutation.load()/documents.inspect RPCs and displaying dialog-level error state.",
+        "roundTripSequence": {
+          "healthy": "Clicking '⋯' opens SourceDialog cleanly with no alert and loads search or manage panel.",
+          "transientFault": "A transient sidebarRight mismatch sets dialog-level 'sourceChanged' error, or initial search/storage load fails transiently before closing the dialog.",
+          "recovered": "Once recovered, closing and reopening via '⋯' renders a clean SourceDialog with zero stale 'sourceChanged' alert and fresh panel data."
+        },
+        "recoverabilityInvariant": "Reopening SourceDialog via 'File tools' after transient errors always starts with clean dialog error state and live backend/storage reads.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::BoundSourceTools::button::onClick@3": {
+      "guard": "Source context resolved and the source's durable mutation controller is uncertain, busy, or has a storageError.",
+      "trigger": "User clicks the 'Resume file operation' (recover) button in the toolbar.",
+      "postcondition": "Opens SourceDialog directly in 'manage' mode so the user can inspect, resume, cancel, or review the unfinished operation receipt.",
+      "negativeInvariant": "Hidden when no unfinished or errored mutation exists; opening recovery never re-executes the unfinished operation automatically.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Rendered specifically when mutation.getSnapshot() reports uncertain, storageError, or busy, providing direct re-entry to SourceManage recovery controls.",
+        "roundTripSequence": {
+          "healthy": "With no unfinished operations, the 'Resume file operation' button is absent from the toolbar.",
+          "transientFault": "A transient 503 during a file mutation/upload or journal storage failure leaves an uncertain/errored receipt even after closing SourceDialog, exposing the 'Resume file operation' toolbar button.",
+          "recovered": "Clicking 'Resume file operation' reopens 'manage' mode; completing inspect+review, resumeUpload, or readReceipt clears the fault and hides the recovery button again."
+        },
+        "recoverabilityInvariant": "An interrupted mutation or storage error always exposes 'Resume file operation' until resolved, and resolving it cleanly removes the recovery indicator.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::BoundSourceTools::button::onClick@4": {
+      "guard": "SourceDialog is open, no work is pending, and for the 'edit' tab the session is editable on a file target.",
+      "trigger": "User clicks one of the navigation tabs ('search', 'git', 'manage', or 'edit') inside SourceDialog.",
+      "postcondition": "Switches the active dialog panel to the chosen mode and marks its tab aria-pressed='true'.",
+      "negativeInvariant": "All mode tabs are disabled while actions.pending is true, and the 'edit' tab is disabled when !editable (and omitted on directory targets).",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Navigation tabs are locked by disabled={actions.pending || ...} during async save/mutation/upload work and clear dialog-level error when switching panels.",
+        "roundTripSequence": {
+          "healthy": "When idle, clicking navigation tabs switches cleanly among search, git, manage, and edit panels.",
+          "transientFault": "During an in-flight save or mutation that hits a transient 503, tabs lock while pending and then unlock on failure; a transient 'sourceChanged' error may also be present.",
+          "recovered": "Once the failed RPC settles, actions.pending resets to false, tabs re-enable, and switching tabs clears stale dialog errors and remounts the target panel cleanly."
+        },
+        "recoverabilityInvariant": "Transient save, mutation, or upload failures release actions.pending so dialog navigation tabs never remain permanently disabled or carry stale dialog errors.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/source-file-actions.tsx::BoundSourceTools::button::onClick@5": {
+      "guard": "SourceDialog is open and actions.pending is false.",
+      "trigger": "User clicks the footer 'Close' button.",
+      "postcondition": "Closes SourceDialog by clearing mode while retaining any dirty SourceFileEdit draft and durable mutation state.",
+      "negativeInvariant": "Disabled while actions.pending is true so an in-flight save, mutation, or upload cannot be dismissed prematurely.",
+      "testFile": "tests/experience/utg-web-shard-2-files-search.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Footer 'Close' button is gated by disabled={actions.pending} and invokes close(), which clears dialog-level error and dismisses SourceDialog.",
+        "roundTripSequence": {
+          "healthy": "When actions.pending is false, clicking footer 'Close' dismisses SourceDialog cleanly.",
+          "transientFault": "An in-flight save, mutation, or upload locks footer 'Close' via actions.pending=true and then fails transiently with 503.",
+          "recovered": "After the failure settles, actions.pending resets to false, footer 'Close' re-enables, clears any dialog error, and closes SourceDialog cleanly."
+        },
+        "recoverabilityInvariant": "Transient save, mutation, or upload failures always release actions.pending so footer 'Close' unlocks and dismisses the modal without stale error state.",
+        "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    }
+  }
+}

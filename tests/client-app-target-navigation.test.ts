@@ -98,7 +98,7 @@ for (const mutation of ['closed', 'other-source'] as const) test(`a late native 
     const pending = Promise.withResolvers<Awaited<ReturnType<SourceNavigationApi['locatePosition']>>>(), f = paneFixture(() => pending.promise)
     const opening = f.open(target, 'settled', new AbortController().signal, f.destination), rejected = assert.rejects(opening, /original conversation pane changed/)
     if (mutation === 'closed') f.store.closePane('origin')
-    else { f.store.focus('origin'); f.store.openSession('a-different-source-thread') }
+    else { f.store.focus('origin'); f.store.openSession('a-different-source-thread', undefined, 'replace') }
     f.store.focus('search'); pending.resolve({ ok: true, value: { epoch: 'exact-epoch', seq: 577 } }); await rejected
     assert.deepEqual(f.opened, []); assert.equal(f.pane('search').resource.kind, 'view')
 })

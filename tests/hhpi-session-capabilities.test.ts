@@ -270,3 +270,21 @@ test('a closed running pane yields its metadata to the next catalog', async t =>
   f.advertise([idle]); await f.sessions.refresh()
   assert.deepEqual(f.row(), idle)
 })
+
+test('a transient catalog narrowing to send:false recovers when a subsequent catalog restores send:true', async t => {
+  const initial = metadata('thread', true), f = await fixture(t, initial)
+  const current = { ...initial, title: 'Active native owner', capabilities: { ...initial.capabilities, send: true } }
+  await f.accept(current)
+  assert.equal(f.face.metadata.getSnapshot().capabilities.send, true)
+
+  // Transient restart advertises send: false
+  const outage = { ...current, capabilities: { ...current.capabilities, send: false, steer: false, cancel: false } }
+  f.advertise([outage, f.peer]); await f.sessions.refresh()
+  assert.equal(f.face.metadata.getSnapshot().capabilities.send, false)
+
+  // Backend recovers and subsequent catalog restores send: true
+  const recovered = { ...current, capabilities: { ...current.capabilities, send: true, steer: true, cancel: true } }
+  f.advertise([recovered, f.peer]); await f.sessions.refresh()
+  assert.equal(f.face.metadata.getSnapshot().capabilities.send, true, 'transient outage catalog must not permanently latch send:false')
+  assert.equal(f.row().capabilities.send, true)
+})

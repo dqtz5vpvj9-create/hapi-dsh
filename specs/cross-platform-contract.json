@@ -1,0 +1,669 @@
+{
+  "version": 1,
+  "description": "Shared cross-platform (POSIX/Windows), protocol echo reconciliation, and durable state migration contract consumed identically by hapi-dsh (TypeScript/Vitest), dsh-Go (Dart/Flutter), and cross-platform-contract-gate.mjs.",
+  "pathAndUriVectors": [
+    {
+      "id": "win.file_uri.cross_drive_apk",
+      "hostOs": "win32",
+      "input": "file:///D:/lixinrui_Temp/MyPowerTools-0.2.22-arm64-slim.apk",
+      "cwd": "C:\\Users\\lixinrui\\Documents\\Codex\\2026-10-29\\new-chat",
+      "expectedNormalizedSlash": "D:/lixinrui_Temp/MyPowerTools-0.2.22-arm64-slim.apk",
+      "forbidLeadingSlashBeforeDrive": true,
+      "applyTo": ["web", "go_deliverables", "go_artifacts", "go_hhpi_source_path"]
+    },
+    {
+      "id": "win.file_uri.lowercase_drive_fragment",
+      "hostOs": "win32",
+      "input": "file:///d:/work/Report%20Final.pdf#page=2",
+      "cwd": "C:\\Users\\lixinrui\\repo",
+      "expectedNormalizedSlash": "d:/work/Report Final.pdf",
+      "forbidLeadingSlashBeforeDrive": true,
+      "applyTo": ["web", "go_artifacts"]
+    },
+    {
+      "id": "win.file_uri.localhost_spaces",
+      "hostOs": "win32",
+      "input": "file://localhost/D:/lixinrui_Temp/my%20build.apk",
+      "cwd": "C:\\Users\\lixinrui\\repo",
+      "expectedNormalizedSlash": "D:/lixinrui_Temp/my build.apk",
+      "forbidLeadingSlashBeforeDrive": true,
+      "applyTo": ["web", "go_deliverables", "go_artifacts"]
+    },
+    {
+      "id": "win.file_uri.cjk_filename",
+      "hostOs": "win32",
+      "input": "file:///D:/%E6%B5%8B%E8%AF%95/%E6%8A%A5%E5%91%8A.docx",
+      "cwd": "C:\\Users\\lixinrui\\repo",
+      "expectedNormalizedSlash": "D:/测试/报告.docx",
+      "forbidLeadingSlashBeforeDrive": true,
+      "applyTo": ["web", "go_deliverables", "go_artifacts"]
+    },
+    {
+      "id": "win.leading_slash_drive_bare",
+      "hostOs": "win32",
+      "input": "/D:/lixinrui_Temp/MyPowerTools-0.2.22-arm64-slim.apk",
+      "cwd": "C:\\Users\\lixinrui\\repo",
+      "expectedNormalizedSlash": "D:/lixinrui_Temp/MyPowerTools-0.2.22-arm64-slim.apk",
+      "forbidLeadingSlashBeforeDrive": true,
+      "applyTo": ["go_deliverables", "go_artifacts", "go_hhpi_source_path"]
+    },
+    {
+      "id": "win.raw_drive.forward_slash_anchor",
+      "hostOs": "win32",
+      "input": "D:/lixinrui_Temp/MyPowerTools-0.2.22-arm64-slim.apk#L10-L20",
+      "cwd": "C:\\Users\\lixinrui\\repo",
+      "expectedNormalizedSlash": "D:/lixinrui_Temp/MyPowerTools-0.2.22-arm64-slim.apk",
+      "forbidLeadingSlashBeforeDrive": true,
+      "applyTo": ["web", "go_artifacts"]
+    },
+    {
+      "id": "win.raw_drive.backslash",
+      "hostOs": "win32",
+      "input": "C:\\Users\\lixinrui\\Documents\\out\\report.pdf",
+      "cwd": "C:\\Users\\lixinrui\\Documents",
+      "expectedNormalizedSlash": "C:/Users/lixinrui/Documents/out/report.pdf",
+      "forbidLeadingSlashBeforeDrive": true,
+      "applyTo": ["web", "go_deliverables", "go_artifacts", "go_hhpi_source_path"]
+    },
+    {
+      "id": "win.relative_against_backslash_cwd",
+      "hostOs": "win32",
+      "input": "out/build/app.apk",
+      "cwd": "C:\\Users\\lixinrui\\repo",
+      "expectedNormalizedSlash": "C:/Users/lixinrui/repo/out/build/app.apk",
+      "forbidLeadingSlashBeforeDrive": true,
+      "applyTo": ["web", "go_deliverables", "go_artifacts", "go_hhpi_source_path"]
+    },
+    {
+      "id": "win.relative_dotdot_against_backslash_cwd",
+      "hostOs": "win32",
+      "input": "../shared/notes.md",
+      "cwd": "C:\\Users\\lixinrui\\repo\\app",
+      "expectedNormalizedSlash": "C:/Users/lixinrui/repo/shared/notes.md",
+      "forbidLeadingSlashBeforeDrive": true,
+      "applyTo": ["web", "go_deliverables", "go_artifacts"]
+    },
+    {
+      "id": "win.unc_share_path",
+      "hostOs": "win32",
+      "input": "\\\\fileserver\\builds\\release\\app.apk",
+      "cwd": "C:\\Users\\lixinrui\\repo",
+      "expectedNormalizedSlash": "//fileserver/builds/release/app.apk",
+      "forbidLeadingSlashBeforeDrive": false,
+      "applyTo": ["web", "go_deliverables", "go_hhpi_source_path"]
+    },
+    {
+      "id": "posix.file_uri.percent_hash",
+      "hostOs": "posix",
+      "input": "file:///mnt/cache/src/report%23v1.docx",
+      "cwd": "/mnt/cache/src",
+      "expectedNormalizedSlash": "/mnt/cache/src/report#v1.docx",
+      "forbidLeadingSlashBeforeDrive": false,
+      "applyTo": ["web", "go_deliverables", "go_artifacts"]
+    },
+    {
+      "id": "posix.file_uri.localhost_spaces",
+      "hostOs": "posix",
+      "input": "file://localhost/mnt/cache/src/my%20file.pdf",
+      "cwd": "/mnt/cache/src",
+      "expectedNormalizedSlash": "/mnt/cache/src/my file.pdf",
+      "forbidLeadingSlashBeforeDrive": false,
+      "applyTo": ["web", "go_deliverables", "go_artifacts"]
+    },
+    {
+      "id": "posix.relative_dotdot",
+      "hostOs": "posix",
+      "input": "../out/result.pdf",
+      "cwd": "/mnt/cache/src/hapi-dsh",
+      "expectedNormalizedSlash": "/mnt/cache/src/out/result.pdf",
+      "forbidLeadingSlashBeforeDrive": false,
+      "applyTo": ["web", "go_deliverables", "go_artifacts"]
+    },
+    {
+      "id": "reject.https_url",
+      "hostOs": "any",
+      "input": "https://example.com/file.apk",
+      "cwd": "/mnt/cache/src",
+      "expectedNormalizedSlash": null,
+      "forbidLeadingSlashBeforeDrive": false,
+      "applyTo": ["web", "go_artifacts"]
+    },
+    {
+      "id": "reject.remote_file_host",
+      "hostOs": "any",
+      "input": "file://evil.example/D:/secret.txt",
+      "cwd": "C:\\Users\\lixinrui\\repo",
+      "expectedNormalizedSlash": null,
+      "forbidLeadingSlashBeforeDrive": false,
+      "applyTo": ["go_artifacts"]
+    },
+    {
+      "id": "reject.javascript_scheme",
+      "hostOs": "any",
+      "input": "javascript:alert(1)",
+      "cwd": "/mnt/cache/src",
+      "expectedNormalizedSlash": null,
+      "forbidLeadingSlashBeforeDrive": false,
+      "applyTo": ["web", "go_artifacts"]
+    }
+  ],
+  "echoReconciliationVectors": [
+    {
+      "id": "antigravity.goal_prefix_added",
+      "engine": "antigravity",
+      "sentText": "inspect every UI element",
+      "echoedText": "/goal inspect every UI element",
+      "expectedMatch": true
+    },
+    {
+      "id": "antigravity.goal_prefix_stripped",
+      "engine": "antigravity",
+      "sentText": "/goal inspect every UI element",
+      "echoedText": "inspect every UI element",
+      "expectedMatch": true
+    },
+    {
+      "id": "antigravity.text_with_remote_images",
+      "engine": "antigravity",
+      "sentText": "这啥呀",
+      "echoedText": "这啥呀\n<AGY_REMOTE_IMAGES>\nUser attached images.\n[\"/tmp/a.jpg\"]\n</AGY_REMOTE_IMAGES>",
+      "expectedMatch": true
+    },
+    {
+      "id": "antigravity.image_only_remote_images",
+      "engine": "antigravity",
+      "sentText": "",
+      "echoedText": "<AGY_REMOTE_IMAGES>\nUser attached images.\n[\"/tmp/b.jpg\"]\n</AGY_REMOTE_IMAGES>",
+      "expectedMatch": true
+    },
+    {
+      "id": "antigravity.crlf_and_outer_whitespace",
+      "engine": "antigravity",
+      "sentText": "line one\nline two",
+      "echoedText": "  line one\r\nline two  ",
+      "expectedMatch": true
+    },
+    {
+      "id": "antigravity.goal_and_remote_images_combined",
+      "engine": "antigravity",
+      "sentText": "对比这两张图",
+      "echoedText": "/goal 对比这两张图\n<AGY_REMOTE_IMAGES>\n[\"/tmp/1.jpg\",\"/tmp/2.jpg\"]\n</AGY_REMOTE_IMAGES>",
+      "expectedMatch": true
+    },
+    {
+      "id": "antigravity.unrelated_negative",
+      "engine": "antigravity",
+      "sentText": "hello world",
+      "echoedText": "different message",
+      "expectedMatch": false
+    },
+    {
+      "id": "claude.exact_text_match",
+      "engine": "claude",
+      "sentText": "summarize the diff in virtual-harness.ts",
+      "echoedText": "summarize the diff in virtual-harness.ts",
+      "expectedMatch": true
+    },
+    {
+      "id": "claude.crlf_and_outer_whitespace",
+      "engine": "claude",
+      "sentText": "step 1\nstep 2",
+      "echoedText": "  step 1\r\nstep 2  ",
+      "expectedMatch": true
+    },
+    {
+      "id": "claude.skill_command_echo",
+      "engine": "claude",
+      "sentText": "/lit-method-survey check paper claims",
+      "echoedText": "/lit-method-survey check paper claims",
+      "expectedMatch": true
+    },
+    {
+      "id": "claude.unrelated_negative",
+      "engine": "claude",
+      "sentText": "run unit tests",
+      "echoedText": "completely different turn",
+      "expectedMatch": false
+    },
+    {
+      "id": "hermes.exact_text_match",
+      "engine": "hermes",
+      "sentText": "inspect hermes session history",
+      "echoedText": "inspect hermes session history",
+      "expectedMatch": true
+    },
+    {
+      "id": "hermes.crlf_and_outer_whitespace",
+      "engine": "hermes",
+      "sentText": "first line\nsecond line",
+      "echoedText": "\tfirst line\r\nsecond line\r\n",
+      "expectedMatch": true
+    },
+    {
+      "id": "hermes.skill_command_echo",
+      "engine": "hermes",
+      "sentText": "/academic-research-suite verify citations",
+      "echoedText": "/academic-research-suite verify citations",
+      "expectedMatch": true
+    },
+    {
+      "id": "hermes.unrelated_negative",
+      "engine": "hermes",
+      "sentText": "check mcp tools",
+      "echoedText": "other prompt",
+      "expectedMatch": false
+    }
+  ],
+  "stateMigrationInvariants": [
+    {
+      "id": "update.feed_only_purges_foreign_origin_cache",
+      "surface": "dsh-Go/app/lib/state/update_state.dart",
+      "contract": "When feedOnly (!useGithubApi && feed != null), cached update_latest from another origin (e.g. dl.dshtui.com 1.3.0) is purged on load.",
+      "testSuite": "dsh-Go/app/test/update/update_state_test.dart"
+    },
+    {
+      "id": "update.manual_check_forces_live_fetch",
+      "surface": "dsh-Go/app/lib/ui/update/update_sheet.dart",
+      "contract": "Manual checkForUpdates always calls controller.check() unless a download/install or pending self-update result is active.",
+      "testSuite": "dsh-Go/app/test/update/update_state_test.dart"
+    },
+    {
+      "id": "update.same_version_name_shows_build_number",
+      "surface": "dsh-Go/app/lib/ui/update/update_tiles.dart",
+      "contract": "Update badge and UpdateSheet show 'name (build)' whenever latest.version.name == current.name && latest.version.build != null.",
+      "testSuite": "dsh-Go/app/test/update/update_state_test.dart"
+    },
+    {
+      "id": "chat.failed_submission_always_dismissable",
+      "surface": "dsh-Go/app/lib/ui/chat/chat_list.dart",
+      "contract": "Every failed pending prompt exposes dsh.go.queue.dismiss_failed calling ChatController.dismissFailed so no failed bubble stays trapped.",
+      "testSuite": "dsh-Go/app/test/chat/hhpi_send_test.dart"
+    },
+    {
+      "id": "chat.delayed_echo_reconciles_failed_prompt",
+      "surface": "dsh-Go/app/lib/state/chat_state.dart",
+      "contract": "On non-atomic sources (HHPI), a delayed matching human UserMessageEvent reconciles and removes prematurely failed pending prompts.",
+      "testSuite": "dsh-Go/app/test/chat/hhpi_send_test.dart"
+    },
+    {
+      "id": "cache.tail_preview_replaced_before_live_sync",
+      "surface": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart",
+      "contract": "Cold-start disk tail cache hydration sets _fromCache=true, suppresses hasMore/historyBefore during preview, and resets history on the first live hhpi/read so ChatTranscript receives isResync=false with zero stale-cache/live-tail gap gluing.",
+      "testSuite": "dsh-Go/packages/dsh_client/test/cross_platform_contract_test.dart"
+    },
+    {
+      "id": "cache.catalog_hydration_forces_full_live_refresh_and_prunes",
+      "surface": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart",
+      "contract": "Cold-start disk catalog hydration never sends hhpi/catalogDelta against unverified disk revisions; first live refresh runs full hhpi/catalog, prunes removed hosts/sessions, and clears stale running indicators.",
+      "testSuite": "dsh-Go/packages/dsh_client/test/cross_platform_contract_test.dart"
+    },
+    {
+      "id": "stream.hhpi_order_and_eventual_consistency_model",
+      "surface": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart",
+      "contract": "Across arbitrary interleaved appends, duplicate frames, multi-page disconnects, stale disk cache restarts, epoch rotations, transient errors, and backward pagination, ChatTranscript maintains a contiguous no-hole body slice in strict seq order and converges to canonical server truth.",
+      "testSuite": "dsh-Go/packages/dsh_client/test/stream_consistency_model_test.dart"
+    },
+    {
+      "id": "stream.antigravity_live_gate_ownership_model",
+      "surface": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity-process.ts",
+      "contract": "Across arbitrary interleaved prompt starts, cancel+immediate-replacement races, session/load replays, and completions across concurrent sessions, AntigravityAcpClient preserves 100% live thinking/tool-call delivery in strict order and cleans up idle gates.",
+      "testSuite": "ds-harness-remote/packages/plugin/tests/stream-consistency-model.test.ts"
+    }
+  ],
+  "historySyncAndCacheVectors": [
+    {
+      "id": "cache.stale_tail_same_epoch_replaced_no_gap",
+      "kind": "tail_cache_replace",
+      "cachedEpoch": "e1",
+      "cachedSeqs": [2362, 2462],
+      "liveEpoch": "e1",
+      "liveSeqs": [4337, 4436],
+      "expectedPreviewHasMore": false,
+      "expectedLiveIsResync": false,
+      "expectedLiveHasMore": true,
+      "expectedLiveSeqs": [4337, 4436],
+      "expectedNextHistoryBefore": 4337
+    },
+    {
+      "id": "cache.stale_tail_different_epoch_replaced",
+      "kind": "tail_cache_replace",
+      "cachedEpoch": "e1",
+      "cachedSeqs": [100, 120],
+      "liveEpoch": "e2",
+      "liveSeqs": [500, 520],
+      "expectedPreviewHasMore": false,
+      "expectedLiveIsResync": false,
+      "expectedLiveHasMore": true,
+      "expectedLiveSeqs": [500, 520],
+      "expectedNextHistoryBefore": 500
+    },
+    {
+      "id": "cache.preview_suppresses_stale_history_pagination",
+      "kind": "tail_cache_preview_guard",
+      "cachedEpoch": "e1",
+      "cachedSeqs": [2362, 2462],
+      "expectedPreviewHasMore": false,
+      "expectedHistoryCallsDuringPreview": 0
+    },
+    {
+      "id": "reconnect.same_epoch_large_gap_filled_contiguously",
+      "kind": "live_reconnect_gap_fill",
+      "epoch": "e1",
+      "initialSeqs": [2460, 2462],
+      "gapPages": [[2960, 2962], [3960, 3962], [4335, 4336]],
+      "reconnectTailSeqs": [4337, 4436],
+      "expectedFinalSeqs": [2460, 2462, 2960, 2962, 3960, 3962, 4335, 4336, 4337, 4436]
+    },
+    {
+      "id": "catalog.disk_cache_replaced_by_live_full_refresh",
+      "kind": "catalog_disk_cache_replace",
+      "cachedSessions": [
+        { "id": "s-stale-deleted", "title": "Deleted while offline", "status": "running", "updatedAt": 1000 },
+        { "id": "s-keep", "title": "Old title", "status": "running", "updatedAt": 2000 }
+      ],
+      "liveSessions": [
+        { "id": "s-keep", "title": "New Opus UI title", "status": "idle", "updatedAt": 5000 },
+        { "id": "s-new", "title": "Created on desktop", "status": "idle", "updatedAt": 6000 }
+      ],
+      "expectedLiveSessionIds": ["s-new", "s-keep"],
+      "expectedKeepStatusRunning": false,
+      "expectedDeltaCallsOnFirstRefresh": 0
+    }
+  ],
+  "nativeQuestionPresentationVectors": [
+    {
+      "id": "codex.old_turns_backlogged_hidden",
+      "description": "Historical request_user_input_async items from older turns (like 毕业论文-绪论) are completely hidden when the latest turn has moved on.",
+      "nativeId": "thread-1",
+      "activeTurnId": null,
+      "entries": [
+        { "seq": 100, "type": "user/message", "id": "codex:thread-1:turn-3:u-3", "sourceKind": "user" },
+        { "seq": 101, "type": "assistant/message", "id": "codex:thread-1:turn-3:msg-3" }
+      ],
+      "pendingRequests": [
+        { "id": "[\"request_user_input_async\",\"call-old-1\",0]", "method": "request_user_input_async", "turnId": "turn-1", "itemId": "call-old-1", "params": { "index": 0, "revision": 10, "question": { "title": "Old Q1?" } } },
+        { "id": "[\"request_user_input_async\",\"call-old-2\",0]", "method": "request_user_input_async", "turnId": "turn-2", "itemId": "call-old-2", "params": { "index": 0, "revision": 20, "question": { "title": "Old Q2?" } } }
+      ],
+      "expectedVisibleRequestIds": []
+    },
+    {
+      "id": "codex.latest_turn_latest_item_first_index_only",
+      "description": "When the latest turn has multiple items and sub-questions with no newer user message, only the latest item's lowest-index question surfaces.",
+      "nativeId": "thread-1",
+      "activeTurnId": null,
+      "entries": [
+        { "seq": 100, "type": "user/message", "id": "codex:thread-1:turn-3:u-3", "sourceKind": "user" },
+        { "seq": 101, "type": "assistant/message", "id": "codex:thread-1:turn-3:call-early" },
+        { "seq": 102, "type": "assistant/message", "id": "codex:thread-1:turn-3:call-latest" }
+      ],
+      "pendingRequests": [
+        { "id": "[\"request_user_input_async\",\"call-early\",0]", "method": "request_user_input_async", "turnId": "turn-3", "itemId": "call-early", "params": { "index": 0, "revision": 30, "question": { "title": "Earlier item?" } } },
+        { "id": "[\"request_user_input_async\",\"call-latest\",1]", "method": "request_user_input_async", "turnId": "turn-3", "itemId": "call-latest", "params": { "index": 1, "revision": 31, "question": { "title": "Second sub?" } } },
+        { "id": "[\"request_user_input_async\",\"call-latest\",0]", "method": "request_user_input_async", "turnId": "turn-3", "itemId": "call-latest", "params": { "index": 0, "revision": 31, "question": { "title": "First sub?" } } }
+      ],
+      "expectedVisibleRequestIds": ["[\"request_user_input_async\",\"call-latest\",0]"]
+    },
+    {
+      "id": "codex.superseded_by_later_user_message_in_same_turn",
+      "description": "A later ordinary user message after the question's assistant item suppresses the async question card.",
+      "nativeId": "thread-1",
+      "activeTurnId": "turn-3",
+      "entries": [
+        { "seq": 100, "type": "user/message", "id": "codex:thread-1:turn-3:u-1", "sourceKind": "user" },
+        { "seq": 101, "type": "assistant/message", "id": "codex:thread-1:turn-3:call-q" },
+        { "seq": 102, "type": "user/message", "id": "codex:thread-1:turn-3:u-2", "sourceKind": "user" }
+      ],
+      "pendingRequests": [
+        { "id": "[\"request_user_input_async\",\"call-q\",0]", "method": "request_user_input_async", "turnId": "turn-3", "itemId": "call-q", "params": { "index": 0, "revision": 40, "question": { "title": "Superseded?" } } }
+      ],
+      "expectedVisibleRequestIds": []
+    },
+    {
+      "id": "codex.user_question_reply_does_not_suppress_remaining_subquestion",
+      "description": "A user-question-reply message does not count as an ordinary superseding user message, so the next sub-question in the batch stays visible.",
+      "nativeId": "thread-1",
+      "activeTurnId": null,
+      "entries": [
+        { "seq": 100, "type": "user/message", "id": "codex:thread-1:turn-3:u-1", "sourceKind": "user" },
+        { "seq": 101, "type": "assistant/message", "id": "codex:thread-1:turn-3:call-batch" },
+        { "seq": 102, "type": "user/message", "id": "codex:thread-1:turn-3:u-reply", "sourceKind": "user-question-reply" }
+      ],
+      "pendingRequests": [
+        { "id": "[\"request_user_input_async\",\"call-batch\",1]", "method": "request_user_input_async", "turnId": "turn-3", "itemId": "call-batch", "params": { "index": 1, "revision": 50, "question": { "title": "Next sub-question?" } } }
+      ],
+      "expectedVisibleRequestIds": ["[\"request_user_input_async\",\"call-batch\",1]"]
+    },
+    {
+      "id": "codex.idle_catalog_without_tail_hides_historical_async",
+      "description": "An idle session with no activeTurnId and no loaded tail must not promote historical async questions to sidebar/attention badges.",
+      "nativeId": "thread-1",
+      "activeTurnId": null,
+      "entries": [],
+      "pendingRequests": [
+        { "id": "[\"request_user_input_async\",\"call-old\",0]", "method": "request_user_input_async", "turnId": "turn-1", "itemId": "call-old", "params": { "index": 0, "revision": 10, "question": { "title": "Historical?" } } }
+      ],
+      "expectedVisibleRequestIds": []
+    }
+  ],
+  "acpInteractionPresentationVectors": [
+    {
+      "id": "antigravity.blocking_mcp_elicitation_visible_on_web_and_flutter",
+      "engine": "antigravity",
+      "description": "Blocking MCP elicitation/create mapped to mcpServer/elicitation/request must surface identically as an interactive form on both Web and Flutter (never silently filtered out by Flutter _visiblePendingRequests).",
+      "nativeId": "agy-session-1",
+      "activeTurnId": "agy-session-1",
+      "pendingRequests": [
+        {
+          "id": "acp-elicit-1",
+          "method": "mcpServer/elicitation/request",
+          "params": {
+            "serverName": "github-mcp",
+            "message": "Provide target branch and reviewer handle",
+            "requestedSchema": {
+              "type": "object",
+              "properties": {
+                "branch": { "type": "string" },
+                "reviewer": { "type": "string" }
+              },
+              "required": ["branch"]
+            }
+          }
+        }
+      ],
+      "expectedWebVisibleRequestIds": ["acp-elicit-1"],
+      "expectedFlutterVisibleRequestIds": ["acp-elicit-1"]
+    },
+    {
+      "id": "antigravity.blocking_user_input_question_visible",
+      "engine": "antigravity",
+      "description": "Blocking ACP item/tool/requestUserInput stays visible on both Web and Flutter while active.",
+      "nativeId": "agy-session-2",
+      "activeTurnId": "agy-session-2",
+      "pendingRequests": [
+        {
+          "id": "acp-q-1",
+          "method": "item/tool/requestUserInput",
+          "params": {
+            "questions": [
+              {
+                "id": "q1",
+                "header": "Target",
+                "question": "Which build variant should run?",
+                "options": [{ "label": "debug" }, { "label": "release" }]
+              }
+            ]
+          }
+        }
+      ],
+      "expectedWebVisibleRequestIds": ["acp-q-1"],
+      "expectedFlutterVisibleRequestIds": ["acp-q-1"]
+    },
+    {
+      "id": "claude.interactive_permission_request_visible",
+      "engine": "claude",
+      "description": "Interactive Claude ACP session/request_permission approval must remain visible and actionable on both Web and Flutter (and keep handle on failed reply for retry).",
+      "nativeId": "claude-session-1",
+      "activeTurnId": "claude-session-1",
+      "pendingRequests": [
+        {
+          "id": "claude-perm-1",
+          "method": "session/request_permission",
+          "params": {
+            "toolCall": { "toolCallId": "tc-1", "title": "Run shell command", "kind": "execute" },
+            "options": [
+              { "optionId": "allow_once", "name": "Allow once", "kind": "allow_once" },
+              { "optionId": "reject_once", "name": "Reject", "kind": "reject_once" }
+            ]
+          }
+        }
+      ],
+      "expectedWebVisibleRequestIds": ["claude-perm-1"],
+      "expectedFlutterVisibleRequestIds": ["claude-perm-1"]
+    },
+    {
+      "id": "hermes.blocking_mcp_elicitation_and_permission_coexist",
+      "engine": "hermes",
+      "description": "On Hermes ACP, both mcpServer/elicitation/request and session/request_permission surface concurrently without dropping either blocking handle.",
+      "nativeId": "hermes-session-1",
+      "activeTurnId": "hermes-session-1",
+      "pendingRequests": [
+        {
+          "id": "hermes-elicit-1",
+          "method": "mcpServer/elicitation/request",
+          "params": {
+            "serverName": "docs-mcp",
+            "message": "Enter document token",
+            "requestedSchema": { "type": "object", "properties": { "token": { "type": "string" } } }
+          }
+        },
+        {
+          "id": "hermes-perm-1",
+          "method": "session/request_permission",
+          "params": {
+            "toolCall": { "toolCallId": "tc-2", "title": "Write file", "kind": "edit" },
+            "options": [{ "optionId": "allow_once", "name": "Allow once", "kind": "allow_once" }]
+          }
+        }
+      ],
+      "expectedWebVisibleRequestIds": ["hermes-elicit-1", "hermes-perm-1"],
+      "expectedFlutterVisibleRequestIds": ["hermes-elicit-1", "hermes-perm-1"]
+    }
+  ],
+  "skillAndReferenceRoundTripVectors": [
+    {
+      "id": "acp.skill_chip_plus_text_roundtrip",
+      "kind": "skill_to_prompt_text",
+      "engine": "antigravity",
+      "input": [
+        { "type": "skill", "name": "lit-method-survey", "path": "/home/chris/.agents/skills/lit-method-survey/SKILL.md" },
+        { "type": "text", "text": "check methodology", "text_elements": [] }
+      ],
+      "expectedPromptText": "/lit-method-survey check methodology",
+      "expectedEchoContains": "/lit-method-survey"
+    },
+    {
+      "id": "acp.text_then_skill_chip_preserves_space",
+      "kind": "skill_to_prompt_text",
+      "engine": "claude",
+      "input": [
+        { "type": "text", "text": "Please run", "text_elements": [] },
+        { "type": "skill", "name": "academic-research-suite", "path": "/home/chris/.agents/skills/academic-research-suite/SKILL.md" },
+        { "type": "text", "text": "on section 3", "text_elements": [] }
+      ],
+      "expectedPromptText": "Please run /academic-research-suite on section 3",
+      "expectedEchoContains": "/academic-research-suite"
+    },
+    {
+      "id": "acp.plugin_flat_and_nested_catalog_parity",
+      "kind": "plugin_catalog_normalize",
+      "engine": "antigravity",
+      "producerPayload": {
+        "marketplaces": [
+          {
+            "name": "codex-mkt",
+            "plugins": [
+              { "name": "mail", "installed": true, "enabled": true, "availability": "AVAILABLE", "interface": { "displayName": "Mail" } }
+            ]
+          }
+        ],
+        "data": [
+          { "id": "fast-io", "name": "fast-io", "enabled": true, "installed": true, "scope": "global", "path": "/home/chris/.gemini/config/plugins/fast-io" }
+        ],
+        "nextCursor": null
+      },
+      "expectedPluginNames": ["mail", "fast-io"]
+    },
+    {
+      "id": "acp.skill_plus_uploaded_file_receipt_submission",
+      "kind": "skill_with_upload_receipt",
+      "engine": "antigravity",
+      "inputParts": [
+        { "type": "reference", "source": "hhpi:codex:skill", "ref": "/home/chris/.agents/skills/lit-method-survey/SKILL.md", "label": "lit-method-survey" },
+        { "type": "text", "text": "inspect attached pdf" },
+        { "type": "file", "receiptId": "00000000-0000-4000-8000-000000000042" }
+      ],
+      "expectedResolvedUploadType": "localImage_or_file",
+      "expectedAdmitted": true
+    }
+  ],
+  "crossClientSyncVectors": [
+    {
+      "id": "sync.web_to_flutter.skill_and_attachment_visible",
+      "direction": "web_to_flutter",
+      "engine": "antigravity",
+      "originClient": "web",
+      "observerClient": "flutter",
+      "operation": "submitRemoteStructuredInput(skill + text + uploaded file)",
+      "payload": {
+        "skillName": "lit-method-survey",
+        "text": "compare baselines",
+        "hasUploadReceipt": true
+      },
+      "expectedConvergence": {
+        "originQueueDrained": true,
+        "observerSeesUserMessageContaining": "/lit-method-survey compare baselines",
+        "observerNoSpuriousFailedBubble": true
+      }
+    },
+    {
+      "id": "sync.flutter_to_web.queue_edit_and_steer_visible",
+      "direction": "flutter_to_web",
+      "engine": "antigravity",
+      "originClient": "flutter",
+      "observerClient": "web",
+      "operation": "session/updateQueue(edit -> steer)",
+      "payload": {
+        "queuedSubmissionId": "q-sync-1",
+        "originalText": "draft v1",
+        "editedText": "/lit-method-survey draft v2"
+      },
+      "expectedConvergence": {
+        "webQueueDockReflectsEditedText": "/lit-method-survey draft v2",
+        "webPreservesStructuredReference": true,
+        "bothClientsConvergeToZeroQueueAfterSteerDrain": true
+      }
+    },
+    {
+      "id": "sync.web_to_flutter.goal_clear_persists_across_reload",
+      "direction": "web_to_flutter",
+      "engine": "antigravity",
+      "originClient": "web",
+      "observerClient": "flutter",
+      "operation": "thread/goal/clear(expectedRevision)",
+      "payload": {
+        "expectedRevision": 2,
+        "transcriptContainsHistoricalSlashGoal": true
+      },
+      "expectedConvergence": {
+        "goalNullOnWeb": true,
+        "goalNullOnFlutterAfterTranscriptReload": true,
+        "staleRevisionClearRejectedWithConflict": true
+      }
+    }
+  ],
+  "liveWindowsRoundTrip": {
+    "description": "Verifies against the online Windows native source that a file:// URI resolved via the contract succeeds on sourceWorkspace/stat while the unstripped /<drive>:/ form fails with workspace-file/not-found.",
+    "machineIdPrefix": "eb3551ef",
+    "probeRelativePaths": ["README.md", "package.json", ".gitignore"]
+  }
+}

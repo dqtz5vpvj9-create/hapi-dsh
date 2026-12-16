@@ -16,10 +16,6 @@ import { context, input, pane, slots } from './fixtures.tsx'
 vi.mock('../../src/client/composer-enter/index.tsx', () => ({ installComposerEnter: () => () => {} }))
 vi.mock('../../src/client/composer-autosave-seat.tsx', () => ({ installComposerAutosave: () => () => {} }))
 vi.mock('../../src/client/composer-attachment-recovery.tsx', () => ({ installComposerAttachmentRecovery: () => () => {} }))
-vi.mock('../../src/client/draft-handoff-receiver.tsx', async importOriginal => ({
-    ...await importOriginal<typeof import('../../src/client/draft-handoff-receiver.tsx')>(), installDraftHandoffReceiver: () => () => {},
-}))
-
 class Transfers implements ShareTransfers {
     record: ShareRecord | null = null
     async put(payload: SharePayload) { this.record = { ...payload, id: 'share' }; return 'share' }
@@ -48,8 +44,7 @@ function fixture(fallback = false) {
     const bridge = { addFiles: vi.fn(async () => prepare ? await prepare : () => {}) } as unknown as SourceComposerBridge
     const ctx = context({ slots: registered.registry, get: () => undefined,
         inject(_names: unknown, apply: (owner: unknown) => () => void) { const stop = apply(ctx); return { dispose: async () => stop() } },
-        hapiWorkspaceUi: { shareInbox: inbox, application: { getSnapshot: () => ({ scope: 'account' }), subscribe: () => () => {} },
-            handoffs: { subscribe: () => () => {}, blocksSource: () => false } },
+        hapiWorkspaceUi: { shareInbox: inbox, application: { getSnapshot: () => ({ scope: 'account' }), subscribe: () => () => {} } },
         sessions: { binding: () => catalog.binding }, conversation: { input: { for: (value: unknown) => value }, blocks: { storeFor: () => ({ getSnapshot: () => undefined, subscribe: () => () => {} }) } },
         locale: { getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {} },
     })

@@ -3,6 +3,11 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { NativeSourceSearch, nativeThreadSummary, type NativeHistoryTarget, type NativeSourceQueryApi } from '../src/client/sidebar-search-query.ts'
 import { NativeThreadHistory } from '../src/client/remote-native-history-state.ts'
+import { createAppTargetNavigation } from '../src/client/app-target-navigation.ts'
+import { sourceRoute } from '../src/shared/source-capability.ts'
+import type { WorkspaceHost } from '../src/client/controller.ts'
+import type { PaneNode, WorkspaceState } from '../src/client/model.ts'
+import type { PaneReadingTarget } from '../src/client/reading-intent.ts'
 import type { CodexCall } from '../src/remote/codex-access.ts'
 const route = { hostId: 'host-a', machineId: 'machine-a', sourceId: 'codex-a', engine: 'codex' }
 const thread = (id: string, parentThreadId: string | null = null) => ({ id, name: 'Same title', preview: '', cwd: '/source/project', createdAt: 1, updatedAt: 2, status: { type: 'notLoaded' }, parentThreadId })
@@ -144,7 +149,7 @@ test('current conversation search reads metadata only and retains exact native o
     assert.equal(controller.getSnapshot().scope, 'conversation')
     assert.deepEqual(f.calls.map(x => [x.method, x.params]), [
       ['thread/read', { threadId: 'current', includeTurns: false }],
-      ['thread/searchOccurrences', { threadId: 'current', searchTerm: 'known', cursor: null, limit: 50 }],
+      ['thread/searchOccurrences', { threadId: 'current', searchTerm: 'known', query: 'known', cursor: null, limit: 50 }],
     ])
     await controller.nextOccurrences()
     assert.equal(f.calls.at(-1)!.params!.cursor, 'original-search-cursor')
@@ -222,4 +227,137 @@ test('a sparse scan yields a continuation even before the first match', async ()
     await search.next()
     assert.equal(search.getSnapshot().rows[0]?.nativeId, 'found')
   } finally { search.dispose() }
+})
+
+test('ACP thread/search and thread/searchOccurrences send query alongside searchTerm and synthesize occurrence IDs and highlight ranges', async () => {
+  const acpRoute = { hostId: 'host-a', machineId: 'machine-a', sourceId: 'agy-a', engine: 'antigravity' }
+  const f = fixture(request => {
+    const p = request.params!
+    if (request.method === 'thread/search') {
+      assert.equal(p.query, 'Needle')
+      assert.equal(p.searchTerm, 'Needle')
+      return { data: [{ thread: thread('acp-session-1'), snippet: 'Found needle inside ACP transcript' }], nextCursor: null }
+    }
+    if (request.method === 'thread/searchOccurrences') {
+      assert.equal(p.query, 'Needle')
+      assert.equal(p.searchTerm, 'Needle')
+      return { data: [{ seq: 42, type: 'assistant/message', turn: 3, snippet: 'Found Needle inside ACP transcript' }], nextCursor: null }
+    }
+    if (request.method === 'thread/read') return { thread: thread(String(p.threadId)) }
+    throw new Error('Unexpected read')
+  })
+  const controller = new NativeSourceSearch(acpRoute, f.api, f.current)
+  try {
+    await controller.search('Needle')
+    assert.equal(controller.getSnapshot().rows.length, 1)
+    const row = controller.getSnapshot().rows[0]!
+    await controller.select(row)
+    const occ = controller.getSnapshot().occurrences[0]!
+    assert.deepEqual(occ, {
+      turnId: 'turn:3',
+      itemId: 'seq:42',
+      turnCursor: 'seq:42',
+      snippet: 'Found Needle inside ACP transcript',
+      start: 6,
+      end: 12,
+    })
+  } finally { controller.dispose() }
+})
+
+test('ACP search occurrence opening routes through createAppTargetNavigation and host.locateSourcePosition cleanly', async () => {
+  const acpRoute = { hostId: 'host-a', machineId: 'machine-a', sourceId: 'agy-a', engine: 'antigravity' }
+  const f = fixture(request => {
+    const p = request.params!
+    if (request.method === 'thread/search') {
+      return {
+        data: [{
+          thread: thread('acp-session-open'),
+          threadId: 'acp-session-open',
+          id: 'acp-session-open:42',
+          turnId: 'turn:3',
+          messageId: 'acp-session-open:3:1',
+          seq: 42,
+          type: 'assistant/message',
+          turn: 3,
+          snippet: 'Found Needle inside ACP transcript',
+          matchStart: 6,
+          matchEnd: 12,
+        }],
+        nextCursor: null,
+      }
+    }
+    if (request.method === 'thread/searchOccurrences') {
+      return {
+        data: [{
+          id: 'acp-session-open:42',
+          threadId: 'acp-session-open',
+          turnId: 'turn:3',
+          itemId: 'acp-session-open:3:1',
+          messageId: 'acp-session-open:3:1',
+          turnCursor: 'turn:3',
+          seq: 42,
+          type: 'assistant/message',
+          turn: 3,
+          snippet: 'Found Needle inside ACP transcript',
+          matchStart: 6,
+          matchEnd: 12,
+        }],
+        nextCursor: null,
+      }
+    }
+    if (request.method === 'thread/read') return { thread: thread(String(p.threadId)) }
+    throw new Error('Unexpected read')
+  })
+  const locateCalls: unknown[] = []
+  const openedSessions: Array<{ id: string; reading: PaneReadingTarget | undefined }> = []
+  let resource: PaneNode['resource'] = { kind: 'empty' }
+  const host = {
+    id: 'host-a',
+    locateSourcePosition: async (request: unknown) => {
+      locateCalls.push(request)
+      return { ok: true as const, value: { epoch: 'acp-epoch-1', seq: 42 } }
+    },
+  } as unknown as WorkspaceHost
+  const navigateAppTarget = createAppTargetNavigation({
+    host: id => id === 'host-a' ? host : undefined,
+    openSession(id, _beside, reading) {
+      openedSessions.push({ id, reading })
+      resource = { kind: 'chat', sessionId: id }
+    },
+    store: {
+      getSnapshot: () => ({}) as WorkspaceState,
+      focusedPane: () => ({ id: 'pane-1', resource } as PaneNode),
+      focus() {},
+    },
+  })
+  const controller = new NativeSourceSearch(acpRoute, f.api, f.current)
+  try {
+    await controller.search('Needle')
+    const row = controller.getSnapshot().rows[0]!
+    await controller.select(row)
+    const occ = controller.getSnapshot().occurrences[0]!
+    assert.deepEqual(occ, {
+      turnId: 'turn:3',
+      itemId: 'acp-session-open:3:1',
+      turnCursor: 'turn:3',
+      snippet: 'Found Needle inside ACP transcript',
+      start: 6,
+      end: 12,
+    })
+    await controller.open(row, occ, async target => {
+      const source = sourceRoute(target.hostId, target.sessionId, 'local')
+      await navigateAppTarget({ kind: 'reading', source, position: target.position! }, undefined, new AbortController().signal)
+    })
+    assert.deepEqual(locateCalls, [{
+      sessionId: row.sessionId,
+      position: { turnId: 'turn:3', itemId: 'acp-session-open:3:1' },
+    }])
+    assert.equal(openedSessions.length, 1)
+    assert.deepEqual(openedSessions[0]?.reading, {
+      kind: 'message',
+      messageId: '42',
+      origin: 'notification',
+      epoch: 'acp-epoch-1',
+    })
+  } finally { controller.dispose() }
 })

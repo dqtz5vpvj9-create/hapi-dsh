@@ -220,3 +220,82 @@ test('exact foreground source preparation reads on real service arrival before u
     unprovide(); pane.release()
   } finally { prepared.dispose(); unblock(); await slowUI; await ctx.fiber.dispose() }
 })
+
+test('shared Host starts on the current explicit source when the selection changes during opening', async () => {
+  const first = 'hhpi:host:src:codex:first' as SessionId
+  const next = 'hhpi:host:src:codex:next' as SessionId
+  let selected: SessionId | undefined = first
+  const resolving = Promise.withResolvers<void>()
+  const listeners = new Set<() => void>()
+  const sideload = new Set<() => void>()
+  const opened: SessionId[] = []
+  const ctx = new Context()
+  const sessions = {
+    list: {
+      getSnapshot: () => ({ byId: { [next]: {} } }),
+      subscribe(notify: () => void) { sideload.add(notify); return () => { sideload.delete(notify) } },
+    },
+    async resolveSession(_id: SessionId, signal: AbortSignal) {
+      resolving.resolve()
+      await new Promise<void>(resolve => signal.addEventListener('abort', () => resolve(), { once: true }))
+    },
+  }
+  ctx.reflect.provide('hapiSourceSessions', sessions as unknown as Context['hapiSourceSessions'])
+  ctx.reflect.provide('uiWorkspace', { openSession(id: SessionId) { opened.push(id) } } as Context['uiWorkspace'])
+  let onRestore: SessionId[] | undefined
+  try {
+    const navigation = sourceInitialNavigation(ctx, {
+      current: () => selected,
+      subscribe(notify) { listeners.add(notify); return () => { listeners.delete(notify) } },
+    }, new AbortController().signal, () => { onRestore = [...opened] })
+    await resolving.promise
+    assert.equal(onRestore, undefined)
+    selected = next
+    for (const notify of listeners) notify()
+    await navigation
+    assert.deepEqual(onRestore, [next])
+    assert.equal(listeners.size, 0)
+    assert.equal(sideload.size, 0)
+  } finally { await ctx.fiber.dispose() }
+})
+
+test('shared Host with no foreground source hands control back to the default Workspace without selecting a session', async () => {
+  const ctx = new Context()
+  const opened: SessionId[] = []
+  ctx.reflect.provide('hapiSourceSessions', {} as Context['hapiSourceSessions'])
+  ctx.reflect.provide('uiWorkspace', { openSession(id: SessionId) { opened.push(id) } } as Context['uiWorkspace'])
+  let restored = false
+  try {
+    await sourceInitialNavigation(ctx, { current: () => undefined, subscribe: () => () => {} },
+      new AbortController().signal, () => { restored = true })
+    assert.equal(restored, true)
+    assert.deepEqual(opened, [])
+  } finally { await ctx.fiber.dispose() }
+})
+
+test('tool, forge, quotes, stats, agent-team and session-inspector consumers join the facade sessions realm', async () => {
+  const original = { kind: 'original' }, facade = { kind: 'facade' }
+  const seen = new Map<string, unknown>()
+  const targets = [
+    '@deepseek-ai/dsh-client-ui-tool',
+    '@deepseek-ai/dsh-experimental-client-ui-forge',
+    '@deepseek-ai/dsh-message-quotes',
+    '@deepseek-ai/dsh-experimental-client-ui-agent-team',
+    '@deepseek-ai/dsh-experimental-client-ui-stats',
+    '@deepseek-ai/dsh-experimental-session-inspector',
+  ]
+  const ctx = await graph(original, name => ({ inject: ['sessions'], apply(owner: Context) {
+    seen.set(name, owner.sessions)
+  } }))
+  try {
+    const entries = await Promise.all(targets.map(async name => ctx.loader.resolve(await ctx.loader.create({ name }))))
+    for (const entry of entries) {
+      assert.equal(entry.options.isolate?.sessions, SOURCE_SESSIONS_REALM)
+    }
+    await provideFacade(ctx, entries[0]!.context[Context.isolate].sessions!, facade)
+    await Promise.all(entries.map(entry => entry.fiber))
+    for (const name of targets) {
+      assert.equal(seen.get(name), facade, `${name} should receive the facade sessions service`)
+    }
+  } finally { await ctx.fiber.dispose() }
+})

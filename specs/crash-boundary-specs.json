@@ -1,0 +1,658 @@
+{
+  "specVersion": 1,
+  "authoredBy": "model-hand-authored",
+  "purpose": "Hand-authored per-site Crash Consistency & Crash Recoverability specs for every enumerated B1 (durable write), B2 (error boundary), and B3 (retry/loop boundary) site in specs/crash-boundary-catalog.json.",
+  "specs": {
+    "B1:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Persists the Antigravity lineage index cache JSON (version 2) via temp file + atomic fs.rename in savePersistedLineageIndex.",
+      "crashConsistencyGuarantee": "Crash before rename leaves the prior index intact; catch unlinks temp file without interrupting catalog reads.",
+      "crashRecoveryPath": "If the persisted index is absent or corrupt JSON on startup, loadPersistedLineageIndex returns undefined and rebuilds the lineage index from transcript.jsonl files on disk.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/antigravity-transcript-loader.test.ts"
+    },
+    "B1:ds-harness-remote/packages/plugin/src/acp/adapters/ecosystem-discovery.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Creates an empty .terminated tombstone marker beside a killed Antigravity background terminal log path.",
+      "crashConsistencyGuarantee": "Zero-byte marker creation is idempotent and never mutates the underlying terminal output log; errors are caught so termination still reports process state.",
+      "crashRecoveryPath": "Re-listing background terminals cross-checks live OS PIDs against .terminated markers and converges cleanly.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/acp-primitives-goals-skills-services.test.ts"
+    },
+    "B1:ds-harness-remote/packages/plugin/src/acp/virtual-state-machine.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "AcpDurableStateStore.persistForkedEventsSidecar writes each forked session's immutable forkedEvents array once into a PID-scoped .tmp file under forked-events/<sha256>.json and commits atomically via renameSync.",
+      "crashConsistencyGuarantee": "Atomic write-then-rename prevents half-written sidecar JSON on host crash and avoids rewriting megabytes of forked events inside virtual-state.json on every save().",
+      "crashRecoveryPath": "If a sidecar is missing or corrupted on cold reopen, ensureForkedEventsRehydrated() transparently rehydrates the full fork prefix from the parent session transcript.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/acp-primitives-lifecycle-turns.test.ts"
+    },
+    "B1:ds-harness-remote/packages/plugin/src/host-log-store.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Appends diagnostic JSONL plugin log entries with flag:'a' after size-checked rotation.",
+      "crashConsistencyGuarantee": "Append-only JSONL writes never rewrite historical entries; malformed trailing lines are ignored on read.",
+      "crashRecoveryPath": "Log reader skips unparseable lines and continues serving remaining diagnostic entries.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/utg-operation-specs.test.ts"
+    },
+    "B1:ds-harness-remote/packages/plugin/src/host-log-store.ts@1": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Truncates active diagnostic log file during rotation when maxBackups is 0.",
+      "crashConsistencyGuarantee": "Only touches disposable ring-buffer log file; never affects session state or durable user data.",
+      "crashRecoveryPath": "Subsequent log appends recreate/extend the file cleanly with mode 0600.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/utg-operation-specs.test.ts"
+    },
+    "B1:ds-harness-remote/packages/plugin/src/host-log-store.ts@2": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Clears diagnostic log file and numbered backups on explicit clearDisk().",
+      "crashConsistencyGuarantee": "Resets in-memory byte counters alongside empty log file; backup deletion uses force:true ignoring missing files.",
+      "crashRecoveryPath": "Subsequent appends resume seamlessly on the reset log file.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/utg-operation-specs.test.ts"
+    },
+    "B1:ds-harness-remote/packages/plugin/src/identity-store.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "atomicTextWrite persists device identity records using unique wx .tmp file, chmod, and atomic rename.",
+      "crashConsistencyGuarantee": "Device identity file is never observed partially written or with relaxed permissions.",
+      "crashRecoveryPath": "Orphan .tmp files do not affect the authoritative identity file; lock serialization prevents concurrent clobbering.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/config.test.ts"
+    },
+    "B1:ds-harness-remote/packages/plugin/src/identity-store.ts@1": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Acquires exclusive device.lock via O_CREAT|O_EXCL (flag:'wx') recording owner PID.",
+      "crashConsistencyGuarantee": "Exclusive kernel creation guarantees single-writer serialization; finally removes the lock.",
+      "crashRecoveryPath": "If a previous owner crashed leaving device.lock behind, takeOverLockOfExitedOwner verifies ESRCH and safely reclaims the lock.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/config.test.ts"
+    },
+    "B1:ds-harness-remote/packages/plugin/src/identity-store.ts@2": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Acquires hashed takeover claim lockfile via wx before deleting a dead owner's device.lock.",
+      "crashConsistencyGuarantee": "Prevents two concurrent reclaimers from deleting a newly acquired live lock; finally unlinks claim file.",
+      "crashRecoveryPath": "Bounded recursion (MAX_LOCK_TAKEOVER_DEPTH=8) reclaims stale claim files if a reclaimer itself crashed.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/config.test.ts"
+    },
+    "B1:ds-harness-remote/packages/plugin/src/server-credentials.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "publishExclusive writes a credential lock/marker record to a wx temp file, hard-links to destination, and unlinks the temp file.",
+      "crashConsistencyGuarantee": "Atomic hard-link guarantees no reader ever observes a half-written bakery ticket or queue marker.",
+      "crashRecoveryPath": "Dead-PID holder files are automatically reaped by participants() on the next lock acquisition.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/config.test.ts"
+    },
+    "B1:ds-harness-remote/packages/plugin/src/server-credentials.ts@1": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "atomicWritePrivate writes refreshed server credentials or bakery ticket updates via wx temp file + chmod 0600 + rename.",
+      "crashConsistencyGuarantee": "Credentials file is atomically replaced with 0600 mode so a crash never leaves truncated JSON credentials.",
+      "crashRecoveryPath": "On restart, previous valid credentials remain intact until the atomic rename commits.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/config.test.ts"
+    },
+    "B1:ds-harness-remote/packages/native-runtime/src/remote/operation-ledger.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Persists idempotent write operation receipts and pre-dispatch uncertainty markers via wx temp file with flush:true, atomic rename, and parent dir fsync.",
+      "crashConsistencyGuarantee": "Fsynced uncertainty marker hits disk BEFORE any external side effect, preventing duplicate send/fork replay across crashes.",
+      "crashRecoveryPath": "After crash, read()/perform() inspects persisted indeterminate receipt and reconciles against native history instead of blindly replaying.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-codex-send.test.ts"
+    },
+    "B1:hapi-dsh/src/cli/config.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "writePrivateJson writes validated Hub/Runner config JSON to a wx 0600 temp file, fsyncs handle, commits via replacePrivateFile/link, and fsyncs parent directory.",
+      "crashConsistencyGuarantee": "Crash before rename/link leaves existing config untouched and rejects symlinks/non-regular files.",
+      "crashRecoveryPath": "Process restart reads either the previous complete config or the new complete config, never truncated bytes.",
+      "verifiedBy": "hapi-dsh/tests/host-password-login.test.ts"
+    },
+    "B1:hapi-dsh/src/cli/runtime.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "writeLaunchUrl persists the local Host login URL via wx 0600 temp file, handle.sync(), and replacePrivateFile with finally unlink.",
+      "crashConsistencyGuarantee": "Atomic replace guarantees forensics and CLI tools never read a half-written launch-url token.",
+      "crashRecoveryPath": "Host restart rewrites a fresh launch-url atomically if needed.",
+      "verifiedBy": "hapi-dsh/tests/host-password-login.test.ts"
+    },
+    "B1:hapi-dsh/src/client/document-selection.tsx@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Stores pending document text selection in browser localStorage under a scoped key.",
+      "crashConsistencyGuarantee": "Single-key localStorage write is atomic per browser spec; UI state mirrors only after write.",
+      "crashRecoveryPath": "Missing or cleared selection simply starts with no pending selection without affecting document reading.",
+      "verifiedBy": "hapi-dsh/tests/experience/source-documents.test.tsx"
+    },
+    "B1:hapi-dsh/src/client/remote-operation-ledger.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Reads pending client outbox operations inside an IndexedDB readonly transaction.",
+      "crashConsistencyGuarantee": "Readonly transaction sees only committed operation records.",
+      "crashRecoveryPath": "Unavailable IndexedDB falls back to in-memory operation tracking with explicit error visibility.",
+      "verifiedBy": "hapi-dsh/tests/hhpi-session-operations.test.ts"
+    },
+    "B1:hapi-dsh/src/client/remote-operation-ledger.ts@1": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Records and updates client send/steer/cancel operation intents in IndexedDB readwrite transaction.",
+      "crashConsistencyGuarantee": "Atomic IndexedDB transaction preserves exact operationId/fingerprint pairs across page reloads and crashes.",
+      "crashRecoveryPath": "After reload, client reconciles persisted intents against host operation-ledger receipts without duplicate sends.",
+      "verifiedBy": "hapi-dsh/tests/hhpi-session-operations.test.ts"
+    },
+    "B1:hapi-dsh/src/client/share-transfer.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Consumes a Web Share target payload atomically inside a readwrite IndexedDB transaction.",
+      "crashConsistencyGuarantee": "Transactional get/delete prevents half-consumed share payloads.",
+      "crashRecoveryPath": "Failed share transfer leaves user composer usable and allows re-sharing.",
+      "verifiedBy": "hapi-dsh/tests/client-turn-share.test.ts"
+    },
+    "B1:hapi-dsh/src/client/share-transfer.ts@1": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Executes scoped IndexedDB store operations for share-transfer records.",
+      "crashConsistencyGuarantee": "All store mutations are wrapped in a single IndexedDB transaction.",
+      "crashRecoveryPath": "Storage errors reject cleanly to caller without locking composer UI.",
+      "verifiedBy": "hapi-dsh/tests/client-turn-share.test.ts"
+    },
+    "B1:hapi-dsh/src/client/source-browser-recovery.tsx@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Inspects durable browser stores via readonly IndexedDB transaction for recovery diagnostics UI.",
+      "crashConsistencyGuarantee": "Readonly inspection never mutates persisted recovery state.",
+      "crashRecoveryPath": "Transaction errors surface diagnostic state rather than crashing the recovery view.",
+      "verifiedBy": "hapi-dsh/tests/workspace-restore-state.test.ts"
+    },
+    "B1:hapi-dsh/src/client/source-notifications/runtime.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Persists browser notification deviceId to localStorage inside try/catch.",
+      "crashConsistencyGuarantee": "Single-key write is atomic; storage quota/private-mode exception is caught while retaining in-memory deviceId.",
+      "crashRecoveryPath": "Re-registration generates or reuses a stable deviceId on next session.",
+      "verifiedBy": "hapi-dsh/tests/host-app-notifications.test.ts"
+    },
+    "B1:hapi-dsh/src/client/source-notifications/runtime.ts@1": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Persists push subscription scope/publicKey metadata to localStorage after server registration succeeds.",
+      "crashConsistencyGuarantee": "Only written after authoritative server registration commits; single JSON string write is atomic.",
+      "crashRecoveryPath": "Corrupt or missing key triggers clean re-registration against server.",
+      "verifiedBy": "hapi-dsh/tests/host-app-notifications.test.ts"
+    },
+    "B1:hapi-dsh/src/client/source-notifications/runtime.ts@2": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Persists active VAPID public key to localStorage for change detection.",
+      "crashConsistencyGuarantee": "Single atomic key write; mismatch with server VAPID key triggers safe re-subscription.",
+      "crashRecoveryPath": "Missing key simply refreshes subscription on next check.",
+      "verifiedBy": "hapi-dsh/tests/host-app-notifications.test.ts"
+    },
+    "B1:hapi-dsh/src/client/source-notifications/runtime.ts@3": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Persists app-badge preference flag to localStorage inside try/catch.",
+      "crashConsistencyGuarantee": "Storage failure cannot crash notification runtime or block UI.",
+      "crashRecoveryPath": "Defaults to safe badge setting if storage is unavailable.",
+      "verifiedBy": "hapi-dsh/tests/host-app-notifications.test.ts"
+    },
+    "B1:hapi-dsh/src/client/source-notifications/runtime.ts@4": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Persists PWA install prompt dismissal flag to localStorage inside try/catch.",
+      "crashConsistencyGuarantee": "Non-critical UI preference isolated from storage exceptions.",
+      "crashRecoveryPath": "In-memory patch takes effect immediately even if storage throws.",
+      "verifiedBy": "hapi-dsh/tests/host-app-notifications.test.ts"
+    },
+    "B1:hapi-dsh/src/hub/trace-ledger.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Appends causal-traces and anomalies JSONL batches with rollback truncation if mirror write fails.",
+      "crashConsistencyGuarantee": "Serialized via promise queue; if anomalies.jsonl write fails after causal-traces append, rollback truncates the main ledger to prevent duplicate entries on retry.",
+      "crashRecoveryPath": "JSONL readers ignore malformed lines; trace failures never block RPC handling.",
+      "verifiedBy": "hapi-dsh/tests/causal-trace-runtime.test.ts"
+    },
+    "B1:hapi-dsh/src/hub/trace-ledger.ts@1": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Writes causal-trace rotation metadata / state atomically via temp file + rename.",
+      "crashConsistencyGuarantee": "Atomic rename ensures rotation tracking state is never partially written across restarts.",
+      "crashRecoveryPath": "Missing or unreadable metadata falls back cleanly to live ledger file scan.",
+      "verifiedBy": "hapi-dsh/tests/causal-trace-runtime.test.ts"
+    },
+    "B1:hapi-dsh/src/hub/trace-ledger.ts@2": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Writes diagnostic trace screenshot attachments via PID-scoped .tmp file + atomic rename with finally rm cleanup.",
+      "crashConsistencyGuarantee": "Atomic rename guarantees no half-written PNG/JPEG is ever referenced by a committed causal-traces.jsonl record.",
+      "crashRecoveryPath": "Failed screenshot write leaves no orphan temp file and fails cleanly before ledger append.",
+      "verifiedBy": "hapi-dsh/tests/causal-trace-runtime.test.ts"
+    },
+    "B1:hapi-dsh/src/hub/workspaces.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Persists Hub workspace layout state under PID-aware file lock with CAS revision check, wx tmp file + fsync + rename + dir fsync.",
+      "crashConsistencyGuarantee": "Idempotent operationId + expectedRevision prevents lost updates; atomic rename + fsync guarantees crash consistency.",
+      "crashRecoveryPath": "Stale client revision receives structured 'conflict' with latest state for seamless merge/retry.",
+      "verifiedBy": "hapi-dsh/tests/workspace-controller.test.ts"
+    },
+    "B1:hapi-dsh/src/notifications/share-worker.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Service worker stores incoming Web Share files into IndexedDB inside a readwrite transaction.",
+      "crashConsistencyGuarantee": "Transactional write guarantees the launched window never reads a half-written share payload.",
+      "crashRecoveryPath": "Transaction abort returns clean error response instead of hanging navigation.",
+      "verifiedBy": "hapi-dsh/tests/client-turn-share.test.ts"
+    },
+    "B1:hapi-dsh/src/shared/app-download.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "loadOrCreateDownloadSecret generates 32-byte HMAC secret into a unique wx .tmp file and atomically commits via renameSync.",
+      "crashConsistencyGuarantee": "Atomic rename prevents a crash from leaving a 0-byte key file that would permanently poison EEXIST checks across restarts.",
+      "crashRecoveryPath": "Concurrent writers safely converge on the persisted secret or fall back cleanly without crashing route mount.",
+      "verifiedBy": "hapi-dsh/tests/app-download.test.ts"
+    },
+    "B1:hapi-dsh/src/workspace/notification-vapid.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Generates and persists VAPID push keys under withFileLock using wx 0600 temp file + handle.sync() + replacePrivateFile.",
+      "crashConsistencyGuarantee": "Serialized lock + atomic replace ensures single stable VAPID keypair across concurrent startups and crashes.",
+      "crashRecoveryPath": "Corrupt or unreadable vapid.json fails explicitly rather than silently rotating keys and invalidating client push subscriptions.",
+      "verifiedBy": "hapi-dsh/tests/host-app-notifications.test.ts"
+    },
+    "B1:dsh-Go/packages/dsh_client/lib/src/companion_local_store.dart@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Writes validated companion local state JSON to an exclusive temp file with flush:true and commits via atomic rename.",
+      "crashConsistencyGuarantee": "Schema-validated before write; crash before rename preserves the prior state file intact and finally deletes stray tmp.",
+      "crashRecoveryPath": "FileSystemException maps to explicit structured I/O error without corrupting stored state.",
+      "verifiedBy": "dsh-Go/packages/dsh_client/test/hhpi_reconnect_test.dart"
+    },
+    "B1:dsh-Go/app/lib/state/artifact_files.dart@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Writes rendered Office PDF into a staging directory with flush:true and atomically renames to target cache path.",
+      "crashConsistencyGuarantee": "Target PDF never exists partially written; finally deletes staging directory.",
+      "crashRecoveryPath": "Missing or mismatched .version marker triggers a clean re-render from host.",
+      "verifiedBy": "dsh-Go/app/test/chat/cross_platform_contract_app_test.dart"
+    },
+    "B1:dsh-Go/app/lib/state/artifact_files.dart@1": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Writes .version cache marker synchronously immediately after atomic PDF renameSync.",
+      "crashConsistencyGuarantee": "Paired synchronously after target rename with no await gap so version marker never outruns missing bytes.",
+      "crashRecoveryPath": "If crash occurs before marker write, next open treats cache as miss and re-materializes cleanly.",
+      "verifiedBy": "dsh-Go/app/test/chat/cross_platform_contract_app_test.dart"
+    },
+    "B1:dsh-Go/app/lib/state/artifact_files.dart@2": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Writes .version cache marker synchronously immediately after streamed artifact renameSync.",
+      "crashConsistencyGuarantee": "No await gap between part.renameSync and marker write prevents cross-download version mismatch.",
+      "crashRecoveryPath": "Missing or stale marker forces fresh download from authoritative host.",
+      "verifiedBy": "dsh-Go/app/test/chat/cross_platform_contract_app_test.dart"
+    },
+    "B1:dsh-Go/app/lib/state/artifact_files.dart@3": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Writes resumable download checkpoint metadata (.resume.meta) to a unique temporary file with flush:true and commits via atomic renameSync in _writeResumeCheckpointAtomic.",
+      "crashConsistencyGuarantee": "Prior checkpoint metadata stays valid if interrupted before renameSync; tmp file is cleaned up on failure and partial bytes are verified against stat.version and actual file length before resuming.",
+      "crashRecoveryPath": "Corrupt JSON or mismatched version in _readResumeCheckpoint automatically deletes stale checkpoint files and restarts cleanly from offset 0.",
+      "verifiedBy": "dsh-Go/app/test/chat/artifact_resume_test.dart"
+    },
+    "B1:dsh-Go/app/lib/state/hhpi_state.dart@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Serializes offline catalog and tail-page cache on a background Isolate to .tmp and commits via renameSync.",
+      "crashConsistencyGuarantee": "Atomic temp-file + rename keeps offline cache parseable across abrupt Android process kills.",
+      "crashRecoveryPath": "Corrupt or missing cache falls back seamlessly to live network hydration.",
+      "verifiedBy": "dsh-Go/packages/dsh_client/test/hhpi_reconnect_test.dart"
+    },
+    "B1:dsh-Go/app/lib/state/image_snapshots.dart@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "_writeAtomic writes image snapshot bytes and index JSON to a .tmp staging file with flush:true and commits via rename.",
+      "crashConsistencyGuarantee": "Finally cleans leftover .tmp; index is updated only after image bytes commit.",
+      "crashRecoveryPath": "Orphan image files are pruned on next cache sweep; missing images re-fetch from host.",
+      "verifiedBy": "dsh-Go/app/test/chat/cross_platform_contract_app_test.dart"
+    },
+    "B1:dsh-Go/app/lib/state/permission_default_repair.dart@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Rewrites cordis.patch.yml to strip deprecated defaultPreset:auto via flushed .dsh-go-tmp file and renameSync.",
+      "crashConsistencyGuarantee": "Atomic replace prevents corrupting local engine config if interrupted during startup repair.",
+      "crashRecoveryPath": "Errors are logged and retried idempotently on next local connect.",
+      "verifiedBy": "dsh-Go/app/test/chat/cross_platform_contract_app_test.dart"
+    },
+    "B1:dsh-Go/app/lib/state/session_export.dart@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Writes exported session archive bytes with flush:true inside an isolated createTemp('save-') directory before handing to Android FilesPlugin.",
+      "crashConsistencyGuarantee": "Each export owns an immutable temp path; finally deletes temp directory without masking save errors.",
+      "crashRecoveryPath": "Failed export leaves no partial user file in Downloads and surfaces localized sessionExportErrorText.",
+      "verifiedBy": "dsh-Go/packages/dsh_client/test/hhpi_reconnect_test.dart"
+    },
+    "B1:hapi-dsh/src/hub/memory-profiler.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Writes Host memory-watchdog hotspot JSON reports to a unique PID-scoped temp file and atomically renames into logDir, cleaning up temp files in finally.",
+      "crashConsistencyGuarantee": "Crash mid-write leaves no truncated JSON alert artifact and never interferes with Host request handling or CausalTraceLedger recording.",
+      "crashRecoveryPath": "Even if disk log write fails, the MEMORY_* CausalTraceSpan is still recorded to traces/anomalies.jsonl.",
+      "verifiedBy": "hapi-dsh/tests/memory-profiler.test.ts"
+    },
+    "B1:hapi-dsh/src/hub/memory-profiler.ts@1": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "Writes Host memory-alert JSON snapshots (mem-alert-host-<ts>.json) with mode 0600 to a PID-scoped .tmp file, atomically renames into logDir, and removes leftover .tmp files in finally.",
+      "crashConsistencyGuarantee": "Atomic temp-file write + rename ensures mid-write crashes never leave a truncated alert JSON artifact on disk, while best-effort error catching keeps the watchdog loop alive.",
+      "crashRecoveryPath": "If alert log persistence fails, alertRecord is still appended to recentAlerts and the MEMORY_* trace span is still recorded without blocking Host request serving.",
+      "verifiedBy": "hapi-dsh/tests/memory-profiler.test.ts"
+    },
+    "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@0": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "loadTranscriptEvents converts OS ErrnoException codes to RpcError('HISTORY_UNAVAILABLE') while rethrowing programming exceptions untouched.",
+      "crashConsistencyGuarantee": "Only errors with OS .code become HISTORY_UNAVAILABLE; ReferenceError/TypeError propagate directly so service.ts marks them non-retryable INTERNAL_ERROR.",
+      "crashRecoveryPath": "Pending-read map clears in finally so subsequent reads after transient I/O errors are never poisoned.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/antigravity-transcript-loader.test.ts"
+    },
+    "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@1": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Rethrows non-HISTORY_UNAVAILABLE RpcErrors without swallowing them during Antigravity fallback loading.",
+      "crashConsistencyGuarantee": "Prevents authorization/invalid/internal errors from being downgraded to fallback paths.",
+      "crashRecoveryPath": "Only true missing-transcript cases trigger fallback; real errors propagate to caller.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/antigravity-transcript-loader.test.ts"
+    },
+    "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@2": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Throws RpcError('HISTORY_UNAVAILABLE') when transcript summary file I/O fails with non-ENOENT filesystem error.",
+      "crashConsistencyGuarantee": "Caller distinguishes transient filesystem I/O failure from missing file.",
+      "crashRecoveryPath": "Catalog refresh retries on next delta/refresh cycle without corrupting cached entries.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/antigravity-transcript-loader.test.ts"
+    },
+    "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@3": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Throws RpcError('HISTORY_UNAVAILABLE') when Antigravity brain root directory cannot be read.",
+      "crashConsistencyGuarantee": "Prevents publishing an empty catalog that would wipe client sessions during transient mount outage.",
+      "crashRecoveryPath": "Next catalog poll recovers automatically once directory becomes readable.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/antigravity-transcript-loader.test.ts"
+    },
+    "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@4": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Lineage scanner rethrows ReferenceError/TypeError/SyntaxError/RangeError immediately instead of wrapping into RpcError('HISTORY_UNAVAILABLE').",
+      "crashConsistencyGuarantee": "Deterministic JS runtime bugs are never disguised as transient summary I/O failures.",
+      "crashRecoveryPath": "Optional lineage errors for titled sessions are skipped so one corrupt session never blocks catalog listing.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/antigravity-transcript-loader.test.ts"
+    },
+    "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@5": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Throws RpcError('HISTORY_UNAVAILABLE') when explicit workspace history index lookup cannot read requested workspace.",
+      "crashConsistencyGuarantee": "Fails closed instead of returning partial/wrong workspace sessions.",
+      "crashRecoveryPath": "Retry succeeds once workspace index recovers.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/antigravity-transcript-loader.test.ts"
+    },
+    "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@6": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Throws RpcError('HISTORY_UNAVAILABLE') when Antigravity brain root directory cannot be read.",
+      "crashConsistencyGuarantee": "Prevents publishing an empty catalog that would wipe client sessions during transient mount outage.",
+      "crashRecoveryPath": "Next catalog poll recovers automatically once directory becomes readable.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/antigravity-transcript-loader.test.ts"
+    },
+    "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@7": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Lineage scanner rethrows ReferenceError/TypeError/SyntaxError/RangeError immediately instead of wrapping into RpcError('HISTORY_UNAVAILABLE').",
+      "crashConsistencyGuarantee": "Deterministic JS runtime bugs are never disguised as transient summary I/O failures.",
+      "crashRecoveryPath": "Optional lineage errors for titled sessions are skipped so one corrupt session never blocks catalog listing.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/antigravity-transcript-loader.test.ts"
+    },
+    "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@8": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Throws RpcError('HISTORY_UNAVAILABLE') when explicit workspace history index lookup cannot read requested workspace.",
+      "crashConsistencyGuarantee": "Fails closed instead of returning partial/wrong workspace sessions.",
+      "crashRecoveryPath": "Retry succeeds once workspace index recovers.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/antigravity-transcript-loader.test.ts"
+    },
+    "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@9": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Throws RpcError('HISTORY_UNAVAILABLE') when transcript path stat/realpath fails with unexpected filesystem error.",
+      "crashConsistencyGuarantee": "Rejects unsafe symlink or unreadable path without caching bogus transcript state.",
+      "crashRecoveryPath": "Subsequent read succeeds cleanly once file permissions or mount recover.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/antigravity-transcript-loader.test.ts"
+    },
+    "B1:ds-harness-remote/packages/plugin/src/acp/session-executor.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "spillBase64ImageToDisk writes content-addressed image attachment bytes to a PID+UUID sibling .tmp file and atomically renames into spoolDir.",
+      "crashConsistencyGuarantee": "Atomic writeFileSync(tmp) + renameSync(tmp, targetPath) guarantees executor_queue image_ref paths never point to truncated image bytes; catch unlinks stray .tmp files.",
+      "crashRecoveryPath": "Content-addressed SHA-256 filename makes retries idempotent and preserves concurrent completed writes.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/shard4b-executor-bindings-resident-gate.test.ts"
+    },
+    "B2:ds-harness-remote/packages/plugin/src/acp/adapters/transcript-surgery.ts@0": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Rejects symlinked native transcript directories before any archive/delete surgery.",
+      "crashConsistencyGuarantee": "Prevents destructive mutation outside the authorized transcript root.",
+      "crashRecoveryPath": "No files are modified on rejection; session remains intact.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/utg-operation-specs.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts@0": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "portError maps known backend-unavailable port codes (ANTIGRAVITY_UNAVAILABLE, RATE_LIMITED, etc.) to TARGET_UNAVAILABLE with delivery:'not-dispatched'.",
+      "crashConsistencyGuarantee": "Explicitly marks not-dispatched so operation-ledger knows no side effect occurred and safe retry is allowed.",
+      "crashRecoveryPath": "Once backend returns, subsequent operations dispatch cleanly.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-acp-source.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts@1": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "portError classifies untyped invalid-input messages as INVALID_REQUEST while rethrowing unknown/programming errors unmodified to service.ts.",
+      "crashConsistencyGuarantee": "Programming crashes pass straight through to service.ts remoteError() -> non-retryable INTERNAL_ERROR.",
+      "crashRecoveryPath": "Invalid requests fail fast without triggering blind retries.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-acp-source.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts@2": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "The client-owned terminal prompt maps proven failures before Enter to an explicit rejection with a safe message.",
+      "crashConsistencyGuarantee": "The durable marker covers Enter and observation. Ambiguous acknowledgement never grants automatic replay.",
+      "crashRecoveryPath": "A rejected draft remains editable. If paste started the native editor must be checked before retry. Missing Enter receipts need an explicit recovery choice.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-acp-source.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts@0": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Wraps missing native Codex conversation failure with cause preserved.",
+      "crashConsistencyGuarantee": "Preserving { cause: error } ensures service.ts still detects and promotes any underlying programming crash to INTERNAL_ERROR.",
+      "crashRecoveryPath": "Permanent absence message causes Web/Go clients to stop retrying and prompt refreshing session list.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-codex-native.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts@1": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Signals explicitly when native Codex owner deleted a thread.",
+      "crashConsistencyGuarantee": "Prevents reading/writing against deleted thread identity.",
+      "crashRecoveryPath": "Client recognizes permanentAbsent message and stops background retry loop cleanly.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-codex-native.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts@2": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Preserves cause when thread deletion is discovered during history read.",
+      "crashConsistencyGuarantee": "Cause chain stays intact for service.ts crash classification.",
+      "crashRecoveryPath": "Client stops retrying deleted thread and allows selecting another session.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-codex-native.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts@3": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Returns TARGET_UNAVAILABLE with delivery:'not-dispatched' when pre-dispatch Codex check cannot reach backend.",
+      "crashConsistencyGuarantee": "Guarantees no partial write was issued before failure.",
+      "crashRecoveryPath": "Client retains user draft and allows safe resend once Codex reconnects.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-codex-send.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-metadata.ts@0": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Rethrows isProgrammingCrash(error) before mapping metadata helper I/O errors to SourceError('HISTORY_UNAVAILABLE', { cause }).",
+      "crashConsistencyGuarantee": "Deterministic bugs in metadata parsing never get disguised as retryable HISTORY_UNAVAILABLE.",
+      "crashRecoveryPath": "Transient helper timeouts/I/O failures respawn clean helper channel on next query.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/crash-consistency-recoverability.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-queue-steer.ts@0": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Fails closed with TARGET_UNAVAILABLE ('Nothing was sent') if a persisted steer-claim JSON file is corrupt during mutation, while skipping corrupt claims during listing.",
+      "crashConsistencyGuarantee": "Prevents corrupt claim state from causing duplicate steer dispatch.",
+      "crashRecoveryPath": "Listing remains resilient; mutation rejects safely without losing user input.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-codex-send.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-rpc.ts@0": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Maps write transport failure AFTER dispatch to OUTCOME_UNKNOWN and BEFORE dispatch to TARGET_UNAVAILABLE ('not-dispatched').",
+      "crashConsistencyGuarantee": "Strict dispatched flag prevents duplicate side effects on uncertain network drops.",
+      "crashRecoveryPath": "Operation ledger reconciles OUTCOME_UNKNOWN against transcript history instead of blind replay.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-codex-send.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-rpc.ts@1": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Maps pre-connect write failure to TARGET_UNAVAILABLE ('not-dispatched') while preserving UNSUPPORTED/INVALID_REQUEST.",
+      "crashConsistencyGuarantee": "Guarantees zero side effects when connection cannot be established.",
+      "crashRecoveryPath": "Caller can safely retry once Codex process reconnects.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-codex-send.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-rpc.ts@2": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Rejects requests on a closed connection with TARGET_UNAVAILABLE ('not-dispatched').",
+      "crashConsistencyGuarantee": "Never writes into a torn-down socket/stdio pipe.",
+      "crashRecoveryPath": "Next request establishes a fresh connection.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-codex-send.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-rpc.ts@3": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "On connection drop in lost(), fails all in-flight dispatched writes with OUTCOME_UNKNOWN and reads/undispatched writes with TARGET_UNAVAILABLE.",
+      "crashConsistencyGuarantee": "Clears pending map and connection reference atomically so no waiter hangs forever on dead stdio/WS.",
+      "crashRecoveryPath": "Disconnect listeners trigger automatic clean reconnect for subsequent reads.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-codex-send.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/operation-ledger.ts@0": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Shared read() used by dispatch and both receipt lookups fails closed with TARGET_UNAVAILABLE if an existing receipt file cannot be parsed (non-ENOENT).",
+      "crashConsistencyGuarantee": "Refuses to silently ignore an unreadable receipt and risk duplicate write execution.",
+      "crashRecoveryPath": "Once file access recovers, idempotent reconciliation resumes accurately.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-ledger.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/operation-ledger.ts@1": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Shared read() rejects a malformed fingerprint or mismatched receipt with TARGET_UNAVAILABLE without dispatching.",
+      "crashConsistencyGuarantee": "Schema validation guards against corrupt receipt replay.",
+      "crashRecoveryPath": "Caller receives clear refusal and preserves user draft.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-ledger.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/service.ts@0": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "remoteError() unconditionally runs isProgrammingCrash(error) (walking cause chains even inside SourceError) and classifies runtime bugs as non-retryable INTERNAL_ERROR with recoveryAction & recoveryHint.",
+      "crashConsistencyGuarantee": "Single authoritative host chokepoint guarantees no JS runtime crash is ever disguised as transient HISTORY_UNAVAILABLE.",
+      "crashRecoveryPath": "Clients fail fast, keep cached history readable, and show actionable recovery guidance.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/crash-consistency-recoverability.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/service.ts@1": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "remoteError() maps non-programming unknown errors to HISTORY_UNAVAILABLE with retryable:true, recoveryAction:'resync', and human recoveryHint.",
+      "crashConsistencyGuarantee": "Always attaches structured recovery metadata rather than an opaque bare code.",
+      "crashRecoveryPath": "Clients run bounded retry and escalate to visible recovery banner if persistent.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/crash-consistency-recoverability.test.ts"
+    },
+    "B2:ds-harness-remote/packages/native-runtime/src/remote/service.ts@2": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Throws TARGET_UNAVAILABLE when Remote Agent runtime service is not yet mounted on Host.",
+      "crashConsistencyGuarantee": "Prevents null-deref crashes during partial startup or disabled backend.",
+      "crashRecoveryPath": "Recovers automatically as soon as the agent runtime registers.",
+      "verifiedBy": "ds-harness-remote/packages/native-runtime/tests/hhpi-acp-source.test.ts"
+    },
+    "B2:hapi-dsh/src/client/mounted-chat-control.ts@0": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "revealMountedChatTarget surfaces terminal TARGET_UNAVAILABLE after bounded frame retries fail to mount and keep the target row visible in the measured scrollport, while propagating AbortError and DISPOSED immediately.",
+      "crashConsistencyGuarantee": "Never claims seek success when a target row is missing or scrolled out of view, and never mutates scrollTop after cancellation or control disposal.",
+      "crashRecoveryPath": "Caller surfaces actionable seek error in the turn timeline popover or preserves update-checkpoint ticket for explicit retry.",
+      "verifiedBy": "hapi-dsh/tests/reveal-mounted-chat-target.test.ts"
+    },
+    "B2:hapi-dsh/src/client/remote-history.ts@0": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "readAvailable preserves the underlying backend lastFailure instead of overwriting it with generic 30s timeout TARGET_UNAVAILABLE.",
+      "crashConsistencyGuarantee": "Prevents real backend failure causes from being masked by timeout wrappers.",
+      "crashRecoveryPath": "UI receives the authentic backend error to translate into actionable recovery guidance.",
+      "verifiedBy": "hapi-dsh/tests/hhpi-reading-recovery.test.ts"
+    },
+    "B2:hapi-dsh/src/client/remote-history.ts@1": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Converts unexpected premature end of hhpi/changes stream into TARGET_UNAVAILABLE so live follow cleanly re-enters recovery.",
+      "crashConsistencyGuarantee": "Prevents silent dead subscription after half-open socket closure.",
+      "crashRecoveryPath": "Re-establishes changes stream from accepted version cursor without duplicating messages.",
+      "verifiedBy": "hapi-dsh/tests/hhpi-reading-recovery.test.ts"
+    },
+    "B2:dsh-Go/app/lib/state/engine_error_text.dart@0": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Translates DshRemoteException(code:'INTERNAL_ERROR') into localized actionable recovery guidance explaining cached content is preserved and how to recover.",
+      "crashConsistencyGuarantee": "Eliminates raw opaque error codes in mobile UI.",
+      "crashRecoveryPath": "Paired with Resync action button in chat banner.",
+      "verifiedBy": "dsh-Go/packages/dsh_client/test/hhpi_reconnect_test.dart"
+    },
+    "B2:dsh-Go/app/lib/state/engine_error_text.dart@1": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Translates DshRemoteException(details:{sourceCode:'INTERNAL_ERROR'}) from HHPI host boundary into actionable localized guidance.",
+      "crashConsistencyGuarantee": "Matches service.ts RemoteError('hhpi/source', { sourceCode: 'INTERNAL_ERROR' }) wire shape identically.",
+      "crashRecoveryPath": "Chat screen keeps cached transcript visible and offers one-tap Resync.",
+      "verifiedBy": "dsh-Go/packages/dsh_client/test/hhpi_reconnect_test.dart"
+    },
+    "B2:dsh-Go/app/lib/state/engine_error_text.dart@2": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Translates transient TARGET_UNAVAILABLE / HISTORY_UNAVAILABLE into localized retryable availability guidance.",
+      "crashConsistencyGuarantee": "Distinct copy from INTERNAL_ERROR so user knows whether to retry or reload host.",
+      "crashRecoveryPath": "Paired with automatic background resync and manual Resync trigger.",
+      "verifiedBy": "dsh-Go/packages/dsh_client/test/hhpi_reconnect_test.dart"
+    },
+    "B3:ds-harness-remote/packages/plugin/src/identity-store.ts@0": {
+      "boundaryClass": "B3_RETRY_LOOP",
+      "mechanism": "withIdentityLock retries exclusive device.lock acquisition with exponential backoff up to 15s LOCK_TIMEOUT_MS and dead-PID lock takeover.",
+      "crashConsistencyGuarantee": "Strictly time-bounded; non-contention errors exit immediately.",
+      "crashRecoveryPath": "Exceeding deadline throws actionable IDENTITY_LOCKED error instructing operator to stop conflicting instances.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/config.test.ts"
+    },
+    "B3:ds-harness-remote/packages/plugin/src/server-credentials.ts@0": {
+      "boundaryClass": "B3_RETRY_LOOP",
+      "mechanism": "Bakery lock loop waits for preceding ticket holders while reaping dead-PID holders and enforcing hard deadline.",
+      "crashConsistencyGuarantee": "Cannot hang forever on crashed peer process; finally removes own holder file.",
+      "crashRecoveryPath": "Throws actionable ServerCredentialsBusyError if deadline expires.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/config.test.ts"
+    },
+    "B3:ds-harness-remote/packages/plugin/src/server-credentials.ts@1": {
+      "boundaryClass": "B3_RETRY_LOOP",
+      "mechanism": "ensureQueueMarker retries queue-marker creation up to hard deadline while exiting immediately on non-contention errors.",
+      "crashConsistencyGuarantee": "Bounded by deadline; rejects unsupported filesystems immediately with ServerCredentialsLockUnsupportedError.",
+      "crashRecoveryPath": "Surfaces explicit actionable error without spinning silently.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/config.test.ts"
+    },
+    "B3:hapi-dsh/src/client/remote-history.ts@0": {
+      "boundaryClass": "B3_RETRY_LOOP",
+      "mechanism": "STALE_VERSION rebaseline loop refetches authoritative tail page while preserving mounted Pane snapshots until replacement commits.",
+      "crashConsistencyGuarantee": "Checks signal.throwIfAborted() and retryableRecovery(cause) so INTERNAL_ERROR / revoked auth fails fast immediately on attempt 1.",
+      "crashRecoveryPath": "Once host recovers, rebaseline commits cleanly and updates all mounted windows in background.",
+      "verifiedBy": "hapi-dsh/tests/crash-consistency-recoverability.test.ts"
+    },
+    "B3:hapi-dsh/src/client/remote-reading-cache.ts@0": {
+      "boundaryClass": "B3_RETRY_LOOP",
+      "mechanism": "Session reading cache compaction loop shifts oldest cached window per iteration until serialized payload fits MAX_SESSION_BYTES.",
+      "crashConsistencyGuarantee": "Strictly monotone termination bounded by bounded.windows.length; returns undefined cleanly when empty.",
+      "crashRecoveryPath": "Oversized cache entries drop gracefully without breaking live reading.",
+      "verifiedBy": "hapi-dsh/tests/hhpi-reading-recovery.test.ts"
+    },
+    "B3:hapi-dsh/src/client/source-composer.tsx@0": {
+      "boundaryClass": "B3_RETRY_LOOP",
+      "mechanism": "Waits for attachment upload commit in the active composer seat with 2s hard deadline, abort listener, and disposed/removed checks.",
+      "crashConsistencyGuarantee": "Strictly bounded by 2_000ms deadline and abort signal; never leaks timers or listeners.",
+      "crashRecoveryPath": "Timeout or seat release throws explicit error confirming saved file bytes were preserved.",
+      "verifiedBy": "hapi-dsh/tests/hhpi-file-upload-client.test.ts"
+    },
+    "B3:hapi-dsh/src/client/source-export-state.ts@0": {
+      "boundaryClass": "B3_RETRY_LOOP",
+      "mechanism": "Paginated export loop walks backward through history pages enforcing MAX_BYTES (100 MiB), cursor cycle detection, abort checks, and post-walk version stability verification.",
+      "crashConsistencyGuarantee": "Strictly bounded by byte cap and unique cursor set; refuses to emit a partial or torn export if history mutated mid-walk.",
+      "crashRecoveryPath": "Throws explicit actionable error telling user to prepare export again with zero partial artifact created.",
+      "verifiedBy": "hapi-dsh/tests/experience/source-export.test.tsx"
+    },
+    "B1:ds-harness-remote/packages/plugin/src/acp/acp-ledger-db.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "AcpLedgerDb.savePersistedStateSync commits normalized session rows and turnOutcomes inside a BEGIN IMMEDIATE SQLite WAL transaction and atomically mirrors .json state via writeFileSync(tmp) + renameSync(tmp, this.path).",
+      "crashConsistencyGuarantee": "SQLite WAL transaction + atomic temp-file rename ensures neither SQLite nor JSON mirror is ever left half-written; catch rolls back SQLite and finally unlinks any stray .tmp file.",
+      "crashRecoveryPath": "On startup load(), corrupt JSON mirrors are quarantined to .corrupt-<ts> while SQLite WAL recovers committed state and next savePersistedStateSync self-heals the mirror.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/crash-consistency-recoverability.test.ts"
+    },
+    "B1:hapi-dsh/src/client/composer-autosave.ts@0": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "readExistingDraftFromIdb opens a read-only IndexedDB transaction over hapi-dsh-composer-drafts after confirming the database already exists.",
+      "crashConsistencyGuarantee": "Read-only transaction never mutates stored drafts or creates empty databases during catalog checks.",
+      "crashRecoveryPath": "Rejected or missing IDB reads resolve undefined so hydrate falls back cleanly without blocking input.",
+      "verifiedBy": "hapi-dsh/tests/client-draft-ownership.test.ts"
+    },
+    "B1:hapi-dsh/src/client/composer-autosave.ts@1": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "ComposerDraftStore.hydrate imports a legacy localStorage draft into IndexedDB inside a single atomic readwrite transaction before removing the legacy localStorage copy.",
+      "crashConsistencyGuarantee": "Legacy localStorage entry is removed only after tx.oncomplete fires, so an aborted transaction or tab crash never loses the unsent draft.",
+      "crashRecoveryPath": "On next hydration, any unmigrated legacy draft is re-read from localStorage and imported cleanly.",
+      "verifiedBy": "hapi-dsh/tests/client-draft-ownership.test.ts"
+    },
+    "B1:hapi-dsh/src/client/composer-autosave.ts@2": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "ComposerDraftStore.write commits or deletes the canonical (scope, hostId, sessionId) draft in IndexedDB inside a single atomic readwrite transaction.",
+      "crashConsistencyGuarantee": "Synchronous in-memory cache stages the latest text immediately while IndexedDB commits atomically on tx.oncomplete.",
+      "crashRecoveryPath": "Write failures record in failures map and retry on settled() / checkpoint() while keeping the live editor text intact.",
+      "verifiedBy": "hapi-dsh/tests/client-draft-ownership.test.ts"
+    },
+    "B1:hapi-dsh/src/client/remote-operation-ledger.ts@2": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "OperationLedger.read opens a read-only IndexedDB transaction over operations to recover unmirrored or image-backed outbox entries across reloads.",
+      "crashConsistencyGuarantee": "Read-only transaction never mutates stored operations; terminal tombstones resolve null.",
+      "crashRecoveryPath": "Restored operations resume reconciliation/dispatch cleanly after reload even when localStorage mirror hit quota.",
+      "verifiedBy": "hapi-dsh/tests/hhpi-outbox.test.ts"
+    },
+    "B1:hapi-dsh/src/client/remote-operation-ledger.ts@3": {
+      "boundaryClass": "B1_DURABLE_WRITE",
+      "mechanism": "OperationLedger.transition commits operation state and unmirroredScope metadata inside a single atomic IndexedDB readwrite transaction.",
+      "crashConsistencyGuarantee": "Update + optional localStorage mirror executes before store.put(record); thrown validation errors abort the transaction cleanly without partial commits.",
+      "crashRecoveryPath": "Unmirrored IndexedDB records survive localStorage QuotaExceededError and are enumerated on next page reload.",
+      "verifiedBy": "hapi-dsh/tests/hhpi-outbox.test.ts"
+    },
+    "B2:ds-harness-remote/packages/plugin/src/acp/antigravity-engine-host.ts@0": {
+      "boundaryClass": "B2_ERROR_BOUNDARY",
+      "mechanism": "Treats newly created uninitialized Antigravity sessions with no transcript file yet as empty history instead of hard error.",
+      "crashConsistencyGuarantee": "Scoped strictly to HISTORY_UNAVAILABLE + confirmed uninitialized session; never masks real runtime crashes.",
+      "crashRecoveryPath": "Once first prompt writes transcript.jsonl, subsequent reads hydrate full authoritative history.",
+      "verifiedBy": "ds-harness-remote/packages/plugin/tests/acp-agy-full-protocol.test.ts"
+    }
+  }
+}

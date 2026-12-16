@@ -38,17 +38,20 @@ before(async () => {
 })
 const queueInbox = (face: RemoteSourceSession) => face.projections.faceOf('inbox').getSnapshot() as InboxState | undefined
 const content: SessionPromptContentPart[] = [{ type: 'text', text: 'Use ' }, { type: 'reference', source: 'hhpi:codex:skill', ref: '/native/skill/SKILL.md', label: 'Review' }]
-async function fixture(t: TestContext, call: (request: CodexCall) => Promise<CodexCallResult>, uploadInputs?: SourceWorkspaceApi['uploadInputs'], options: { outbox?: RemoteOutbox; offline?: boolean; receipt?: (request: CodexCall) => Promise<CodexCallResult>; queuedSteer?: boolean; queuedStart?: boolean } = {}) {
-  const session: SourceSession = { id: 'hhpi:machine:source:codex:thread', machineId: 'machine', sourceId: 'source', nativeId: 'thread', engine: 'codex', title: 'Synthetic', cwd: '/native', updatedAt: 1,
-    status: 'idle', activeTurnId: null, capabilities: { send: true, steer: true, cancel: true, approve: true, files: true, images: true }, codex: { model: 'fixture' } as SourceSession['codex'], pendingRequests: [] }
+async function fixture(t: TestContext, call: (request: CodexCall) => Promise<CodexCallResult>, uploadInputs?: SourceWorkspaceApi['uploadInputs'], options: { queueOwner?: 'client' | 'none' | 'source'; imageDelivery?: 'remote-path'; operate?: HhpiRemoteApi['operate']; engine?: string; outbox?: RemoteOutbox; offline?: boolean; receipt?: (request: CodexCall) => Promise<CodexCallResult>; queuedSteer?: boolean; queuedStart?: boolean } = {}) {
+  const engine = options.engine ?? 'codex'
+  const session: SourceSession = { id: `hhpi:machine:source:${engine}:thread`, machineId: 'machine', sourceId: 'source', nativeId: 'thread', engine, title: 'Synthetic', cwd: '/native', updatedAt: 1,
+    status: 'idle', activeTurnId: null, capabilities: { send: true, steer: true, cancel: true, approve: true, files: true, images: true, ...(options.queueOwner && { queueOwner: options.queueOwner }), ...(options.imageDelivery && { imageDelivery: options.imageDelivery }) }, codex: engine === 'codex' ? { model: 'fixture' } as SourceSession['codex'] : undefined, pendingRequests: [] }
   if (options.offline) session.status = 'offline'
   if (options.queuedSteer) { session.status = 'running'; session.activeTurnId = 'exact-active-turn' }
   let page: SourcePage = { session, epoch: 'epoch', version: 1, entries: [], before: null, after: null, hasBefore: false, hasAfter: false, context: [] }
   const history = new RemoteSourceHistory(session.id, { read: async () => page, async *changes() { throw new Error('No mounted reading view') } })
   let queue: readonly NativeQueueItem[] = []
   let queueReadError: Error | undefined
-  const api = { async nativeCapabilities() { return { ok: true, value: { methods: { 'skills/list': 'read', 'thread/queue/add': 'write', 'thread/queue/list': 'read', 'thread/queue/update': 'write', 'thread/queue/delete': 'write', 'turn/steer': 'write' }, ...(options.queuedSteer ? { methods: { 'skills/list': 'read', 'thread/queue/add': 'write', 'thread/queue/list': 'read', 'thread/queue/update': 'write', 'thread/queue/delete': 'write', 'turn/steer': 'write', 'hhpi/queue/steer': 'write', 'hhpi/queue/list': 'read' } } : {}), ...(options.queuedStart ? { methods: { 'skills/list': 'read', 'thread/queue/add': 'write', 'thread/queue/list': 'read', 'thread/queue/update': 'write', 'thread/queue/delete': 'write', 'thread/queue/start': 'write' } } : {}), unavailable: {} } } },
+  const nativeReads: string[] = []
+  const api = { read: async () => ({ ok: true, value: page }), operate: options.operate, async nativeCapabilities() { return { ok: true, value: { methods: { 'skills/list': 'read', 'thread/queue/add': 'write', 'thread/queue/list': 'read', 'thread/queue/update': 'write', 'thread/queue/delete': 'write', 'turn/steer': 'write' }, ...(options.queuedSteer ? { methods: { 'skills/list': 'read', 'thread/queue/add': 'write', 'thread/queue/list': 'read', 'thread/queue/update': 'write', 'thread/queue/delete': 'write', 'turn/steer': 'write', 'hhpi/queue/steer': 'write', 'hhpi/queue/list': 'read' } } : {}), ...(options.queuedStart ? { methods: { 'skills/list': 'read', 'thread/queue/add': 'write', 'thread/queue/list': 'read', 'thread/queue/update': 'write', 'thread/queue/delete': 'write', 'thread/queue/start': 'write' } } : {}), unavailable: {} } } },
     async nativeCall(request: CodexCall) {
+      nativeReads.push(request.method)
       if ((request.method === 'thread/queue/list' || request.method === 'hhpi/queue/list') && queueReadError) throw queueReadError
       return { ok: true, value: { status: 'accepted', result: (request.method === 'thread/queue/list' || request.method === 'hhpi/queue/list') ? { data: queue, nextCursor: null } : { data: [{ skills: [{ name: 'review', path: '/native/skill/SKILL.md', enabled: true }] }] } } }
     } } as unknown as HhpiRemoteApi
@@ -67,14 +70,45 @@ async function fixture(t: TestContext, call: (request: CodexCall) => Promise<Cod
   }
   const setQueue = async (rows: typeof queue) => {
     queue = rows
-    face.update({ ...face.metadata.getSnapshot(), updatedAt: face.metadata.getSnapshot().updatedAt + 1 })
+    const previous = face.metadata.getSnapshot()
+    face.update({ ...previous, queueRevision: (previous.queueRevision ?? 0) + 1, updatedAt: previous.updatedAt + 1 })
     await new Promise<void>(resolve => setImmediate(resolve))
   }
-  return { face, actions, observe, session, history, setQueue, entries: () => page.entries, failQueueReads(error: Error | undefined) { queueReadError = error } }
+  const setSource = (facts: Partial<SourceSession>, entries = page.entries) => {
+    page = { ...page, version: page.version + 1, session: { ...page.session, ...facts }, entries,
+      before: entries[0]?.event.seq ?? null, after: entries.at(-1)?.event.seq ?? null }
+  }
+  const refreshHead = () => history.page({}, new AbortController().signal, true)
+  const live = async (facts: Partial<SourceSession>) => { setSource(facts); await refreshHead() }
+  return { face, actions, observe, session, history, setQueue, nativeReads, setSource, refreshHead, live, entries: () => page.entries, failQueueReads(error: Error | undefined) { queueReadError = error } }
 }
 
-for (const offline of [false, true]) test(`native capabilities ${offline ? 'stay lazy offline' : 'prewarm online without an action owner'}`, async t => {
-  const f = await fixture(t, async () => { throw new Error('Capability discovery must not submit input') })
+test('accepted Antigravity stop refreshes the source head when no live idle notification arrives', async t => {
+  const f = await fixture(t, async () => { throw Error('Unexpected native write') }, undefined, { engine: 'antigravity' })
+  const calls: string[] = []
+  const api = { operate: async (op: { operationId: string; sessionId: string; turnId: string }) => {
+    calls.push(op.turnId)
+    return { ok: true, value: { sessionId: op.sessionId, operationId: op.operationId, status: 'accepted', message: 'Stopped' } }
+  } } as unknown as HhpiRemoteApi
+  const face = new Session(f.face.sessionId, f.session, f.history, api)
+  t.after(() => face.dispose())
+  await face.ready
+  face.update({ ...f.session, status: 'running', activeTurnId: 'original-turn' })
+  assert.equal(face.getSnapshot().running, true)
+  assert.equal((await face.cancel()).ok, true)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.deepEqual(calls, ['original-turn'])
+  assert.equal(face.getSnapshot().running, false)
+})
+
+test('a Pi session displays the source-owned native queue', async t => {
+  const f = await fixture(t, async () => { throw new Error('Reading the source queue must not write to it') }, undefined, { engine: 'pi' })
+  await f.setQueue([{ id: 'pi-item', clientUserMessageId: 'pi-request', input: [{ type: 'text', text: 'Queued on Pi', text_elements: [] }] }])
+  assert.equal(queueInbox(f.face)?.['next-turn'][0]?.source.rpcId, 'pi-request')
+})
+
+for (const engine of ['codex', 'opencode']) for (const offline of [false, true]) test(`${engine} capabilities ${offline ? 'stay lazy offline' : 'prewarm online without an action owner'}`, async t => {
+  const f = await fixture(t, async () => { throw new Error('Capability discovery must not submit input') }, undefined, { engine })
   let reads = 0
   const directory = new SourceDirectory({ async nativeCapabilities() {
     reads++
@@ -249,7 +283,7 @@ test('a restored native QueueDock uses the source originals without inventing lo
   assert.equal(writes.length, 0)
 })
 
-test('native source observation cannot retire the dock before the submitting official Pane body publishes', async t => {
+test('native input reaches the transcript before the first assistant token without retiring the pending copy early', async t => {
   const f = await fixture(t, async () => ({ status: 'accepted', message: 'Queued' }))
   const chat = officialChat()
   t.after(() => chat.close())
@@ -265,8 +299,12 @@ test('native source observation cannot retire the dock before the submitting off
   const pending = pane.beginSubmission({ mode: 'queue', text, attachments: [], onAccept: () => accepted++, onRetire: () => retired++ })
   assert.equal((await pane.prompt([{ type: 'text', text }], 'queue', undefined, pending.requestId)).ok, true)
   assert.equal(accepted, 1)
+  assert.notEqual(f.face.projections.faceOf('queueActions').getSnapshot()?.[pending.requestId]?.delivery, 'confirming')
+  await f.observe('another-message')
+  assert.equal(pane.getSnapshot().pendingSubmissions[0]?.placement, 'queued')
   await f.observe(pending.requestId)
   assert.equal(retired, 0)
+  assert.equal(pane.getSnapshot().pendingSubmissions[0]?.placement, 'transcript')
   assert.equal(pane.getSnapshot().pendingSubmissions[0]?.text, text, 'canonical delivery is not an official Pane publication')
   state = { ...state, revision: 2, version: 'committed-native-body-window', entries: f.entries() }
   for (const listener of [...listeners]) listener()
@@ -276,6 +314,44 @@ test('native source observation cannot retire the dock before the submitting off
   assert.equal(retired, 1)
   assert.equal(pane.getSnapshot().pendingSubmissions.length, 0)
 })
+
+test('a consumed native input refreshes the head before any assistant notification', async t => {
+  const f = await fixture(t, async request => {
+    const rpcId = request.params?.clientUserMessageId
+    const event = { type: 'user/message', seq: 1, time: 1234, surfaceOp: 'append', data: {
+      id: 'native-input', role: 'user', source: { kind: 'user', rpcId }, content: [{ type: 'text', text: 'first' }] } }
+    f.setSource({ status: 'running', activeTurnId: 'live-turn' }, [{ type: 'event', event } as SourceEntry])
+    return { status: 'accepted', message: 'accepted' }
+  }, undefined, { queuedStart: true })
+  const first = f.face.beginSubmission({ mode: 'queue', text: 'first', attachments: [] })
+  assert.equal((await f.face.prompt([{ type: 'text', text: 'first' }], 'queue', undefined, first.requestId)).ok, true)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(f.face.getSnapshot().running, true)
+  assert.equal(f.face.metadata.getSnapshot().activeTurnId, 'live-turn')
+  assert.equal(f.face.getSnapshot().pendingSubmissions.length, 0)
+})
+
+for (const state of ['running', 'completed', 'aborted'] as const) {
+  test(`idle composer checks the latest native turn before starting its queued row: ${state}`, async t => {
+    const writes: CodexCall[] = []
+    const f = await fixture(t, async request => {
+      writes.push(request)
+      if (request.method === 'thread/queue/add') {
+        const event = { type: 'turn/end', seq: 1, time: 1234, surfaceOp: 'append',
+          data: { turn: 1, reason: state === 'completed' ? { kind: 'completed' } : { kind: 'aborted', reason: { kind: 'user' } } } }
+        f.setSource(state === 'running' ? { status: 'running', activeTurnId: 'live-turn' } : { status: 'idle' },
+          [{ type: 'event', event } as SourceEntry])
+        await f.setQueue([{ id: 'second-row', clientUserMessageId: String(request.params?.clientUserMessageId),
+          input: [{ type: 'text', text: 'second', text_elements: [] }] }])
+      }
+      return { status: 'accepted', message: 'accepted' }
+    }, undefined, { queuedStart: true })
+    const second = f.face.beginSubmission({ mode: 'queue', text: 'second', attachments: [] })
+    assert.equal((await f.face.prompt([{ type: 'text', text: 'second' }], 'queue', undefined, second.requestId)).ok, true)
+    assert.deepEqual(writes.map(x => x.method), state === 'aborted' ? ['thread/queue/add', 'thread/queue/start'] : ['thread/queue/add'])
+    if (state === 'aborted') assert.equal(writes[1]?.params?.queuedSubmissionId, 'second-row')
+  })
+}
 
 test('restored owner admission occupies one native queue row until the exact official body takes over', async t => {
   let writes = 0, nativeWrites = 0
@@ -457,7 +533,8 @@ test('native dock edits image-only input by preserving the image and appending t
   assert.equal(calls[0]?.method, 'thread/queue/update')
   assert.deepEqual(calls[0]?.params, { threadId: 'thread', queuedSubmissionId: row.id,
     input: [image, { type: 'text', text: 'Describe this image', text_elements: [] }] })
-  assert.deepEqual(queueInbox(f.face)?.['next-turn'][0]?.content, [{ type: 'text', text: 'Image attachment' }, { type: 'text', text: 'Describe this image' }])
+  const expectedImageLabel = (globalThis.document?.documentElement.lang || 'zh').toLowerCase().startsWith('zh') ? '[图片]' : '[Image]'
+  assert.deepEqual(queueInbox(f.face)?.['next-turn'][0]?.content, [{ type: 'text', text: expectedImageLabel }, { type: 'text', text: 'Describe this image' }])
 })
 
 for (const state of ['queued', 'rejected'] as const) test(`native dock dismisses a ${state} local delivery without a source queue write`, async t => {
@@ -736,4 +813,161 @@ test('native question presentation follows the accepted tail and is not revived 
   page = { ...page, entries: [assistant(20)], before: 20, after: 20 }
   await history.page({ around: 20 }, new AbortController().signal)
   assert.equal(face.questionPresentationHead().turnId, 'turn-two', 'reading an older page must not revive its question')
+})
+
+test('client queue edits and removes locally, retires each Enter acknowledgement, and gates the next send on fresh idle', async t => {
+  const operations: import('../src/remote/protocol.ts').SourceOperation[] = []
+  const options = { engine: 'antigravity', queueOwner: 'client' as const, imageDelivery: 'remote-path' as const, queuedSteer: true,
+    operate: async (op: import('../src/remote/protocol.ts').SourceOperation) => {
+      operations.push(op)
+      f.setSource({ status: 'running', activeTurnId: operations.length === 1 ? 'native-turn-A' : 'native-turn-B' })
+      return { ok: true as const, value: { status: 'accepted' as const, operationId: op.operationId, sessionId: op.sessionId, message: 'accepted' } }
+    } }
+  const f = await fixture(t, async () => assert.fail('unexpected native write'), async req => {
+    assert.deepEqual(req.receiptIds, ['photo-receipt'])
+    return { ok: true, value: { input: [{ type: 'localImage', path: '/source/upload/one photo.png' }] } }
+  }, options)
+  const send = async (text: string, image = false) => {
+    const parts: SessionPromptContentPart[] = [{ type: 'text', text }]
+    if (image) parts.push({ type: 'file', receiptId: 'photo-receipt' as never })
+    const submission = f.face.beginSubmission({ mode: 'queue', text, attachments: [] })
+    assert.equal((await f.face.prompt(parts, 'queue', undefined, submission.requestId)).ok, true)
+    return submission.requestId
+  }
+  const first = await send('first'), photo = await send('describe', true), removed = await send('remove')
+  assert.equal((await f.face.updateQueue(removed as never, { kind: 'remove' })).ok, true)
+  assert.equal((await f.face.updateQueue(photo as never, { kind: 'edit', content: [{ type: 'text', text: 'edited' }] })).ok, true)
+  f.face.update({ ...f.session, status: 'idle', activeTurnId: null })
+  assert.deepEqual(operations, [], 'a catalog reconnect cannot dispatch')
+  await f.live({ status: 'idle', activeTurnId: null })
+  await f.refreshHead()
+  f.face.update({ ...f.session, status: 'idle', activeTurnId: null })
+  await f.refreshHead()
+  assert.deepEqual(operations.map(op => op.operationId), [first])
+  assert.deepEqual(queueInbox(f.face)?.['next-turn'].map(row => row.id), [photo])
+  assert.deepEqual(f.face.getSnapshot().pendingSubmissions.map(row => row.requestId), [photo])
+  assert.deepEqual(f.entries(), [], 'Enter acceptance does not invent a native history entry')
+  await f.live({ status: 'idle', activeTurnId: null })
+  assert.deepEqual(operations.map(op => [op.kind, op.text, op.images]), [['send', 'first', undefined], ['send', 'edited\n/source/upload/one photo.png', undefined]])
+  assert.deepEqual(f.nativeReads, [])
+  assert.deepEqual(operations.map(op => op.operationId), [first, photo])
+  assert.deepEqual(queueInbox(f.face)?.['next-turn'], [])
+  assert.deepEqual(f.face.getSnapshot().pendingSubmissions, [])
+})
+
+test('the same pre-Enter idle page cannot release a second terminal submission', async t => {
+  const writes: string[] = []
+  const f = await fixture(t, async () => assert.fail('unexpected native queue write'), undefined, {
+    engine: 'antigravity', queueOwner: 'client', queuedSteer: true,
+    operate: async op => {
+      writes.push(op.text!)
+      return { ok: true, value: { status: 'accepted', operationId: op.operationId, sessionId: op.sessionId, message: 'Enter acknowledged' } }
+    },
+  })
+  for (const text of ['one', 'two']) await f.face.prompt([{ type: 'text', text }], 'queue')
+  await f.live({ status: 'idle', activeTurnId: null })
+  await f.refreshHead()
+  await f.refreshHead()
+  assert.deepEqual(writes, ['one'])
+  assert.equal(queueInbox(f.face)?.['next-turn'].length, 1)
+  await f.live({ status: 'idle', activeTurnId: null })
+  assert.deepEqual(writes, ['one', 'two'], 'a newer confirmed idle also covers a short turn between observations')
+  assert.deepEqual(f.nativeReads, [])
+})
+
+test('client steer interrupts the observed turn and waits for fresh idle before one priority send', async t => {
+  const calls: import('../src/remote/protocol.ts').SourceOperation[] = []
+  const f = await fixture(t, async () => assert.fail('unexpected native queue call'), undefined, { engine: 'pi', queueOwner: 'client', queuedSteer: true,
+    operate: async op => {
+      calls.push(op)
+      if (op.kind === 'send') f.setSource({ status: 'running', activeTurnId: 'native-priority-turn' })
+      return { ok: true, value: { status: 'accepted', operationId: op.operationId, sessionId: op.sessionId, message: 'ok' } }
+    } })
+  for (const text of ['first', 'priority']) await f.face.prompt([{ type: 'text', text }], 'queue')
+  const id = queueInbox(f.face)!['next-turn'][1]!.id
+  await f.face.updateQueue(id, { kind: 'steer' })
+  assert.deepEqual(calls.map(op => [op.kind, op.turnId]), [['cancel', 'exact-active-turn']])
+  await f.live({ status: 'waiting', pendingRequests: [{ id: 'approval', method: 'allow', params: {}, itemId: null, turnId: 'exact-active-turn' }] })
+  assert.equal(calls.length, 1)
+  await f.live({ status: 'idle', activeTurnId: null, pendingRequests: [] })
+  await f.refreshHead()
+  assert.deepEqual(calls.map(op => op.kind), ['cancel', 'send'])
+  assert.equal(calls[1]?.operationId, id)
+  assert.equal(calls[1]?.text, 'priority')
+  assert.equal(f.face.metadata.getSnapshot().activeTurnId, 'native-priority-turn')
+  assert.equal(queueInbox(f.face)?.['next-turn'].length, 1)
+  assert.deepEqual(f.nativeReads, [])
+})
+
+test('client-owned idle image waits for upload resolution and native Enter acknowledgement before accepting the draft', async t => {
+  const upload = Promise.withResolvers<void>(), ack = Promise.withResolvers<void>(), dispatched = Promise.withResolvers<void>()
+  const ops: import('../src/remote/protocol.ts').SourceOperation[] = []
+  const f = await fixture(t, async () => assert.fail('unexpected native queue call'), async () => {
+    await upload.promise
+    return { ok: true, value: { input: [{ type: 'localImage', path: '/remote/preview.png' }] } }
+  }, { engine: 'pi', queueOwner: 'client', imageDelivery: 'remote-path', operate: async op => {
+    ops.push(op); dispatched.resolve(); await ack.promise
+    return { ok: true, value: { operationId: op.operationId, sessionId: op.sessionId, status: 'accepted', message: 'acknowledged' } }
+  } })
+  let accepted = 0, retired = 0
+  const submission = f.face.beginSubmission({ mode: 'queue', text: '', attachments: [{ type: 'image', value: { previewUrl: 'blob:fixture' } }],
+    onAccept: () => accepted++, onRetire: () => retired++ })
+  const pending = f.face.prompt([{ type: 'file', receiptId: 'image-receipt' as never }], 'queue', undefined, submission.requestId)
+  await Promise.resolve()
+  assert.equal(ops.length, 0)
+  upload.resolve(); await dispatched.promise
+  await f.observe('native-history-id')
+  assert.equal(accepted, 0)
+  assert.equal(retired, 0)
+  assert.equal(f.face.getSnapshot().pendingSubmissions[0]?.requestId, submission.requestId)
+  ack.resolve()
+  assert.equal((await pending).ok, true)
+  assert.deepEqual(ops, [{ sessionId: f.session.id, operationId: submission.requestId, kind: 'send', text: '/remote/preview.png' }])
+  assert.equal(accepted, 1)
+  assert.equal(retired, 1)
+  assert.deepEqual(f.face.getSnapshot().pendingSubmissions, [])
+  assert.deepEqual(queueInbox(f.face)?.['next-turn'], [])
+  assert.deepEqual(f.nativeReads, [])
+})
+
+test('terminal session keeps the refused draft without claiming that it may have been dispatched', async t => {
+  const f = await fixture(t, async () => assert.fail('unexpected queue operation'), undefined, {
+    engine: 'antigravity', queueOwner: 'client', queuedSteer: true,
+    operate: async op => ({ ok: true, value: { status: 'rejected', operationId: op.operationId,
+      sessionId: op.sessionId, retryable: true, message: 'terminal busy' } }),
+  })
+  await f.live({ status: 'idle', activeTurnId: null })
+  const reply = await f.face.prompt([{ type: 'text', text: 'keep me' }], 'queue')
+  assert.equal(reply.ok, false)
+  if (!reply.ok) assert.equal((reply.error.details as { outcome?: string }).outcome, 'rejected')
+  assert.equal(queueInbox(f.face)?.['next-turn'].length, 1)
+})
+
+test('a local queue start distinguishes a retained refusal from a lost Enter receipt', async t => {
+  const sent: string[] = []
+  const f = await fixture(t, async () => assert.fail('unexpected native queue operation'), undefined, {
+    engine: 'antigravity', queueOwner: 'client', queuedSteer: true,
+    operate: async op => {
+      sent.push(op.operationId)
+      return { ok: true, value: { operationId: op.operationId, sessionId: op.sessionId, message: 'private source context',
+        ...(sent.length <= 2 ? { status: 'rejected' as const, retryable: true as const } : { status: 'indeterminate' as const }) } }
+    },
+  })
+  await f.live({ status: 'idle', activeTurnId: null })
+  const current = () => queueInbox(f.face)!['next-turn'][0]!
+  assert.equal((await f.face.prompt([{ type: 'text', text: 'keep me' }], 'queue')).ok, false)
+  const first = current()
+  assert.equal((await f.face.updateQueue(first.id as never, { kind: 'start' })).ok, true)
+  assert.equal(f.face.controlStatus.getSnapshot(), 'Queue item retained before dispatch')
+  assert.deepEqual(current().content, first.content)
+  assert.notEqual(current().id, first.id)
+  assert.equal(sent.length, 2)
+  assert.equal((await f.face.updateQueue(current().id as never, { kind: 'edit', content: [{ type: 'text', text: 'edited' }] })).ok, true)
+  assert.equal(f.face.controlStatus.getSnapshot(), null)
+  const uncertain = await f.face.updateQueue(current().id as never, { kind: 'start' })
+  assert.equal(uncertain.ok, false)
+  if (!uncertain.ok) assert.equal((uncertain.error.details as { outcome?: string }).outcome, 'indeterminate')
+  await f.live({ status: 'idle', activeTurnId: null })
+  assert.equal((await f.face.updateQueue(current().id as never, { kind: 'start' })).ok, false)
+  assert.equal(sent.length, 3)
 })

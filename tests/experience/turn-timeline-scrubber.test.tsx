@@ -131,7 +131,9 @@ test('sparse turns preview as 1/2 and 2/2; only the last committed turn reaches 
     await act(async () => pending.resolve())
     expect(reveal).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: /回合 2\/2/ }))
-    fireEvent.click(screen.getByRole('button', { name: /回到最新/ }))
+    const toLatestBtn = screen.getByRole('button', { name: /回到最新/ })
+    expect(toLatestBtn).toBeVisible()
+    fireEvent.click(toLatestBtn)
     await waitFor(() => expect(toLatest).toHaveBeenCalledOnce())
     expect(session.returnToLive).toHaveBeenCalledOnce()
 })
@@ -146,4 +148,21 @@ test('a single known turn has no scrubber; a second turn makes navigation availa
     expect(screen.queryByRole('navigation')).toBeNull()
     await act(() => owner.page({ around: 5 }, signal))
     expect(screen.getByRole('button', { name: /回合 1\/2/ })).toBeVisible()
+})
+
+test('a long directory filters by original ordinal and jumps to an artifact outside the mounted rows', () => {
+    const turns = Array.from({ length: 190 }, (_, i) => ({ turn: i + 22, title: 'subject ' + i, anchorSeq: i + 100, time: i, toolCount: 0 }))
+    const entries = [row(101, 'tool/call', { turn: 23, name: 'write_file', callId: 'artifact',
+        arguments: JSON.stringify({ Path: '/u/.gemini/antigravity-cli/brain/thread/outline.json' }) })]
+    const loadThrough = vi.fn(() => new Promise<void>(() => {}))
+    const session = { sourceEpoch: 'a', turnDirectory: { subscribe: idle, getSnapshot: () => turns }, loadThrough,
+        readingView: { snapshot: { subscribe: idle, getSnapshot: () => ({ entries }) } } }
+    render(<TurnTimelineScrubber owner={document.body} t={(key, args = {}) => zh[key].replace(/\{(\w+)\}/g, (_, name) => String(args[name]))}
+        session={session as never} language="zh"/>)
+    fireEvent.click(screen.getByRole('button', { name: /1\/190/ }))
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'subject 188' } })
+    expect(within(screen.getByRole('list')).getAllByRole('button')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: /回合 189/ })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'outline.json' }))
+    expect(loadThrough).toHaveBeenCalledWith(101, expect.any(AbortSignal))
 })

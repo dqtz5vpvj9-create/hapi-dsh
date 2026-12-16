@@ -26,9 +26,13 @@ test('all four authorized Codex actions are enabled, with only outstanding inten
         (id: string) => id === '@deepseek-ai/dsh-client-ui-primitives' ? { Button: 'button' } : require(id), module, module.exports)
     const root = createRoot(dom.window.document.querySelector('main')!)
     const metadata = { id: 'hhpi:machine:source:codex:test', status: 'idle', codex: { model: 'fixture' } } as SourceSession
-    const methods = Object.fromEntries(['thread/settings/update', 'thread/compact/start', 'review/start', 'thread/fork'].map(method => [method, 'write']))
+    const methods = {
+        ...Object.fromEntries(['thread/settings/update', 'thread/compact/start', 'review/start', 'thread/fork'].map(method => [method, 'write'])),
+        'collaborationMode/list': 'read',
+    }
     let records: NativeActionRecord[] = [], notify = () => {}
-    const session = { sourceDirectory: () => ({ capabilities: async () => ({ methods }) }),
+    let collabModes: Array<{ mode: string; id: string }> = [{ mode: 'default', id: 'default' }, { mode: 'plan', id: 'plan' }]
+    const session = { sourceDirectory: () => ({ capabilities: async () => ({ methods }), list: async () => collabModes }),
         nativeActions: { view: () => ({ getSnapshot: () => records, subscribe: (fn: () => void) => { notify = fn; return () => {} } }) } } as unknown as RemoteSourceSession
     const button = (label: string) => [...dom.window.document.querySelectorAll('button')].find(item => item.textContent === label)
     try {
@@ -39,5 +43,14 @@ test('all four authorized Codex actions are enabled, with only outstanding inten
         assert.equal(button('压缩上下文')?.disabled, true)
         assert.equal(button('分支会话')?.disabled, false)
         assert.equal(dom.window.document.querySelectorAll('[role=status]').length, 1)
+
+        const acpMeta = { id: 'hhpi:machine:source:antigravity:acp', engine: 'antigravity', status: 'idle', agent: { provider: 'antigravity', model: 'gemini-4', mode: 'plan' } } as unknown as SourceSession
+        await act(async () => { root.render(createElement(module.exports.CodexActions, { ctx: { get: () => undefined } as unknown as Context, metadata: acpMeta, session, zh: true })) })
+        assert.equal(button('切换为执行模式')?.disabled, false)
+
+        collabModes = [{ mode: 'default', id: 'default' }]
+        const claudeMeta = { id: 'hhpi:machine:source:claude:acp', engine: 'claude', status: 'idle', agent: { provider: 'claude', model: 'claude-sonnet' } } as unknown as SourceSession
+        await act(async () => { root.render(createElement(module.exports.CodexActions, { ctx: { get: () => undefined } as unknown as Context, metadata: claudeMeta, session, zh: true })) })
+        assert.equal(Boolean(button('切换为规划模式')), false, 'Claude must not expose Plan toggle when unsupported')
     } finally { await act(() => root.unmount()); dom.window.close() }
 })

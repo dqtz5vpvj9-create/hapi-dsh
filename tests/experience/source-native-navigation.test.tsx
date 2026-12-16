@@ -62,13 +62,17 @@ test('registered source entry opens exact native matches and returns to an actua
     act(() => f.readCommits.publish({ hostId: 'another-host', paneId: 'actual-pane', sessionBinding: f.binding,
         position: { kind: 'hhpi', epoch: 'wrong-host', seq: 999 }, at: 999 }))
     const entry = render(<f.Entry {...f.entryProps}/>)
-    await userEvent.click(screen.getByRole('button', { name: 'Search source history' })); entry.unmount()
+    await userEvent.click(screen.getByRole('button', { name: 'Search messages' })); entry.unmount()
     expect(f.close).toHaveBeenCalledOnce(); expect(f.openTab.mock.calls[0]![1].beside).toBeUndefined()
     const body = render(<f.Body {...f.bodyProps()}/>)
     await userEvent.type(screen.getByRole('searchbox', { name: 'Message query' }), 'needle')
-    await userEvent.click(screen.getByRole('button', { name: 'Search source' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Show message matches' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Open this match' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Search conversations' }))
+    const showMatches = await screen.findByRole('button', { name: 'Show message matches' })
+    expect(showMatches).toBeVisible()
+    await userEvent.click(showMatches)
+    const openMatch = await screen.findByRole('button', { name: 'Open this match' })
+    expect(openMatch).toBeVisible()
+    await userEvent.click(openMatch)
     expect(f.navigate).toHaveBeenLastCalledWith({ kind: 'reading', source: { kind: 'hhpi', hostId: 'original-host', sessionId: 'hhpi:machine:source:codex:found',
         identity: { machineId: 'machine', sourceId: 'source', engine: 'codex', nativeId: 'found' } }, position: { kind: 'native', turnId: 'exact-turn', itemId: 'exact-item' } }, expect.any(AbortSignal),
         { hostId: 'original-host', paneId: 'actual-pane', sessionId })
@@ -85,14 +89,18 @@ test('registered related-task entry stays source scoped and revocation clears re
         : request.method === 'thread/search' ? pending.promise : { thread: thread(String(request.params?.threadId), request.params?.threadId === 'original' ? 'parent' : null) })
     const entry = render(<f.Entry {...f.entryProps}/>)
     await userEvent.click(screen.getByRole('button', { name: 'Related tasks' })); entry.unmount()
+    expect(f.close).toHaveBeenCalledOnce()
+    expect(f.openTab).toHaveBeenCalledOnce()
     render(<f.Body {...f.bodyProps()}/>)
     await userEvent.click(await screen.findByRole('button', { name: 'Parent task' }))
     expect(f.navigate.mock.calls.at(-1)![0]).toMatchObject({ kind: 'session', source: { hostId: 'original-host', sessionId: 'hhpi:machine:source:codex:parent' } })
     await userEvent.click(screen.getByRole('button', { name: 'Message search' }))
-    await userEvent.type(screen.getByRole('searchbox', { name: 'Message query' }), 'secret')
-    await userEvent.click(screen.getByRole('button', { name: 'Search source' }))
+    const queryBox = screen.getByRole('searchbox', { name: 'Message query' })
+    expect(queryBox).toBeVisible()
+    await userEvent.type(queryBox, 'secret')
+    await userEvent.click(screen.getByRole('button', { name: 'Search conversations' }))
     act(f.revoke)
-    expect(screen.getByRole('alert')).toHaveTextContent('account or permission changed')
+    expect(screen.getByRole('alert')).toHaveTextContent('account or permissions changed')
     await act(async () => { pending.resolve({ data: [{ thread: thread('private-old'), snippet: 'Old account private result' }], nextCursor: null }); await pending.promise })
     expect(screen.queryByText('Old account private result')).not.toBeInTheDocument()
     expect(vi.mocked(f.api.nativeCall!).mock.calls.every(([request]) => ['thread/search', 'thread/read', 'thread/list'].includes(request.method))).toBe(true)
@@ -108,10 +116,10 @@ test('source navigation stays inside More input controls and closes that popup a
     render(<SourceControls ctx={f.ctx} props={props} initial={{ model: null, effort: null, permission: null, serviceTier: null }}
         permissionCapable={false} data={null} loading={false} busy={false} pending={null} error={null} sourceLocked={false}
         refresh={async () => {}} apply={async () => false}/>)
-    expect(screen.queryByRole('button', { name: 'Search source history' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Search messages' })).not.toBeInTheDocument()
     await userEvent.click(screen.getByRole('button', { name: 'More input controls' }))
     expect(screen.getByRole('dialog', { name: 'More input controls' })).toBeVisible()
-    await userEvent.click(screen.getByRole('button', { name: 'Search source history' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Search messages' }))
     expect(f.openTab).toHaveBeenCalledOnce(); expect(f.openTab.mock.calls[0]![1].beside).toBeUndefined()
     expect(screen.queryByRole('dialog', { name: 'More input controls' })).not.toBeInTheDocument()
     expect(f.api.nativeCall).not.toHaveBeenCalled()
@@ -122,14 +130,15 @@ test('an exact navigation record crosses the originating Conversation and isolat
         : { thread: thread(String(request.params?.threadId)) })
     const viewer = fixture(() => { throw new Error('The viewer graph must retain the original source read owner') })
     const entry = render(<origin.Entry {...origin.entryProps}/>)
-    await userEvent.click(screen.getByRole('button', { name: 'Search source history' })); entry.unmount()
+    await userEvent.click(screen.getByRole('button', { name: 'Search messages' })); entry.unmount()
+    expect(origin.openTab).toHaveBeenCalledOnce()
     render(<viewer.Body {...origin.bodyProps()}/>)
     await userEvent.type(screen.getByRole('searchbox', { name: 'Message query' }), 'needle')
-    await userEvent.click(screen.getByRole('button', { name: 'Search source' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Search conversations' }))
     expect(await screen.findByText('real origin result')).toBeVisible()
     expect(viewer.api.nativeCall).not.toHaveBeenCalled()
     act(viewer.revoke)
-    expect(screen.getByRole('alert')).toHaveTextContent('account or permission changed')
+    expect(screen.getByRole('alert')).toHaveTextContent('account or permissions changed')
     expect(screen.queryByText('real origin result')).not.toBeInTheDocument()
 })
 
@@ -137,7 +146,7 @@ test('a navigation record cannot cross an account or source-session boundary', a
     const origin = fixture(() => { throw new Error('A stale record cannot read the original source') })
     const viewer = fixture(() => { throw new Error('A foreign viewer cannot dispatch source reads') })
     const entry = render(<origin.Entry {...origin.entryProps}/>)
-    await userEvent.click(screen.getByRole('button', { name: 'Search source history' })); entry.unmount()
+    await userEvent.click(screen.getByRole('button', { name: 'Search messages' })); entry.unmount()
     viewer.replaceAccount()
     const body = render(<viewer.Body {...origin.bodyProps()}/>)
     expect(screen.queryByRole('searchbox')).not.toBeInTheDocument()
@@ -152,7 +161,7 @@ test('a navigation record cannot cross an account or source-session boundary', a
 test('registered approval dock uses the rendered binding rather than another canonical binding and retires settled cards', async () => {
     const approval: SourceApproval = { id: 'original-request', method: 'item/commandExecution/requestApproval', turnId: 'original-turn', itemId: 'original-item', params: { command: 'synthetic command', cwd: '/source' } }
     const listeners = new Set<() => void>()
-    let metadata = { id: sessionId, sourceOnline: true, status: 'running', activeTurnId: 'original-turn', pendingRequests: [approval] as SourceApproval[] }
+    let metadata = { id: sessionId, sourceOnline: true, capabilities: { send: true }, status: 'running', activeTurnId: 'original-turn', pendingRequests: [approval] as SourceApproval[] }
     const canonicalOperate = vi.fn(), operate = vi.fn(async (request: SourceOperation) => ({ sessionId, operationId: request.operationId, status: 'accepted', message: 'Source accepted original approval' }))
     const deliveries: readonly [] = [], snapshot = { removed: false }, empty = { getSnapshot: () => deliveries, subscribe: () => () => {} }
     const session = { sessionId, metadata: { getSnapshot: () => metadata, subscribe: (listener: () => void) => { listeners.add(listener); return () => listeners.delete(listener) } },
@@ -161,13 +170,13 @@ test('registered approval dock uses the rendered binding rather than another can
     let Dock: ComponentType<any> | undefined
     const localeListeners = new Set<() => void>()
     let active = 'zh'
-    const ctx = { locale: { getSnapshot: () => ({ active }), subscribe(listener: () => void) { localeListeners.add(listener); return () => localeListeners.delete(listener) } }, sessions: { binding: () => ({ session: { operate: canonicalOperate } }) },
-        slots: { inject(_name: string, install: () => () => void) { return install() }, register(_options: unknown, component: ComponentType<any>) { Dock = component; return () => {} } },
+    const ctx = { get: () => undefined, locale: { getSnapshot: () => ({ active }), subscribe(listener: () => void) { localeListeners.add(listener); return () => localeListeners.delete(listener) } }, sessions: { binding: () => ({ session: { operate: canonicalOperate } }) },
+        slots: { inject(_name: string, install: () => () => void) { return install() }, register(options: {name: string}, component: ComponentType<any>) { if (options.name === 'conversation.input.dock') Dock = component; return () => {} } },
     } as unknown as Context
     const stop = installRemoteSourceControls(ctx); onTestFinished(stop)
     const BoundDock = Dock!
     render(<BoundDock {...{ sessionId, sessionBinding: { session } }}/>)
-    expect(screen.getByRole('alert')).toHaveTextContent('Original source failure')
+    expect(screen.getByRole('alert')).toHaveTextContent('操作未能完成，请稍后重试。')
     expect(screen.getByRole('button', { name: '允许' })).toBeVisible()
     act(() => { active = 'en'; for (const listener of localeListeners) listener() })
     await userEvent.click(screen.getByRole('button', { name: 'Allow' }))
@@ -176,6 +185,46 @@ test('registered approval dock uses the rendered binding rather than another can
     expect(canonicalOperate).not.toHaveBeenCalled()
     act(() => { metadata = { ...metadata, pendingRequests: [] }; for (const listener of listeners) listener() })
     expect(screen.queryByRole('button', { name: 'Allow' })).not.toBeInTheDocument()
+})
+
+test('ACP sessions show Search and Related tasks navigation when advertised by capabilities', async () => {
+    const acpSessionId = 'hhpi:machine:agy-src:antigravity:acp-thread' as PropsRuntime<'conversation.input.left'>['sessionId']
+    const access = new AbortController()
+    const registrations = new Map<string, ComponentType<any>>()
+    const readCommits = new SourceReadCommits()
+    const navigate = vi.fn(async () => {})
+    const openTab = vi.fn()
+    const acpMetadata = { id: acpSessionId, machineId: 'machine', sourceId: 'agy-src', engine: 'antigravity', nativeId: 'acp-thread',
+        agent: { provider: 'antigravity', model: 'gemini-4' }, capabilities: { steer: true } }
+    const directory = { capabilities: vi.fn(async () => ({ protocolVersion: '0.165.0', runtime: 'acp',
+        methods: { 'thread/search': 'read', 'thread/searchOccurrences': 'read', 'thread/list': 'read', 'thread/read': 'read' }, unavailable: {} })) }
+    const binding = { sessionId: acpSessionId, session: {
+        metadata: { getSnapshot: () => acpMetadata, subscribe: () => () => {} },
+        sourceDirectory: () => directory,
+    } } as unknown as SessionBinding
+    const pane = { hostId: 'original-host', paneId: 'actual-pane', state: { getSnapshot: () => ({ focused: true, visible: true }), subscribe: () => () => {} }, openTab }
+    const api: NativeSourceQueryApi = {
+        nativeCapabilities: async () => ({ ok: true, value: await directory.capabilities() }),
+        nativeCall: vi.fn(),
+    }
+    const ctx = { get: (name: string) => name === 'hapiWorkspacePane' ? pane : undefined,
+        locale: { subscribe: () => () => {}, getSnapshot: () => ({ active: 'en' }) }, sessions: { binding: () => binding },
+        hhpiSessions: { ownsBinding: (value: SessionBinding) => value === binding,
+            captureWorkspaceAccess: () => ({ scope: 'acp-account', signal: access.signal, assertCurrent() { access.signal.throwIfAborted() } }) },
+        hapiWorkspaceUi: { readCommits }, remote: { hhpi: api }, sidebarRight: { openTabIn: vi.fn() },
+        sidebarRightTabs: { register: vi.fn(() => () => {}) },
+        slots: { inject(_name: string, install: () => () => void) { return install() }, register(options: { name: string; key?: string; id?: string }, component: ComponentType<any>) {
+            const key = options.key ?? options.id!; registrations.set(key, component); return () => { registrations.delete(key) }
+        } },
+    } as unknown as Context
+    const stop = installSourceNativeNavigation(ctx, { hostId: pane.hostId, navigate }); onTestFinished(() => { stop(); readCommits.dispose() })
+    const Entry = registrations.get('hhpi.native-navigation')!
+    const close = vi.fn()
+    render(<Entry source={{ sessionId: acpSessionId, sessionBinding: binding } as unknown as SourceInputProps} onClose={close}/>)
+    expect(await screen.findByRole('button', { name: 'Search messages' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Related tasks' })).toBeVisible()
+    await userEvent.click(screen.getByRole('button', { name: 'Search messages' }))
+    expect(openTab).toHaveBeenCalledOnce()
 })
 
 
@@ -187,14 +236,16 @@ test('registered current-conversation entry keeps explicit scope and opens the o
     act(() => f.readCommits.publish({ hostId: 'original-host', paneId: 'actual-pane', sessionBinding: f.binding,
         position: { kind: 'hhpi', epoch: 'original-epoch', seq: 73 }, at: 100 }))
     const entry = render(<f.Entry {...f.entryProps}/>)
-    expect(screen.getByRole('button', { name: 'Search source history' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Search messages' })).toBeVisible()
     await userEvent.click(screen.getByRole('button', { name: 'Search this conversation' })); entry.unmount()
     expect(f.api.nativeCall).not.toHaveBeenCalled()
     render(<f.Body {...f.bodyProps()}/>)
     expect(screen.getByRole('radio', { name: 'Current conversation' })).toBeChecked()
     await userEvent.type(screen.getByRole('searchbox', { name: 'Message query' }), 'known')
     await userEvent.click(screen.getByRole('button', { name: 'Search conversation' }))
-    await userEvent.click(await screen.findByRole('button', { name: 'Open this match' }))
+    const openMatch = await screen.findByRole('button', { name: 'Open this match' })
+    expect(openMatch).toBeVisible()
+    await userEvent.click(openMatch)
     expect(f.navigate.mock.calls.at(-1)![0]).toMatchObject({ kind: 'reading', source: { hostId: 'original-host', sessionId },
         position: { kind: 'native', turnId: 'original-turn', itemId: 'original-item' } })
     expect(f.navigate.mock.calls.at(-1)![2]).toEqual({ hostId: 'original-host', paneId: 'actual-pane', sessionId })

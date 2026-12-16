@@ -3,7 +3,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createElement, type ComponentType } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/src/client/index.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { installSourceCommandViews } from '../src/client/source-command-view.tsx'
 import type { ToolCallViewProps } from '@deepseek-ai/dsh-client-ui-tool/client'
@@ -27,7 +27,7 @@ test('source shell aliases render the registered official component and leave sp
     assert.ok(nativeAlias, 'native HHPI Codex calls must reach the same official Bash view')
     assert.equal(renderToStaticMarkup(createElement(nativeAlias.component as ComponentType<ToolCallViewProps>,
         { sessionId: 'hhpi:fixture:native:codex:thread', phase: 'start', block: { ...call({ command: 'npm test' }), name: 'codex.commandExecution' }, toolName: 'codex.commandExecution',
-            t: (key: string) => key } as unknown as ToolCallViewProps)), '<span data-official-bash="bash">npm test</span>')
+            t: (key: string) => key } as unknown as ToolCallViewProps)), '<div data-hhpi-tool-call="bash"><span data-official-bash="bash">npm test</span></div>')
     const Specialized = () => null
     const remove = slots.register({ name: 'tool.call.toolview', key: 'CodexBash', priority: 0 } as never, Specialized as never)
     assert.equal(slots.entriesOfSlot('tool.call.toolview').find(entry => entry.options.key === 'CodexBash')!.component, Specialized)

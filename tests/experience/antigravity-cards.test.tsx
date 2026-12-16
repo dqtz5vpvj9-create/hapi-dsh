@@ -5,7 +5,7 @@ import type { Context } from '@deepseek-ai/cordis'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { AssistantBlock, ConversationNodeContext, ConversationStartMatch, ToolResultNode } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/src/client/index.ts'
 import { fileAddressFor, absoluteFileAddress, sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import { installSourceMarkdown } from '../../src/client/source-markdown.tsx'
 import { fileContext } from '../source-file-context-fixture.ts'
@@ -90,6 +90,7 @@ test('single choice sends once, multi-select waits for confirmation, and rejecte
         { question: '语言', options: ['中文', 'English'] }, { question: '平台', options: ['Linux', 'macOS', 'Windows'], is_multi_select: true },
     ] })]}/>)
     fireEvent.click(screen.getByRole('button', { name: '中文' }))
+    expect(f.operate).toHaveBeenCalledTimes(1)
     fireEvent.click(screen.getByRole('button', { name: 'English' }))
     expect(f.operate).toHaveBeenCalledTimes(1)
     expect(f.operate).toHaveBeenCalledWith({ sessionId, operationId: expect.stringMatching(/^[\da-f-]{36}$/i), kind: 'send', text: '中文' })
@@ -163,6 +164,8 @@ test.each([
         const match: ConversationStartMatch = { event, role: 'start', location: { kind: 'unresolved' } }
         state = state ? definition.update({ ...context, state }, match) : definition.start(context, match, { previous: () => undefined })
     }
+    const placeholder = { event: { type: 'tool/call', data: { turn: 7, callId: 'q', name, arguments: '{}' } }, role: 'start' } as ConversationStartMatch
+    state = definition.update({ ...context, state: state! }, placeholder)
     const blocks = [assistantCall('write_file', write, 'w'), assistantCall('edit_file', edit, 'e'), assistantCall(name, ask, 'q')]
     const publication = definition.buildLocationData!({ ...context, state }, 'turn', null)
     expect(publication).toEqual({ kind: 'turn', turn: 7, key: ANTIGRAVITY_CARDS_DATA, value: blocks })
@@ -301,4 +304,43 @@ test('absolute Markdown addresses open in the bound source and foreign session a
     view.rerender(<Preview {...props} resourceAddress={sessionFileAddress('another-session', 'plan.md')}/>)
     expect(screen.queryByText('Brain artifact')).toBeNull()
     expect(screen.getByRole('alert')).toHaveTextContent('所属会话')
+})
+
+test('a non-Markdown brain artifact can be copied when the clipboard API rejects', async () => {
+    const path = '/home/u/.gemini/antigravity-cli/brain/thread/data.json'
+    const copy = vi.fn(() => (document.activeElement as HTMLTextAreaElement).value === path)
+    const previous = Object.getOwnPropertyDescriptor(document, 'execCommand')
+    Object.defineProperty(document, 'execCommand', { configurable: true, value: copy })
+    onTestFinished(() => { if (previous) Object.defineProperty(document, 'execCommand', previous); else Reflect.deleteProperty(document, 'execCommand') })
+    vi.stubGlobal('navigator', Object.assign(Object.create(navigator), { clipboard: { writeText: vi.fn().mockRejectedValue(new Error('denied')) } }))
+    render(<AntigravityStepCards {...fixture()} blocks={[assistantCall('write_file', { Path: path, Content: '{"result":1}' })]}/>)
+    expect(screen.getByText('data.json')).toBeVisible()
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '复制路径' })))
+    expect(copy).toHaveBeenCalledWith('copy')
+    expect(document.querySelector('textarea')).toBeNull()
+    expect(screen.queryByRole('alert')).toBeNull()
+})
+
+test('image preview opens the exact source document and releases the URL when closed', async () => {
+    const files = fileContext(), id = files.owner.binding.target.sessionId as SessionId, f = fixture('/source', true, id)
+    const path = '/source/.gemini/antigravity-cli/brain/thread/plot.png'
+    vi.spyOn(files.services.documents, 'open').mockImplementation(async document => ({
+        resource: { target: files.owner.binding.target, document }, fileName: 'plot.png',
+        mimeType: 'image/png', version: 'stat:initial', text: null, writable: false, bytes: 8,
+    }))
+    const read = vi.spyOn(files.services.documents, 'bytes')
+    const revoke = vi.fn()
+    vi.stubGlobal('URL', class extends URL {
+        static override createObjectURL() { return 'blob:local-preview' }
+        static override revokeObjectURL = revoke
+    })
+    Object.assign(f.ctx, { get: () => ({ resolve: async () => files }), hhpiSessions: { captureWorkspaceAccess: () => ({
+        scope: files.owner.scope, signal: new AbortController().signal, assertCurrent() {},
+    }) } })
+    const view = render(<AntigravityStepCards {...f} blocks={[assistantCall('write_file', { Path: path })]}/>)
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: '预览文档' })))
+    expect(screen.getByRole('img', { name: 'plot.png' })).toHaveAttribute('src', 'blob:local-preview')
+    expect(read).toHaveBeenCalledWith({ kind: 'file', path }, {}, expect.anything())
+    view.unmount()
+    expect(revoke).toHaveBeenCalledWith('blob:local-preview')
 })

@@ -1,0 +1,1617 @@
+{
+  "schemaVersion": 1,
+  "domain": "web",
+  "shard": 3,
+  "totalActions": 102,
+  "specs": {
+    "web:src/client/dsh-session.tsx::DshSessionForm::form::onSubmit@0": {
+      "guard": "DshSessionForm is mounted with a resolved host, pending is false, and pendingRef.current is false so a new or retried session submission is allowed.",
+      "trigger": "Submit <form> via onSubmit in DshSessionForm (src/client/dsh-session.tsx:53).",
+      "postcondition": "Prevents default form navigation, reuses attempt.current or allocates a fresh { hostId, directory, sessionId }, locks pendingRef/pending, invokes controller.createSession, and closes the modal if the form generation is still current.",
+      "negativeInvariant": "Synchronous double-submit or submission while pending/missing host dispatches at most one createSession call; empty cwd surfaces WorkspaceDirectoryRequired alert without locking uncertain mode; post-dispatch RPC failure preserves attempt.current sessionId for idempotent retry.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Boolean(controller.host(hostId)) && !pending && !pendingRef.current && controller.createSession RPC reachable",
+        "roundTripSequence": {
+          "healthy": "Host is resolved and createSession succeeds; form submission closes modal cleanly.",
+          "transientFault": "Host temporarily disappears (disabling submit) or createSession rejects before/after onDispatch (setting error alert, optionally entering uncertain retry mode, and resetting pendingRef/pending to false in finally).",
+          "recovered": "Host reconnects or RPC recovers; re-submitting (or clicking Retry in uncertain mode) reuses the exact attempt.current.sessionId without wedging pendingRef and closes the modal on success."
+        },
+        "recoverabilityInvariant": "pendingRef.current and pending state always reset in finally for the current generation after any transient createSession failure, and submit re-enables automatically once host availability returns.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/dsh-session.tsx::DshSessionForm::CreationChoice::onChange@0": {
+      "guard": "selectedHostId is undefined so host selection is rendered and !(pending || uncertain).",
+      "trigger": "Select a different machine via onChange on <CreationChoice> (label=\"Machine\") inside DshSessionForm (src/client/dsh-session.tsx:74).",
+      "postcondition": "Increments generation to invalidate in-flight folder creation, aborts active directory scan, clears listing/browsing/folder/attempt state, switches hostId, and resets directory to empty.",
+      "negativeInvariant": "When (pending || uncertain) is truthy, <CreationChoice> is disabled and switching machines is blocked; stale createDirectory or listDirectory resolutions from the prior host cannot overwrite the newly chosen host.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "selectedHostId === undefined && !(pending || uncertain)",
+        "roundTripSequence": {
+          "healthy": "Form is idle (pending=false, uncertain=false); Machine CreationChoice is enabled and switches hostId while aborting prior scans.",
+          "transientFault": "An in-flight createSession locks pending=true (disabling Machine selector) and rejects pre-dispatch with a transient validation/network error.",
+          "recovered": "finally resets pending=false while uncertain stays false; Machine CreationChoice re-enables and allows switching to another host without leaking stale async state."
+        },
+        "recoverabilityInvariant": "A transient pre-dispatch createSession failure never leaves pending or uncertain stuck true, so the Machine selector recovers interactivity immediately after settlement.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/dsh-session.tsx::DshSessionForm::Input::onChange@0": {
+      "guard": "DshSessionForm directory input is enabled (!(pending || uncertain)).",
+      "trigger": "Edit working directory text via onChange on <Input> (label=\"Working directory\") inside DshSessionForm (src/client/dsh-session.tsx:76).",
+      "postcondition": "Resets any previous submission attempt/error state via resetAttempt() and updates the controlled directory string.",
+      "negativeInvariant": "When (pending || uncertain) is truthy, <Input> is disabled so an in-flight or uncertain named-session retry cannot mutate its target directory mid-flight.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "!(pending || uncertain)",
+        "roundTripSequence": {
+          "healthy": "Directory <Input> is enabled and updates directory while clearing prior error via resetAttempt().",
+          "transientFault": "An in-flight createSession sets pending=true (disabling <Input>) and then rejects before onDispatch with a transient error.",
+          "recovered": "pending resets to false with uncertain=false; <Input> re-enables and editing the path clears the stale error alert via resetAttempt()."
+        },
+        "recoverabilityInvariant": "Pre-dispatch submission faults always release the pending lock so the Working directory input never remains permanently disabled.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/dsh-session.tsx::DshSessionForm::Button::onClick@0": {
+      "guard": "Selected host supports navigation.listDirectory with directoryBrowsing !== false and !(pending || uncertain || browsing).",
+      "trigger": "Click <Button> (label=\"Browse directories\") via onClick inside DshSessionForm (src/client/dsh-session.tsx:78).",
+      "postcondition": "Aborts any previous scan, calls host.navigation.listDirectory with trimmed directory (or undefined), and renders the directory browser populated with listing path, crumbs, and entries.",
+      "negativeInvariant": "When (pending || uncertain || browsing) is truthy, <Button> is disabled and triggers no scan; if listDirectory rejects, browsing resets to false and an alert error is displayed without corrupting prior state.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Boolean(host?.navigation.listDirectory) && host.directoryBrowsing !== false && !(pending || uncertain || browsing)",
+        "roundTripSequence": {
+          "healthy": "Clicking Browse directories invokes host.navigation.listDirectory and opens the populated directory browser region.",
+          "transientFault": "host.navigation.listDirectory rejects transiently (e.g. host timeout or permission glitch), showing an alert and releasing browsing=false in finally.",
+          "recovered": "Clicking Browse directories again calls listDirectory with a fresh AbortController, clears the alert, and renders the directory browser."
+        },
+        "recoverabilityInvariant": "browsing is cleared in finally for non-aborted scans so transient listDirectory failures never permanently disable the Browse directories button.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/dsh-session.tsx::DshSessionForm::Button::onClick@1": {
+      "guard": "Directory browser listing is open and !(browsing || pending || uncertain).",
+      "trigger": "Click <Button> (label=\"Home\") via onClick inside DshSessionForm (src/client/dsh-session.tsx:80).",
+      "postcondition": "Invokes browse(listing.home), updating listing and working directory input to the host home directory.",
+      "negativeInvariant": "When (browsing || pending || uncertain) is truthy, Home <Button> is disabled and emits no duplicate directory listing RPC.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Boolean(listing) && Boolean(host?.navigation.listDirectory) && !(browsing || pending || uncertain)",
+        "roundTripSequence": {
+          "healthy": "Clicking Home calls browse(listing.home) and syncs the directory input and browser listing to the home path.",
+          "transientFault": "listDirectory rejects transiently during Home navigation, surfacing an alert while keeping the existing listing mounted and resetting browsing=false.",
+          "recovered": "Re-clicking Home succeeds once listDirectory recovers, clearing the alert and updating directory to listing.home."
+        },
+        "recoverabilityInvariant": "A failed browse(listing.home) retains the open directory browser and releases browsing=false so Home remains clickable for immediate recovery.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/dsh-session.tsx::DshSessionForm::Button::onClick@2": {
+      "guard": "Directory browser listing has breadcrumb segments and !(browsing || pending || uncertain).",
+      "trigger": "Click a breadcrumb <Button> via onClick inside DshSessionForm (src/client/dsh-session.tsx:81).",
+      "postcondition": "Invokes browse(crumb.path), navigating the directory browser and directory input to the selected ancestor path.",
+      "negativeInvariant": "When (browsing || pending || uncertain) is truthy, breadcrumb <Button> is disabled and produces no navigation or error.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "listing.crumbs.length > 0 && Boolean(host?.navigation.listDirectory) && !(browsing || pending || uncertain)",
+        "roundTripSequence": {
+          "healthy": "Clicking a breadcrumb button calls browse(crumb.path) and navigates up to that ancestor directory.",
+          "transientFault": "listDirectory rejects transiently on breadcrumb click, showing an error alert while preserving current crumbs and resetting browsing=false.",
+          "recovered": "Clicking the breadcrumb again once listDirectory recovers clears the alert and updates both listing and directory input to crumb.path."
+        },
+        "recoverabilityInvariant": "Breadcrumb navigation failures never unmount the directory browser or leave browsing stuck true.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/dsh-session.tsx::DshSessionForm::Button::onClick@3": {
+      "guard": "Directory browser listing contains visible entries and !(browsing || pending || uncertain).",
+      "trigger": "Click a child directory entry <Button> via onClick inside DshSessionForm (src/client/dsh-session.tsx:82).",
+      "postcondition": "Invokes browse(entry.path), descending into the chosen subdirectory and syncing the directory input value.",
+      "negativeInvariant": "When (browsing || pending || uncertain) is truthy, entry <Button> is disabled; hidden entries remain filtered out until showHidden is enabled.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "listing.entries.length > 0 && Boolean(host?.navigation.listDirectory) && !(browsing || pending || uncertain)",
+        "roundTripSequence": {
+          "healthy": "Clicking a directory entry calls browse(entry.path) and descends into the subdirectory.",
+          "transientFault": "listDirectory rejects transiently when descending into entry.path, displaying an alert without losing the parent listing and clearing browsing=false.",
+          "recovered": "Re-clicking the directory entry after recovery succeeds, clears the alert, and updates the directory input to entry.path."
+        },
+        "recoverabilityInvariant": "Transient subdirectory read failures preserve the current directory listing and re-enable all entry buttons on settlement.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/dsh-session.tsx::DshSessionForm::input::onChange@0": {
+      "guard": "Directory browser section is rendered with listing available.",
+      "trigger": "Toggle checkbox <input> (label=\"Show hidden directories\") via onChange inside DshSessionForm (src/client/dsh-session.tsx:84).",
+      "postcondition": "Updates local hidden flag so dotfiles/hidden directory entries appear when checked and hide when unchecked without issuing network requests.",
+      "negativeInvariant": "Toggling visibility does not mutate directory input, trigger createSession, or issue extra listDirectory RPCs.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Show hidden directories checkbox in DshSessionForm only toggles local React boolean state (setHidden) to filter already-fetched listing.entries in memory; it has no disabled lock and performs zero RPC or storage I/O."
+      }
+    },
+    "web:src/client/dsh-session.tsx::DshSessionForm::Input::onChange@1": {
+      "guard": "Host supports navigation.createDirectory, listing is open, and !(pending || uncertain || creatingFolder).",
+      "trigger": "Type a new folder name via onChange on <Input> (aria-label=\"New directory\") inside DshSessionForm (src/client/dsh-session.tsx:85).",
+      "postcondition": "Updates controlled folder draft state, enabling the sibling Create folder button once trimmed text is non-empty.",
+      "negativeInvariant": "When (pending || uncertain || creatingFolder) is truthy, <Input> is disabled and ignores edits; whitespace-only input leaves Create folder disabled.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Boolean(host?.navigation.createDirectory) && Boolean(listing) && !(pending || uncertain || creatingFolder)",
+        "roundTripSequence": {
+          "healthy": "New directory <Input> is enabled and updates the controlled folder name draft.",
+          "transientFault": "An in-flight createDirectory call sets creatingFolder=true (disabling <Input>) and then rejects with a transient filesystem/RPC error.",
+          "recovered": "finally resets creatingFolder=false while preserving the typed draft; <Input> re-enables so the user can adjust the folder name and retry."
+        },
+        "recoverabilityInvariant": "creatingFolder always resets to false in finally on mkdir rejection so the New directory input never wedges disabled.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/dsh-session.tsx::DshSessionForm::Button::onClick@4": {
+      "guard": "Host supports createDirectory, listing is open, and !(!folder.trim() || pending || uncertain || creatingFolder).",
+      "trigger": "Click <Button> (label=\"Create\" in directory browser) via onClick inside DshSessionForm (src/client/dsh-session.tsx:86).",
+      "postcondition": "Calls host.navigation.createDirectory(listing.path, folder.trim()), clears folder input on success, and browses into the created directory.",
+      "negativeInvariant": "When (!folder.trim() || pending || uncertain || creatingFolder) is truthy, <Button> is disabled; mkdir rejection surfaces an alert without closing the form; host switch or cancel before settlement drops stale resolution.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Boolean(host?.navigation.createDirectory) && Boolean(listing) && Boolean(folder.trim()) && !(pending || uncertain || creatingFolder)",
+        "roundTripSequence": {
+          "healthy": "Clicking Create calls host.navigation.createDirectory, clears folder draft, and calls browse(createdPath).",
+          "transientFault": "createDirectory rejects transiently, surfacing an alert while preserving the folder draft and resetting creatingFolder=false in finally.",
+          "recovered": "Clicking Create again once mkdir succeeds clears the alert and folder draft and navigates into the newly created directory."
+        },
+        "recoverabilityInvariant": "Failed createDirectory calls preserve the draft folder name and clear creatingFolder=false so immediate retry succeeds without re-typing or reopening the dialog.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/dsh-session.tsx::DshSessionForm::Button::onClick@5": {
+      "guard": "DshSessionForm is mounted with close callback.",
+      "trigger": "Click <Button> (label=\"Cancel\") via onClick inside DshSessionForm (src/client/dsh-session.tsx:94).",
+      "postcondition": "Increments generation.current to invalidate any in-flight createSession/createDirectory settlement, resets pendingRef, and invokes close().",
+      "negativeInvariant": "Late async rejections or completions after Cancel cannot close a subsequent dialog or flash stale errors.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Cancel button in DshSessionForm synchronously bumps generation.current, clears pendingRef.current, and calls close(); it is never disabled by RPC/host state and performs no external I/O."
+      }
+    },
+    "web:src/client/remote-create-session.tsx::RemoteCreateSessionForm::form::onSubmit@0": {
+      "guard": "Online create-capable source is selected, directory.trim() is non-empty, and form is not submitting, busy, loading, opening, or blocked by an unresolved non-prepared record.",
+      "trigger": "Submit <form> via onSubmit inside RemoteCreateSessionForm (src/client/remote-create-session.tsx:133).",
+      "postcondition": "Locks submittingRef/submitting, invokes creation.start(source, directory, ...), clears newAttempt on result, and calls finish() when accepted.",
+      "negativeInvariant": "Empty cwd or offline/non-create source sets validation alert and sends zero create RPCs; synchronous double-submit is deduplicated via submittingRef so api.create executes at most once.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Boolean(source?.online && source.create && directory.trim()) && !(submitting || submittingRef.current || state.busy || state.loading || (unresolved && state.record?.phase !== 'prepared') || opening || openingRef.current)",
+        "roundTripSequence": {
+          "healthy": "Submitting the form invokes creation.start, receives accepted, resolves/opens the created conversation, and closes the form.",
+          "transientFault": "api.create rejects or returns rejected (or throws transiently), surfacing an alert while finally resets submittingRef.current and submitting to false.",
+          "recovered": "Once api.create recovers, re-submitting starts a clean creation attempt, opens the new session, and closes the form."
+        },
+        "recoverabilityInvariant": "submittingRef.current and submitting always release in finally after a transient creation error so the form never permanently deadlocks.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-create-session.tsx::RemoteCreateSessionForm::CreationChoice::onChange@0": {
+      "guard": "More than one candidate source exists in catalog and !(locked).",
+      "trigger": "Select a different agent connection via onChange on <CreationChoice> (label=\"Connection\") inside RemoteCreateSessionForm (src/client/remote-create-session.tsx:158).",
+      "postcondition": "Resets manualDirectory and defaultAttempt refs, switches sourceId, clears directory and form error so the new source can resolve its own default directory.",
+      "negativeInvariant": "When (locked) is truthy, <CreationChoice> is disabled; offline or non-create sources are marked disabled in the menu and cannot be selected.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "sources.length > 1 && !locked (submitting/loading/busy/unresolved/unpivoted-accepted all false)",
+        "roundTripSequence": {
+          "healthy": "Connection selector is unlocked and switches sourceId while clearing prior directory and defaultAttempt.",
+          "transientFault": "An indeterminate api.create locks unresolved=true (disabling Connection selector) or an agent goes temporarily offline in catalog.",
+          "recovered": "Abandoning via Start over or refreshing catalog clears locked/offline state, re-enabling Connection selection cleanly."
+        },
+        "recoverabilityInvariant": "Clearing an indeterminate creation record or refreshing online sources always restores locked=false so Connection selection recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-create-session.tsx::RemoteCreateSessionForm::SourceDirectoryPicker::onChange@0": {
+      "guard": "A source is selected and !(locked).",
+      "trigger": "Change or select a folder via onChange on <SourceDirectoryPicker> inside RemoteCreateSessionForm (src/client/remote-create-session.tsx:160).",
+      "postcondition": "Marks manualDirectory.current = true and updates directory state with the user-entered or picked path.",
+      "negativeInvariant": "When (locked) is truthy, <SourceDirectoryPicker> is disabled; manual clearing defeats late background default-home directory fetches.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Boolean(source) && !locked",
+        "roundTripSequence": {
+          "healthy": "SourceDirectoryPicker is unlocked and updates directory with manualDirectory=true.",
+          "transientFault": "In-flight creation or indeterminate response sets locked=true, disabling SourceDirectoryPicker.",
+          "recovered": "After transient rejection settles or Start over clears the unresolved record, locked returns to false and directory input accepts edits again."
+        },
+        "recoverabilityInvariant": "SourceDirectoryPicker always re-enables once locked transitions back to false after transient creation faults or abandonment.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-create-session.tsx::RemoteCreateSessionForm::CreationChoice::onChange@1": {
+      "guard": "Catalog contains at least one recent session cwd for the selected source and !(locked).",
+      "trigger": "Select a recent directory via onChange on <CreationChoice> (label=\"Recent directories on this Agent\") inside RemoteCreateSessionForm (src/client/remote-create-session.tsx:162).",
+      "postcondition": "Marks manualDirectory.current = true and fills the directory field with the chosen recent path.",
+      "negativeInvariant": "When (locked) is truthy, <CreationChoice> is disabled and cannot alter the directory of an active or confirming creation intent.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "directories.length > 0 && !locked",
+        "roundTripSequence": {
+          "healthy": "Recent directories CreationChoice is enabled and populates the directory input from catalog history.",
+          "transientFault": "An indeterminate creation sets unresolved=true (locked=true), disabling the Recent directories dropdown.",
+          "recovered": "Once Start over or recovery settles the unresolved record, locked becomes false and picking a recent directory works again."
+        },
+        "recoverabilityInvariant": "Releasing the form lock after a transient creation fault immediately restores recent directory selection without re-fetching catalog.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-create-session.tsx::RemoteCreateSessionForm::Button::onClick@0": {
+      "guard": "RemoteCreateSessionForm is mounted with close callback.",
+      "trigger": "Click <Button> (data-agent-id=\"dsh.web.create.cancel\", label=\"Cancel\") via onClick inside RemoteCreateSessionForm (src/client/remote-create-session.tsx:172).",
+      "postcondition": "Increments generation.current, clears submittingRef/openingRef locks, and invokes close().",
+      "negativeInvariant": "Cancelling does not discard durable creation ledger records and prevents stale in-flight open/create promises from closing future dialogs.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Cancel button in RemoteCreateSessionForm synchronously increments generation.current, resets submittingRef/openingRef, and invokes close(); it is never disabled and executes no RPC or storage calls."
+      }
+    },
+    "web:src/client/remote-create-session.tsx::RemoteCreateSessionForm::Button::onClick@1": {
+      "guard": "Rendered when (!catalogState && !catalogLoading) || catalogError is truthy.",
+      "trigger": "Click <Button> (data-agent-id=\"dsh.web.create.retry\", label=\"Retry\") via onClick inside RemoteCreateSessionForm (src/client/remote-create-session.tsx:173).",
+      "postcondition": "Invokes loadCatalog() to abort any stale request and re-fetch available remote sources from api.catalog.",
+      "negativeInvariant": "Failed catalog fetches display an alert without triggering session creation; when external catalogState is healthy and loading, Retry is hidden.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "((!catalogState && !catalogLoading) || Boolean(catalogError)) && api.catalog reachable",
+        "roundTripSequence": {
+          "healthy": "loadCatalog() resolves ok with online sources and clears catalogError.",
+          "transientFault": "api.catalog returns { ok: false } or rejects transiently, setting catalogError alert and exposing the Retry button while clearing loading/refreshing in finally.",
+          "recovered": "Clicking Retry aborts stale controllers, invokes api.catalog again, clears catalogError, and renders the recovered agent choices."
+        },
+        "recoverabilityInvariant": "Repeated transient catalog failures never leave catalogLoading stuck true, keeping Retry responsive until api.catalog succeeds.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-create-session.tsx::RemoteCreateSessionForm::Button::onClick@2": {
+      "guard": "Rendered when catalog loaded with zero sources, no pending creation record exists, and createDsh callback is supplied.",
+      "trigger": "Click <Button> (label=\"New DSH conversation\") via onClick inside RemoteCreateSessionForm (src/client/remote-create-session.tsx:175).",
+      "postcondition": "Invokes createDsh() to pivot the user cleanly into the local/host DSH session creation flow.",
+      "negativeInvariant": "When native sources exist or createDsh is omitted, the fallback button is not rendered and cannot divert away from native creation.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "New DSH conversation fallback button in RemoteCreateSessionForm is a synchronous UI pivot (onClick={createDsh}) rendered for an empty catalog; it carries no async lock or RPC dependency."
+      }
+    },
+    "web:src/client/remote-create-session.tsx::RemoteCreateSessionForm::Button::onClick@3": {
+      "guard": "Rendered when an unresolved creation record is in dispatching/confirming phase and !(state.busy || opening).",
+      "trigger": "Click <Button> (label=\"Refresh creation status\") via onClick inside RemoteCreateSessionForm (src/client/remote-create-session.tsx:177).",
+      "postcondition": "Invokes recover() which re-queries creation receipt using the exact original operationId and opens the session if confirmed accepted.",
+      "negativeInvariant": "When (state.busy || opening) is truthy, <Button> is disabled; recovery never allocates a new operationId or duplicates a session.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "unresolved && state.record?.phase !== 'prepared' && !(state.busy || opening) && api.create receipt check reachable",
+        "roundTripSequence": {
+          "healthy": "Refresh creation status confirms the pending operationId as accepted, resolves target, opens session, and closes dialog.",
+          "transientFault": "Initial creation and first Refresh creation status both return indeterminate (gateway timeout), keeping the exact operationId and releasing state.busy=false.",
+          "recovered": "Second Refresh creation status receives accepted for the same operationId, invokes finish(), opens the session, and closes the modal."
+        },
+        "recoverabilityInvariant": "Transient indeterminate receipts never wedge state.busy or mint a second operationId, enabling idempotent confirmation on recovery.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-create-session.tsx::RemoteCreateSessionForm::Button::onClick@4": {
+      "guard": "Rendered when an unresolved creation record is in dispatching/confirming phase and !(state.busy || opening).",
+      "trigger": "Click <Button> (label=\"Start over\") via onClick inside RemoteCreateSessionForm (src/client/remote-create-session.tsx:178).",
+      "postcondition": "Clears form error and invokes creation.abandon(), removing the stuck confirming ledger entry and unlocking the form.",
+      "negativeInvariant": "When (state.busy || opening) is truthy, <Button> is disabled and cannot race an active recovery or open call.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "unresolved && state.record?.phase !== 'prepared' && !(state.busy || opening)",
+        "roundTripSequence": {
+          "healthy": "Start over is enabled while confirming and abandons the unresolved record to re-enable Create.",
+          "transientFault": "An in-flight Refresh creation status sets state.busy=true (disabling Start over) and settles still indeterminate.",
+          "recovered": "state.busy clears back to false; Start over re-enables, clears error, abandons the stuck confirming record, and unlocks the form."
+        },
+        "recoverabilityInvariant": "Start over always re-enables once transient recovery attempts settle so the user is never trapped on a confirming record.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-create-session.tsx::RemoteCreateSessionForm::Button::onClick@5": {
+      "guard": "Rendered when state.record.phase === 'accepted' && !newAttempt and !(opening).",
+      "trigger": "Click <Button> (label=\"Open created conversation\") via onClick inside RemoteCreateSessionForm (src/client/remote-create-session.tsx:181).",
+      "postcondition": "Invokes finish() to resolve the confirmed target session, call open(), mark completeOpened, and close the dialog.",
+      "negativeInvariant": "When (opening) is truthy, <Button> is disabled; retrying open never calls api.create again and surfaces an alert if open() still fails.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "state.record?.phase === 'accepted' && !newAttempt && !opening && !openingRef.current && open()/api.resolve reachable",
+        "roundTripSequence": {
+          "healthy": "finish() resolves the created session, calls open(), marks completeOpened, and closes the dialog.",
+          "transientFault": "open() or resolveTarget() rejects transiently, surfacing the retry-open alert while finally clears openingRef.current and opening to false.",
+          "recovered": "Clicking Open created conversation retries finish() without calling api.create again, opens the session, and closes the dialog."
+        },
+        "recoverabilityInvariant": "openingRef and opening always reset in finally on open failure while preserving the accepted record for duplicate-free retry.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-create-session.tsx::RemoteCreateSessionForm::Button::onClick@6": {
+      "guard": "Rendered when state.record.phase === 'accepted' && !newAttempt and !(opening).",
+      "trigger": "Click <Button> (label=\"Create another conversation\") via onClick inside RemoteCreateSessionForm (src/client/remote-create-session.tsx:182).",
+      "postcondition": "Sets newAttempt to true and clears error, unlocking form inputs so the user can initiate a separate creation with a fresh operationId.",
+      "negativeInvariant": "When (opening) is truthy, <Button> is disabled; switching to newAttempt preserves the ability to open the previous accepted conversation.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "state.record?.phase === 'accepted' && !newAttempt && !opening",
+        "roundTripSequence": {
+          "healthy": "Button is enabled after accepted creation and sets newAttempt=true to unlock a new creation.",
+          "transientFault": "An in-flight finish() open attempt sets opening=true (disabling Create another conversation) and then rejects transiently.",
+          "recovered": "opening clears to false in finally; Create another conversation re-enables, clears the open error, and unlocks the form."
+        },
+        "recoverabilityInvariant": "A failed open attempt always clears opening=false so Create another conversation recovers interactivity instead of staying locked.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-create-session.tsx::RemoteCreateSessionForm::Button::onClick@7": {
+      "guard": "Rendered when state.record.phase === 'accepted' && newAttempt and !(opening).",
+      "trigger": "Click <Button> (label=\"Open last created conversation\") via onClick inside RemoteCreateSessionForm (src/client/remote-create-session.tsx:184).",
+      "postcondition": "Invokes finish() to resolve and open the previously accepted session without issuing a second create RPC.",
+      "negativeInvariant": "When (opening) is truthy, <Button> is disabled and openingRef prevents concurrent duplicate open() calls.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "state.record?.phase === 'accepted' && newAttempt && !opening && !openingRef.current && open()/api.resolve reachable",
+        "roundTripSequence": {
+          "healthy": "Clicking Open last created conversation invokes finish(), opens the previously accepted session, and closes the form.",
+          "transientFault": "open() rejects transiently, displaying the retry-open alert and releasing openingRef.current and opening=false.",
+          "recovered": "Clicking Open last created conversation again succeeds without calling api.create again, opens the session, and calls close()."
+        },
+        "recoverabilityInvariant": "Transient open failures in newAttempt mode release openingRef/opening and retain the accepted ledger entry for clean retry.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskHeader::Button::onClick@0": {
+      "guard": "refresh callback is provided and !(loading).",
+      "trigger": "Click <Button> (aria-label=\"Refresh status\") via onClick inside TaskHeader (src/client/remote-native-tasks.tsx:18).",
+      "postcondition": "Invokes controller.refresh() to re-read capabilities, queue items, and persistent goal state without executing pending writes.",
+      "negativeInvariant": "When (loading) is truthy, Refresh <Button> is disabled; refreshing never replays indeterminate mutations.",
+      "testFile": "tests/experience/hhpi-native-tasks.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Boolean(refresh) && !state.loading && api.nativeCapabilities/api.nativeCall reachable",
+        "roundTripSequence": {
+          "healthy": "Clicking Refresh status reads capabilities, goal, and queue cleanly and clears state.error.",
+          "transientFault": "nativeCall or nativeCapabilities fails transiently, rendering a feedback alert and resetting state.loading=false.",
+          "recovered": "Clicking Refresh status once backend recovers re-fetches goal and queue, clears the alert, and restores task controls."
+        },
+        "recoverabilityInvariant": "A transient refresh read failure never leaves state.loading stuck true, so Refresh status always stays recoverable.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskHeader::Button::onClick@1": {
+      "guard": "close callback is supplied to TaskHeader (via RemoteTaskPanel or RemoteTaskEntry modal).",
+      "trigger": "Click <Button> (aria-label=\"Close\") via onClick inside TaskHeader (src/client/remote-native-tasks.tsx:19).",
+      "postcondition": "Invokes close() to dismiss the task panel or modal dialog cleanly.",
+      "negativeInvariant": "When close prop is omitted, the Close button is not rendered; closing does not dispatch unintended goal or queue write RPCs.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "TaskHeader Close button synchronously invokes props.close() to dismiss the task dialog or panel; it is never gated by source connectivity, loading, or busy locks and performs zero RPCs."
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::Button::onClick@0": {
+      "guard": "A persistent goal exists, editor is closed, and !(blocked('goal', 'thread/goal/set') || goalDirty).",
+      "trigger": "Click <Button> (label=\"Pause goal\" or \"Resume goal\") via onClick inside TaskBody (src/client/remote-native-tasks.tsx:113).",
+      "postcondition": "Runs controller.setGoal preserving objective and tokenBudget while toggling status between paused and active.",
+      "negativeInvariant": "When (blocked('goal', 'thread/goal/set') || goalDirty) is truthy, <Button> is disabled; synchronous double-click is deduplicated by busyRef.",
+      "testFile": "tests/experience/hhpi-native-tasks.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Boolean(state.goal) && !sourceIsOffline(metadata) && !busy && !busyRef.current && state.capabilities?.methods['thread/goal/set'] === 'write' && !pendingGoal && !goalDirty",
+        "roundTripSequence": {
+          "healthy": "Clicking Pause/Resume goal dispatches thread/goal/set and updates goal status.",
+          "transientFault": "Source transitions offline (disabling Pause/Resume goal) or thread/goal/set rejects transiently (showing alert and resetting busyRef/busy in finally).",
+          "recovered": "Source reconnects and write RPC recovers; Pause/Resume goal re-enables and toggles goal status cleanly."
+        },
+        "recoverabilityInvariant": "Offline disconnects and transient thread/goal/set rejections never leave busyRef or the goal toggle permanently locked.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::Button::onClick@1": {
+      "guard": "A non-complete persistent goal exists, editor is closed, and !(blocked('goal', 'thread/goal/set') || goalDirty).",
+      "trigger": "Click <Button> (label=\"Mark goal complete\") via onClick inside TaskBody (src/client/remote-native-tasks.tsx:114).",
+      "postcondition": "Runs controller.setGoal with status=\"complete\" while preserving the exact goal objective and tokenBudget.",
+      "negativeInvariant": "When (blocked('goal', 'thread/goal/set') || goalDirty) is truthy, <Button> is disabled; once complete, the button is not rendered.",
+      "testFile": "tests/experience/hhpi-native-tasks.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Boolean(state.goal && state.goal.status !== 'complete') && !sourceIsOffline(metadata) && !busy && state.capabilities?.methods['thread/goal/set'] === 'write' && !pendingGoal && !goalDirty",
+        "roundTripSequence": {
+          "healthy": "Clicking Mark goal complete sends thread/goal/set(status='complete') and completes the goal.",
+          "transientFault": "Source goes offline (disabling the button) or thread/goal/set rejects transiently (surfacing alert and resetting busy=false).",
+          "recovered": "Source reconnects and backend recovers; Mark goal complete re-enables and completes the goal on retry."
+        },
+        "recoverabilityInvariant": "Transient disconnect or write failure releases busyRef/busy so Mark goal complete recovers without reopening the panel.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::Button::onClick@2": {
+      "guard": "state.goal is loaded (not undefined), editor is closed, and !(blocked('goal', 'thread/goal/set')).",
+      "trigger": "Click <Button> (label=\"Edit goal\" or \"Set goal\") via onClick inside TaskBody (src/client/remote-native-tasks.tsx:116).",
+      "postcondition": "Opens the local goal editor form and focuses the objective textarea without sending any write RPC.",
+      "negativeInvariant": "When (blocked('goal', 'thread/goal/set')) is truthy (e.g. offline, busy, or pending goal write), <Button> is disabled.",
+      "testFile": "tests/experience/hhpi-native-tasks.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "state.goal !== undefined && !sourceIsOffline(metadata) && !busy && state.capabilities?.methods['thread/goal/set'] === 'write' && !pendingGoal",
+        "roundTripSequence": {
+          "healthy": "Edit/Set goal is enabled when online and opens the goal editor form.",
+          "transientFault": "Source transitions offline (or a pending goal action exists), setting blocked('goal','thread/goal/set')=true and disabling Edit/Set goal.",
+          "recovered": "Source reconnects (or pending action settles); Edit/Set goal automatically re-enables and opens the goal editor."
+        },
+        "recoverabilityInvariant": "Edit/Set goal tracks live metadata connectivity and pending action stores so it unlocks automatically upon reconnect or settlement.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::Button::onClick@3": {
+      "guard": "A persistent goal exists and editor is closed.",
+      "trigger": "Click <Button> (aria-label=\"More goal actions\") via onClick inside TaskBody (src/client/remote-native-tasks.tsx:118).",
+      "postcondition": "Toggles goalMenu open state to expose the explicit destructive Clear goal menu item without immediately clearing the goal.",
+      "negativeInvariant": "Opening the menu executes zero RPCs; selecting Clear goal is disabled whenever blocked('goal', 'thread/goal/clear') is true.",
+      "testFile": "tests/experience/hhpi-native-tasks.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "More goal actions ellipsis anchor in TaskBody only toggles local React boolean state (setGoalMenu) to open or close the dropdown menu; it has no disabled lock and performs zero RPCs."
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::form::onSubmit@0": {
+      "guard": "Goal editor is open and Save goal action is allowed by thread/goal/set write capability.",
+      "trigger": "Submit <form> (aria-label=\"Edit goal\") via onSubmit inside TaskBody (src/client/remote-native-tasks.tsx:121).",
+      "postcondition": "Prevents default/propagation and runs controller.setGoal(objective, budget ? Number(budget) : null), closing editor on accepted outcome.",
+      "negativeInvariant": "Blank objective or non-positive/non-integer budget throws locally with an alert and sends zero RPCs; double-submit is blocked by busyRef.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "goalEditorOpen && !sourceIsOffline(metadata) && !busy && !busyRef.current && state.capabilities?.methods['thread/goal/set'] === 'write' && !pendingGoal",
+        "roundTripSequence": {
+          "healthy": "Submitting Edit goal invokes controller.setGoal and closes the editor via finishGoalEdit on accepted outcome.",
+          "transientFault": "Source disconnects (disabling Save goal while keeping draft open) or thread/goal/set rejects transiently (showing alert, preserving objective/budget draft, and resetting busyRef/busy).",
+          "recovered": "Source reconnects and backend recovers; re-submitting persists the preserved draft and closes the goal editor."
+        },
+        "recoverabilityInvariant": "Transient save failures preserve the user's edited objective and budget in the open form and release busyRef/busy for clean retry.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::textarea::onChange@0": {
+      "guard": "Goal editor is open and !(busy || Boolean(originalGoal)).",
+      "trigger": "Edit goal text via onChange on <textarea> (label=\"Goal objective\") inside TaskBody (src/client/remote-native-tasks.tsx:122).",
+      "postcondition": "Updates controlled objective draft and marks goalDirty = true so background refreshes do not clobber user input.",
+      "negativeInvariant": "When (busy || Boolean(originalGoal)) is truthy, <textarea> is disabled and cannot overwrite an unconfirmed pending goal request.",
+      "testFile": "tests/experience/hhpi-native-tasks.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "goalEditorOpen && !(busy || Boolean(originalGoal))",
+        "roundTripSequence": {
+          "healthy": "Goal objective <textarea> is enabled and updates objective draft with goalDirty=true.",
+          "transientFault": "Submitting goal yields indeterminate status, setting originalGoal truthy and disabling <textarea> while awaiting confirmation.",
+          "recovered": "Check original request resolves the pending goal action, clearing originalGoal and busy so <textarea> re-enables cleanly."
+        },
+        "recoverabilityInvariant": "Once an indeterminate goal action settles through receipt recovery, originalGoal clears and the Goal objective textarea unlocks.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::Input::onChange@0": {
+      "guard": "Goal editor is open and !(busy || Boolean(originalGoal)).",
+      "trigger": "Edit numeric token limit via onChange on <Input> (label=\"Token budget (optional)\") inside TaskBody (src/client/remote-native-tasks.tsx:123).",
+      "postcondition": "Updates controlled budget string and marks goalDirty = true for submission as a positive integer or null.",
+      "negativeInvariant": "When (busy || Boolean(originalGoal)) is truthy, <Input> is disabled; invalid negative/zero/fractional budgets are rejected on submit without RPC.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "goalEditorOpen && !(busy || Boolean(originalGoal))",
+        "roundTripSequence": {
+          "healthy": "Token budget <Input> is enabled and records numeric budget edits.",
+          "transientFault": "An indeterminate goal write sets originalGoal truthy and disables Token budget <Input> during confirmation.",
+          "recovered": "Settling the pending goal receipt clears originalGoal and busy, re-enabling Token budget <Input> for further edits."
+        },
+        "recoverabilityInvariant": "Transient goal confirmation locks clear automatically upon settlement so Token budget input never remains stuck disabled.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::Button::onClick@4": {
+      "guard": "Goal editor is open and !(busy || Boolean(originalGoal)).",
+      "trigger": "Click <Button> (label=\"Cancel editing\") via onClick inside TaskBody (src/client/remote-native-tasks.tsx:124).",
+      "postcondition": "Resets goalDirty and goalEditing to false, returning to read-only goal display and restoring the persisted objective.",
+      "negativeInvariant": "When (busy || Boolean(originalGoal)) is truthy, <Button> is disabled; cancelling a local draft sends zero RPCs.",
+      "testFile": "tests/experience/hhpi-native-tasks.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "goalEditorOpen && !(busy || Boolean(originalGoal))",
+        "roundTripSequence": {
+          "healthy": "Cancel editing is enabled and closes the goal editor while clearing goalDirty.",
+          "transientFault": "An indeterminate goal submission sets originalGoal truthy, disabling Cancel editing until confirmation settles.",
+          "recovered": "Check original request resolves originalGoal, re-enabling Cancel editing so clicking it cleanly dismisses the editor."
+        },
+        "recoverabilityInvariant": "Clearing originalGoal and busy on settlement always re-enables Cancel editing so users can exit the goal form.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::Button::onClick@5": {
+      "guard": "Queued message row is rendered and !(metadata.status !== 'idle' || blocked(queueIntent(row.id), 'thread/queue/start')).",
+      "trigger": "Click <Button> (label=\"Start this message\") via onClick inside TaskBody (src/client/remote-native-tasks.tsx:142).",
+      "postcondition": "Runs controller.start(row.id), dispatching thread/queue/start for that exact queuedSubmissionId and surfacing feedback.",
+      "negativeInvariant": "When (metadata.status !== 'idle' || blocked(queueIntent(row.id), 'thread/queue/start')) is truthy, <Button> is disabled; rapid double-click dispatches only one start RPC; rejection renders alert.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "metadata.status === 'idle' && !sourceIsOffline(metadata) && !busy && state.capabilities?.methods['thread/queue/start'] === 'write' && !pendingQueueItem",
+        "roundTripSequence": {
+          "healthy": "Clicking Start this message when idle/online dispatches thread/queue/start and applies cleanly.",
+          "transientFault": "Source transitions offline/running (disabling Start this message) or thread/queue/start rejects transiently (rendering alert and clearing busyRef/busy).",
+          "recovered": "Source returns to idle/online and backend recovers; Start this message re-enables and dispatches thread/queue/start successfully."
+        },
+        "recoverabilityInvariant": "Transient disconnect, busy-turn state, or start RPC rejection never permanently disables Start this message.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::Button::onClick@6": {
+      "guard": "Queued message row is rendered and !(blocked(queueIntent(row.id), 'thread/queue/update') || edits.has(row.id)).",
+      "trigger": "Click <Button> (label=\"Edit\") via onClick inside TaskBody (src/client/remote-native-tasks.tsx:143).",
+      "postcondition": "Adds row.id to the local edits map with its snapshot and text blocks, opening the inline queued-message editor.",
+      "negativeInvariant": "When (blocked(queueIntent(row.id), 'thread/queue/update') || edits.has(row.id)) is truthy, <Button> is disabled and opening an editor sends no RPC.",
+      "testFile": "tests/experience/hhpi-native-tasks.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "!sourceIsOffline(metadata) && !busy && state.capabilities?.methods['thread/queue/update'] === 'write' && !pendingQueueItem && !edits.has(row.id)",
+        "roundTripSequence": {
+          "healthy": "Edit button is enabled when online and opens the inline queued-message editor for row.id.",
+          "transientFault": "Source goes offline (or a pending update locks queueIntent(row.id)), disabling the Edit button.",
+          "recovered": "Source reconnects (or pending action settles); Edit button re-enables and opens the inline editor cleanly."
+        },
+        "recoverabilityInvariant": "Edit button re-enables automatically when source connectivity or pending queue intent state recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::Button::onClick@7": {
+      "guard": "Queued item is not at index 0 and !(index === 0 || blocked('queue-order', 'thread/queue/reorder')).",
+      "trigger": "Click <Button> (aria-label=\"Move up\") via onClick inside TaskBody (src/client/remote-native-tasks.tsx:144).",
+      "postcondition": "Runs controller.move(row.id, -1), refreshing current queue order and submitting thread/queue/reorder with swapped IDs.",
+      "negativeInvariant": "When (index === 0 || blocked('queue-order', 'thread/queue/reorder')) is truthy, <Button> is disabled; reorder rejection surfaces alert without corrupting UI.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "index > 0 && !sourceIsOffline(metadata) && !busy && state.capabilities?.methods['thread/queue/reorder'] === 'write' && !pendingQueueOrder",
+        "roundTripSequence": {
+          "healthy": "Clicking Move up on index > 0 submits thread/queue/reorder and applies the new queue order.",
+          "transientFault": "Source goes offline (disabling Move up) or thread/queue/reorder rejects transiently (surfacing alert and releasing busy=false).",
+          "recovered": "Source reconnects and backend recovers; Move up re-enables and reorders the queue cleanly."
+        },
+        "recoverabilityInvariant": "Transient reorder rejections and offline gaps always release busyRef/busy so Move up remains recoverable.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::Button::onClick@8": {
+      "guard": "Queued item is not the last item and !(index === state.queue!.length - 1 || blocked('queue-order', 'thread/queue/reorder')).",
+      "trigger": "Click <Button> (aria-label=\"Move down\") via onClick inside TaskBody (src/client/remote-native-tasks.tsx:145).",
+      "postcondition": "Runs controller.move(row.id, 1), refreshing queue order and submitting thread/queue/reorder.",
+      "negativeInvariant": "When (index === state.queue!.length - 1 || blocked('queue-order', 'thread/queue/reorder')) is truthy, <Button> is disabled; failed reorder surfaces an alert.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "index < state.queue.length - 1 && !sourceIsOffline(metadata) && !busy && state.capabilities?.methods['thread/queue/reorder'] === 'write' && !pendingQueueOrder",
+        "roundTripSequence": {
+          "healthy": "Clicking Move down submits thread/queue/reorder and updates queue order.",
+          "transientFault": "Source goes offline (disabling Move down) or thread/queue/reorder rejects transiently (displaying alert and clearing busy=false).",
+          "recovered": "Source reconnects and RPC recovers; Move down re-enables and succeeds on retry."
+        },
+        "recoverabilityInvariant": "Failed Move down mutations clear busyRef/busy without corrupting queue rows so retry works once backend recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::Button::onClick@9": {
+      "guard": "Queued message row is rendered and !(blocked(queueIntent(row.id), 'thread/queue/delete')).",
+      "trigger": "Click <Button> (aria-label=\"Cancel queued message\") via onClick inside TaskBody (src/client/remote-native-tasks.tsx:146).",
+      "postcondition": "Runs controller.remove(row.id), dispatching thread/queue/delete and refreshing the queue list on settlement.",
+      "negativeInvariant": "When (blocked(queueIntent(row.id), 'thread/queue/delete')) is truthy, <Button> is disabled; delete rejection displays an alert and retains the item.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "!sourceIsOffline(metadata) && !busy && state.capabilities?.methods['thread/queue/delete'] === 'write' && !pendingQueueItem",
+        "roundTripSequence": {
+          "healthy": "Clicking Cancel queued message calls thread/queue/delete and removes the item from the rendered queue.",
+          "transientFault": "Source goes offline (disabling button) or thread/queue/delete rejects transiently (displaying alert, retaining row, and resetting busy=false).",
+          "recovered": "Source reconnects and RPC recovers; clicking Cancel queued message again deletes the item and refreshes the queue."
+        },
+        "recoverabilityInvariant": "Transient delete failures preserve the queue row and release busyRef/busy so subsequent deletion succeeds.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::form::onSubmit@1": {
+      "guard": "Queued message editor is open for id, item still exists in queue, has editable text blocks, and thread/queue/update is allowed.",
+      "trigger": "Submit <form> (aria-label=\"Edit queued message\") via onSubmit inside TaskBody (src/client/remote-native-tasks.tsx:149).",
+      "postcondition": "Runs controller.edit(edit.original, edit.texts) and closes the local editor only when the update is accepted.",
+      "negativeInvariant": "If the item started or changed on the source before submit, controller.edit aborts without re-adding the message, displays an alert, and preserves the user's draft text.",
+      "testFile": "tests/experience/hhpi-native-tasks.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "edit.texts.length > 0 && Boolean(state.queue?.some(r => r.id === id)) && !sourceIsOffline(metadata) && !busy && state.capabilities?.methods['thread/queue/update'] === 'write' && !pendingQueueItem",
+        "roundTripSequence": {
+          "healthy": "Submitting Edit queued message sends thread/queue/update and closes the inline editor on accepted outcome.",
+          "transientFault": "Source goes offline (disabling Save queued edit while preserving draft) or thread/queue/update rejects transiently (showing alert, keeping editor open with draft, and clearing busy).",
+          "recovered": "Source reconnects and RPC recovers; re-submitting persists the preserved text edit and closes the inline editor."
+        },
+        "recoverabilityInvariant": "Transient update failures keep the edited text in the local edits map and release busyRef/busy so retry saves cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::textarea::onChange@1": {
+      "guard": "Queued message editor is open and !(busy || pending.some(action => action.intent === queueIntent(id))).",
+      "trigger": "Edit queued message text via onChange on <textarea> (label=\"Message text N\") inside TaskBody (src/client/remote-native-tasks.tsx:151).",
+      "postcondition": "Updates the edited text block in local edits state without touching the main chat composer.",
+      "negativeInvariant": "When (busy || pending.some(action => action.intent === queueIntent(id))) is truthy, <textarea> is disabled so in-flight confirmation drafts remain immutable.",
+      "testFile": "tests/experience/hhpi-native-tasks.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "edits.has(id) && !(busy || pending.some(action => action.intent === queueIntent(id)))",
+        "roundTripSequence": {
+          "healthy": "Message text <textarea> is enabled and updates the corresponding block in edits state.",
+          "transientFault": "Submitting queued edit returns indeterminate, creating a pending action for queueIntent(id) that disables <textarea>.",
+          "recovered": "Check original request settles the pending action, clearing the intent lock and re-enabling <textarea>."
+        },
+        "recoverabilityInvariant": "Settling a pending queue update intent always clears the disabled guard on the Message text textarea.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::Button::onClick@10": {
+      "guard": "Queued message editor is open for a queued submission id.",
+      "trigger": "Click <Button> (label=\"Close editor\") via onClick inside TaskBody (src/client/remote-native-tasks.tsx:153).",
+      "postcondition": "Removes id from the local edits map, dismissing the inline editor immediately.",
+      "negativeInvariant": "Closing the local editor never dispatches thread/queue/update or mutates remote queue state.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Close editor button in TaskBody synchronously deletes the entry from the local React edits Map (closeEdit(id)); it has no disabled lock and performs zero network or storage I/O."
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::TaskBody::Button::onClick@11": {
+      "guard": "At least one pending/indeterminate native queue or goal action exists and !(busy).",
+      "trigger": "Click <Button> (label=\"Continue pending action\" or \"Check original request\") via onClick inside TaskBody (src/client/remote-native-tasks.tsx:157).",
+      "postcondition": "Runs controller.check(action.intent) to query the original receipt or finish a prepared operation without creating a new duplicate write.",
+      "negativeInvariant": "When (busy) is truthy, <Button> is disabled; receipt recovery never issues a second distinct write request.",
+      "testFile": "tests/experience/hhpi-native-tasks.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "pending.length > 0 && !busy && !busyRef.current && receipt/call RPC reachable",
+        "roundTripSequence": {
+          "healthy": "Clicking Check original request queries the original receipt, clears the pending banner, and unlocks the intent.",
+          "transientFault": "Receipt query transiently rejects or returns still-indeterminate, surfacing alert/retaining pending notice while finally clears busyRef/busy.",
+          "recovered": "Clicking Check original request once receipt endpoint recovers resolves accepted, removes the pending banner, and unlocks all controls for that intent."
+        },
+        "recoverabilityInvariant": "Transient receipt-check failures never wedge busyRef/busy or duplicate writes, allowing repeated idempotent checks until settled.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-tasks.tsx::RemoteTaskEntry::Button::onClick@0": {
+      "guard": "RemoteTaskEntry toolbar button is mounted for the active session.",
+      "trigger": "Click <Button> (aria-label=\"Queue & Goal\") via onClick inside RemoteTaskEntry (src/client/remote-native-tasks.tsx:175).",
+      "postcondition": "Sets open = true, mounting the headless Modal containing RemoteTaskPanel with a close callback.",
+      "negativeInvariant": "Switching to a different session prop automatically closes the modal so previous session task state cannot leak.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Queue & Goal toolbar button in RemoteTaskEntry only calls setOpen(true) to mount the local Modal wrapper; it is never disabled by source connectivity and executes no RPC on click."
+      }
+    },
+    "web:src/client/source-notifications/index.tsx::Settings::Button::onClick@0": {
+      "guard": "Browser notifications are supported, permission is not denied, and !(state.busy || !state.supported || state.permission === 'denied').",
+      "trigger": "Click <Button> (label=\"Enable Push notifications\" or \"Retry notification setup\") via onClick inside Settings (src/client/source-notifications/index.tsx:38).",
+      "postcondition": "Invokes runtime.enablePush() to request permission if default, verify the service worker, subscribe with VAPID key, register with Host, and transition push state to on.",
+      "negativeInvariant": "When (state.busy || !state.supported || state.permission === 'denied') is truthy, <Button> is disabled; permission denial leaves push off with zero subscribe RPCs; subscribe RPC failure surfaces an alert and sets push to unknown.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "!state.busy && state.supported && state.permission !== 'denied' && PushManager + appPushSubscribe RPC reachable",
+        "roundTripSequence": {
+          "healthy": "Clicking Enable Push notifications subscribes via PushManager, calls appPushSubscribe, and transitions push to on.",
+          "transientFault": "appPushSubscribe rejects with 503 (setting push='unknown', surfacing alert, and relabeling to Retry notification setup) or permission is temporarily denied before being granted and refreshed; state.busy resets to false.",
+          "recovered": "Clicking Retry notification setup once backend/permission recovers succeeds, clears the alert, and transitions push to on."
+        },
+        "recoverabilityInvariant": "Transient PushManager or appPushSubscribe faults always reset state.busy=false so Retry notification setup can complete registration cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-notifications/index.tsx::Settings::Button::onClick@1": {
+      "guard": "Browser notifications are supported and !(state.busy || !state.supported).",
+      "trigger": "Click <Button> (label=\"Disable Push notifications\") via onClick inside Settings (src/client/source-notifications/index.tsx:40).",
+      "postcondition": "Invokes runtime.disablePush() to unsubscribe the browser PushSubscription, clear stored confirmation metadata, call appPushUnsubscribe, and set push to off.",
+      "negativeInvariant": "When (state.busy || !state.supported) is truthy, <Button> is disabled; failed browser unsubscribe surfaces an alert and avoids silently pretending push is disabled.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "!state.busy && state.supported && PushSubscription.unsubscribe + appPushUnsubscribe reachable",
+        "roundTripSequence": {
+          "healthy": "Clicking Disable Push notifications unsubscribes the browser subscription, calls appPushUnsubscribe, and transitions push to off.",
+          "transientFault": "subscription.unsubscribe() returns false or appPushUnsubscribe rejects transiently, surfacing an alert without falsely marking push off and clearing state.busy=false.",
+          "recovered": "Clicking Disable Push notifications again once browser/server recovers unsubscribes cleanly, clears the alert, and transitions push to off."
+        },
+        "recoverabilityInvariant": "A failed browser unsubscribe or host unsubscribe RPC always clears state.busy=false so Disable Push notifications stays retryable.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-notifications/index.tsx::Settings::Button::onClick@2": {
+      "guard": "Notification settings section is mounted and !(state.busy).",
+      "trigger": "Click <Button> (label=\"Refresh browser status\") via onClick inside Settings (src/client/source-notifications/index.tsx:41).",
+      "postcondition": "Invokes runtime.refreshPush() to re-read browser Notification.permission and pushManager subscription status (or re-run start() if settings are missing).",
+      "negativeInvariant": "When (state.busy) is truthy, <Button> is disabled; refresh errors are caught and displayed in the settings alert without crashing the panel.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "!state.busy && navigator.serviceWorker.getRegistration / pushManager.getSubscription reachable",
+        "roundTripSequence": {
+          "healthy": "Clicking Refresh browser status reconciles current Notification.permission and push subscription state.",
+          "transientFault": "pushManager.getSubscription or getRegistration rejects transiently, displaying an alert and keeping state.busy=false.",
+          "recovered": "Clicking Refresh browser status again succeeds and reconciles current browser permission and push subscription state without wedging busy."
+        },
+        "recoverabilityInvariant": "Refresh browser status catches browser API rejections and never wedges state.busy so subsequent refreshes reconcile live browser permission/subscription state.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-notifications/index.tsx::Settings::Checkbox::onChange@0": {
+      "guard": "Notification settings section is mounted.",
+      "trigger": "Toggle <Checkbox> (label=\"Show the unified sidebar unread count\") via onChange inside Settings (src/client/source-notifications/index.tsx:43).",
+      "postcondition": "Invokes runtime.setBadgeEnabled(checked), persisting preference in localStorage and reconciling the OS app badge.",
+      "negativeInvariant": "If localStorage write throws or App Badging is unsupported, preference state stays consistent and any storage failure is surfaced as a non-fatal alert.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "localStorage persistence and optional navigator.setAppBadge/clearAppBadge available",
+        "roundTripSequence": {
+          "healthy": "Toggling the badge checkbox updates badgeEnabled and persists hapi-app-badge-enabled in localStorage.",
+          "transientFault": "localStorage.setItem throws a transient QuotaExceededError, surfacing a non-fatal alert without breaking the checkbox.",
+          "recovered": "Once localStorage writes succeed again, toggling the checkbox persists the preference cleanly and clears the stale storage error."
+        },
+        "recoverabilityInvariant": "Transient localStorage or badging failures never wedge the badge checkbox, and subsequent successful writes persist cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-notifications/index.tsx::Settings::Button::onClick@3": {
+      "guard": "Not installed, not iOS-only install hint, beforeinstallprompt was captured (state.canInstall), and !(state.installing).",
+      "trigger": "Click <Button> (label=\"Install workspace\") via onClick inside Settings (src/client/source-notifications/index.tsx:49).",
+      "postcondition": "Invokes runtime.promptInstall(), clearing the single-use prompt handle and awaiting browser userChoice.",
+      "negativeInvariant": "When (state.installing) is truthy, <Button> is disabled; if prompt() rejects, installing resets to false and an alert error is shown.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "!state.installed && !state.iosInstall && state.canInstall && !state.installing && beforeinstallprompt handle available",
+        "roundTripSequence": {
+          "healthy": "A captured beforeinstallprompt enables Install workspace and invokes prompt() + userChoice.",
+          "transientFault": "prompt() rejects transiently, surfacing an alert and resetting state.installing=false while consuming the failed prompt event.",
+          "recovered": "A new beforeinstallprompt event re-exposes Install workspace with installing=false, and clicking invokes the fresh prompt successfully."
+        },
+        "recoverabilityInvariant": "A rejected install prompt always clears state.installing=false so future beforeinstallprompt events remain installable.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-notifications/index.tsx::Settings::Button::onClick@4": {
+      "guard": "Workspace updates section is mounted and !(state.updating).",
+      "trigger": "Click <Button> (label=\"Check for updates\") via onClick inside Settings (src/client/source-notifications/index.tsx:53).",
+      "postcondition": "Invokes runtime.checkUpdate() to trigger registration.update() and set updateReady = Boolean(registration.waiting).",
+      "negativeInvariant": "When (state.updating) is truthy, <Button> is disabled; network/worker update failure surfaces an alert without forcing a reload.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "!state.updating && serviceWorkerRegistration.update() reachable",
+        "roundTripSequence": {
+          "healthy": "Clicking Check for updates calls registration.update() and surfaces Save drafts and update when a waiting worker is present.",
+          "transientFault": "registration.update() rejects offline, surfacing an error alert without setting updating=true or forcing reload.",
+          "recovered": "Clicking Check for updates once online succeeds, sets updateReady=true, and exposes the enabled Save drafts and update button for the waiting worker."
+        },
+        "recoverabilityInvariant": "Offline or worker fetch errors during Check for updates leave updating=false so subsequent update checks succeed immediately.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-notifications/index.tsx::Settings::Button::onClick@5": {
+      "guard": "Workspace updates section is mounted and !(state.updating).",
+      "trigger": "Click <Button> (label=\"Save drafts and update\" or \"Save drafts and reload workspace\") via onClick inside Settings (src/client/source-notifications/index.tsx:54).",
+      "postcondition": "Invokes runtime.applyUpdate(), opening the non-cancelable saving dialog, flushing open editors via prepareUpdate, activating waiting worker, and reloading.",
+      "negativeInvariant": "When (state.updating) is truthy, <Button> is disabled; if prepareUpdate is missing or rejects, updating resets to false, reload is aborted, and an alert is shown.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "!state.updating && prepareUpdate() draft flush + waiting service worker activation succeed",
+        "roundTripSequence": {
+          "healthy": "Clicking Save drafts and update opens the saving dialog, flushes editors via prepareUpdate, and activates the waiting service worker.",
+          "transientFault": "prepareUpdate rejects transiently, aborting reload, closing the saving dialog, resetting state.updating=false, and showing an alert.",
+          "recovered": "Once prepareUpdate succeeds, clicking Save drafts and update again flushes drafts cleanly and posts activation to the waiting worker."
+        },
+        "recoverabilityInvariant": "A rejected prepareUpdate always resets state.updating=false and closes the modal saving dialog so the user is never soft-locked.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-notifications/index.tsx::Overlay::Button::onClick@0": {
+      "guard": "state.navigationFailure is present in Overlay and !(state.openingId !== null).",
+      "trigger": "Click <Button> (label=\"Retry\") via onClick inside Overlay (src/client/source-notifications/index.tsx:82).",
+      "postcondition": "Invokes runtime.retryNavigation() to re-resolve and open the failed notification reference, clearing navigationFailure on success.",
+      "negativeInvariant": "When (state.openingId !== null) is truthy, Retry <Button> is disabled; failed retries keep the alert visible without unhandled promise rejections.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Boolean(state.navigationFailure) && state.openingId === null && appNotificationResolve + openSource reachable",
+        "roundTripSequence": {
+          "healthy": "Clicking Retry resolves the stored notification target, calls openSource, and clears the navigationFailure banner.",
+          "transientFault": "appNotificationResolve or openSource rejects transiently (even across repeated retries), keeping the navigationFailure alert visible and resetting openingId=null.",
+          "recovered": "Clicking Retry once the target machine/RPC recovers resolves and opens the conversation and clears navigationFailure."
+        },
+        "recoverabilityInvariant": "Failed navigation retries always release state.openingId=null and keep the original target reference intact for subsequent recovery.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-notifications/index.tsx::Overlay::Button::onClick@1": {
+      "guard": "state.navigationFailure alert article is rendered in Overlay.",
+      "trigger": "Click <Button> (aria-label=\"Dismiss navigation error\") via onClick inside Overlay (src/client/source-notifications/index.tsx:83).",
+      "postcondition": "Invokes runtime.dismissNavigationError(), removing the navigation failure banner from the overlay stack.",
+      "negativeInvariant": "Dismissing the error alert sends no RPC and leaves unrelated toast notifications intact.",
+      "testFile": "tests/experience/app-notifications-settings.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Dismiss navigation error button in Overlay synchronously calls runtime.dismissNavigationError() to null out in-memory navigationFailure state; it is never disabled and performs zero RPC or storage I/O."
+      }
+    },
+    "web:src/client/source-notifications/index.tsx::Overlay::Button::onClick@2": {
+      "guard": "Notification toast article is rendered in Overlay and !(state.openingId === notice.id).",
+      "trigger": "Click <Button> (label=\"Open conversation\") via onClick inside Overlay (src/client/source-notifications/index.tsx:85).",
+      "postcondition": "Invokes runtime.open(notice) to resolve and navigate to the exact target conversation, dismissing the toast on success.",
+      "negativeInvariant": "When (state.openingId === notice.id) is truthy, <Button> is disabled; if resolve or openSource fails, navigationFailure is surfaced and the toast is not silently lost.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "state.openingId !== notice.id && appNotificationResolve + openSource reachable",
+        "roundTripSequence": {
+          "healthy": "Clicking Open conversation resolves the notice, opens the target session, and dismisses the toast.",
+          "transientFault": "appNotificationResolve or openSource fails transiently, surfacing navigationFailure while retaining the toast and resetting state.openingId=null.",
+          "recovered": "Clicking Open conversation on the preserved toast once RPC recovers navigates to the session and dismisses the toast cleanly."
+        },
+        "recoverabilityInvariant": "Failed Open conversation attempts keep the toast in the overlay stack and reset openingId=null so direct retry succeeds.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-notifications/index.tsx::Overlay::Button::onClick@3": {
+      "guard": "Notification toast article is rendered in Overlay.",
+      "trigger": "Click <Button> (aria-label=\"Dismiss notification\") via onClick inside Overlay (src/client/source-notifications/index.tsx:86).",
+      "postcondition": "Invokes runtime.dismiss(notice.id), removing only that notification from the visible overlay stack.",
+      "negativeInvariant": "Dismissing a notification never triggers navigation, resolve RPCs, or dismissal of sibling notices.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Dismiss notification button in Overlay synchronously invokes runtime.dismiss(notice.id) to filter one item from the in-memory notices array; it carries no async lock or external dependency."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::button::onClick@0": {
+      "guard": "KeyEditor dialog is open with preview rows containing keys.",
+      "trigger": "Click a keycap <button> in keyboard-layout-preview via onClick inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:63).",
+      "postcondition": "Sets selectedId to the clicked key's id, loading its label, kind, sequence, and combo fields into the editor form.",
+      "negativeInvariant": "A synthetic click immediately following a completed pointer drag (event.detail > 0 && suppressDragClickRef.current) is suppressed so drag-reordering does not mis-select.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Preview keycap button in KeyEditor only updates local React state via setSelectedId(key.id) with a synchronous post-drag click suppression ref; it performs zero async, network, or storage I/O."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::select::onChange@0": {
+      "guard": "KeyEditor dialog is open.",
+      "trigger": "Change navigation layout via onChange on <select> (aria-label=\"Navigation layout\") inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:98).",
+      "postcondition": "Calls props.onSettingsChange with updated navMode ('aligned' or 'inline') while preserving other toolbar settings.",
+      "negativeInvariant": "Changing layout mode never mutates the keys array or discards custom key definitions.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Navigation layout <select> in KeyEditor synchronously emits props.onSettingsChange({ ...props.settings, navMode }) with no async lock or direct I/O; storage error recovery is owned by the parent preferences boundary."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::input::onChange@0": {
+      "guard": "KeyEditor dialog is open.",
+      "trigger": "Toggle checkbox <input> (label=\"Uniform grid\") via onChange inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:99).",
+      "postcondition": "Calls props.onSettingsChange with uniformGrid set to the new boolean value.",
+      "negativeInvariant": "Toggling uniformGrid preserves navMode, minKeyWidth, and all key entries.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Uniform grid checkbox in KeyEditor synchronously calls props.onSettingsChange with the toggled boolean; it holds no async state and cannot enter a transient fault state inside KeyEditor."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::input::onChange@1": {
+      "guard": "KeyEditor dialog is open.",
+      "trigger": "Adjust range <input> (aria-label=\"Minimum key width\") via onChange inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:100).",
+      "postcondition": "Calls props.onSettingsChange with numeric minKeyWidth clamped by input min=0 max=64.",
+      "negativeInvariant": "Adjusting key width does not trigger key layout mutations or reset selection.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Minimum key width range slider in KeyEditor synchronously passes Number(event.target.value) to props.onSettingsChange without async locks, network requests, or direct storage writes."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::select::onChange@1": {
+      "guard": "KeyEditor dialog is open and builtin key placement list is rendered.",
+      "trigger": "Change a builtin key's row via onChange on <select> (aria-label=\"<label>: Placement\") inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:105).",
+      "postcondition": "Appends the builtin key if absent and calls props.onChange(placeKey(...)) to place it on row 0 (off), 1, or 2.",
+      "negativeInvariant": "Moving a builtin key off the toolbar (row 0) retains it for snippets/catalog without corrupting remaining row columns.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Built-in key row placement <select> in KeyEditor runs pure array math placeKey(...) and synchronously notifies props.onChange; external persistence recovery is handled in ComposedTerminal::KeyEditor::onChange@0."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::select::onChange@2": {
+      "guard": "KeyEditor dialog is open.",
+      "trigger": "Select an existing key or 'New custom key' via onChange on <select> (aria-label=\"Key to edit\") inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:113).",
+      "postcondition": "Updates selectedId and syncs form fields (label, kind, baseKey, modifiers, rawSend) to the selected key or blank custom defaults.",
+      "negativeInvariant": "Selecting empty value '' disables Save, Remove, Row, Move left, and Move right controls so nonexistent keys cannot be mutated.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Key to edit dropdown in KeyEditor solely calls local setSelectedId(event.target.value) to hydrate local form inputs from props.keys; it has no external dependency or transient fault surface."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::input::onChange@2": {
+      "guard": "KeyEditor dialog is open.",
+      "trigger": "Edit key label via onChange on <input> (label=\"Label\") inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:119).",
+      "postcondition": "Updates local label draft (up to maxLength 20) without persisting until Save or Add key is clicked.",
+      "negativeInvariant": "Empty or whitespace-only label keeps both Save and Add key buttons disabled so unlabeled keys cannot be saved.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Key label text <input> in KeyEditor only updates local React string state via setLabel(event.target.value) with no disabled lock, RPC, or persistence side effect."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::select::onChange@3": {
+      "guard": "KeyEditor dialog is open.",
+      "trigger": "Change key action kind via onChange on <select> (aria-label=\"Action\") inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:122).",
+      "postcondition": "Updates local kind state, dynamically revealing raw sequence/presets for 'raw' or baseKey/modifier checkboxes for 'key'.",
+      "negativeInvariant": "Switching action kind does not invoke props.onChange prematurely before Save or Add key.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Action kind <select> in KeyEditor only toggles local kind state via setKind(...) to switch visible form subfields synchronously without invoking any external API."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::select::onChange@4": {
+      "guard": "A key is currently selected (!(!selected)).",
+      "trigger": "Change selected key placement via onChange on <select> (aria-label=\"Placement\") inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:131).",
+      "postcondition": "Calls props.onChange(placeKey(props.keys, selectedId, targetRow)) to move the selected key to row 0, 1, or 2.",
+      "negativeInvariant": "When (!selected) is truthy, Placement <select> is disabled and emits no layout change.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Selected key Placement <select> in KeyEditor synchronously computes placeKey(props.keys, selectedId, row) and calls props.onChange; its disabled flag depends solely on local selectedId."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::Button::onClick@0": {
+      "guard": "A key on row 1 or 2 is selected (!(!selected || !destination)).",
+      "trigger": "Click <Button> (label=\"Move left\") via onClick inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:132).",
+      "postcondition": "When index > 0 in its row, calls props.onChange(placeKey(...)) to shift the selected key one slot left.",
+      "negativeInvariant": "When (!selected || !destination) is truthy, <Button> is disabled; clicking when already at index 0 is a safe no-op without calling props.onChange.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Move left button in KeyEditor synchronously reorders the selected key within its row array via placeKey and invokes props.onChange; it has no async lock or external I/O."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::Button::onClick@1": {
+      "guard": "A key on row 1 or 2 is selected (!(!selected || !destination)).",
+      "trigger": "Click <Button> (label=\"Move right\") via onClick inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:136).",
+      "postcondition": "When not already the last key in its row, calls props.onChange(placeKey(...)) to shift the selected key one slot right.",
+      "negativeInvariant": "When (!selected || !destination) is truthy, <Button> is disabled; clicking on the rightmost key is a safe no-op without calling props.onChange.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Move right button in KeyEditor synchronously shifts the selected key one slot right via placeKey and invokes props.onChange; its disabled guard is purely local selection state."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::select::onChange@5": {
+      "guard": "Selected action kind is 'raw'.",
+      "trigger": "Pick a macro preset via onChange on <select> (aria-label=\"Macro presets\") inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:142).",
+      "postcondition": "Populates local label and escaped rawSend fields from the chosen MACRO_PRESETS entry.",
+      "negativeInvariant": "Selecting an empty/invalid preset index leaves existing draft values untouched and never calls props.onChange.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Macro presets <select> in KeyEditor reads a static in-memory MACRO_PRESETS table and updates local setLabel/setRawSend draft states with zero network or storage interaction."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::textarea::onChange@0": {
+      "guard": "Selected action kind is 'raw'.",
+      "trigger": "Type raw escape sequence via onChange on <textarea> (aria-label=\"Text to send\") inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:146).",
+      "postcondition": "Updates local rawSend text to be parsed via parseSendSequence upon Save or Add key.",
+      "negativeInvariant": "Typing into rawSend does not write to the terminal or alter saved keys until Save/Add is confirmed.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Text to send <textarea> in KeyEditor only updates local rawSend string state synchronously; it never talks to the terminal PTY, network, or browser storage."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::select::onChange@6": {
+      "guard": "Selected action kind is 'key'.",
+      "trigger": "Select a base key via onChange on <select> (aria-label=\"Key\") inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:150).",
+      "postcondition": "Updates local baseKey used by encodeCombo(baseKey, modifiers) when saving or adding the shortcut.",
+      "negativeInvariant": "When kind !== 'key', baseKey selector is unmounted and does not affect raw or action keys.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Base key <select> in KeyEditor updates local baseKey React state from static BASE_KEY_OPTIONS; it has no async dependency, lock, or external fault domain."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::input::onChange@3": {
+      "guard": "Selected action kind is 'key'.",
+      "trigger": "Toggle Ctrl/Shift/Alt checkbox <input> via onChange inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:156).",
+      "postcondition": "Updates the corresponding modifier flag in local modifiers state for combo encoding.",
+      "negativeInvariant": "Toggling one modifier preserves all other modifier flags and does not persist until Save or Add key.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Ctrl/Shift/Alt modifier checkboxes in KeyEditor synchronously toggle booleans in local modifiers React state without touching terminal streams, storage, or RPCs."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::Button::onClick@2": {
+      "guard": "An existing key is selected and label is non-blank (!(!selected || !label.trim())).",
+      "trigger": "Click <Button> (label=\"Save\") via onClick inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:162).",
+      "postcondition": "Replaces the selected key's label, send, action, and modifier in-place while preserving its row/col position and calls props.onChange.",
+      "negativeInvariant": "When (!selected || !label.trim()) is truthy, Save <Button> is disabled and cannot produce empty-label keys or orphan entries.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Save button in KeyEditor maps props.keys synchronously in memory and calls props.onChange; any transient localStorage persistence failure is covered at ComposedTerminal::KeyEditor::onChange@0."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::Button::onClick@3": {
+      "guard": "Label draft is non-blank (!(!label.trim())).",
+      "trigger": "Click <Button> (label=\"Add key\") via onClick inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:163).",
+      "postcondition": "Creates a new custom-<randomId> TouchBarKey appended to row 2, calls props.onChange, and selects the new key id.",
+      "negativeInvariant": "When (!label.trim()) is truthy, Add key <Button> is disabled and produces no custom key.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Add key button in KeyEditor synchronously constructs a TouchBarKey object, calls props.onChange([...props.keys, key]), and updates local selectedId; persistence recovery lives in ComposedTerminal."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::Button::onClick@4": {
+      "guard": "An existing key is selected (!(!selected)).",
+      "trigger": "Click <Button> (label=\"Remove key\") via onClick inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:172).",
+      "postcondition": "Filters out selectedId from props.keys, calls props.onChange with the remaining keys, and selects the first remaining key (or '').",
+      "negativeInvariant": "When (!selected) is truthy, Remove key <Button> is disabled and emits no mutation.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Remove key button in KeyEditor synchronously filters selectedId out of props.keys, invokes props.onChange, and updates selectedId with zero async locks or direct I/O."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::Button::onClick@5": {
+      "guard": "KeyEditor dialog is open.",
+      "trigger": "Click <Button> (label=\"Reset layout\") via onClick inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:177).",
+      "postcondition": "Restores DEFAULT_TOUCHBAR_KEYS (retaining custom/off-bar keys at row 0), resets settings to DEFAULT_TOOLBAR_SETTINGS, and selects the first default key.",
+      "negativeInvariant": "Resetting toolbar layout never deletes user-authored custom snippet keys (they are moved to row 0).",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Reset layout button in KeyEditor synchronously rebuilds the default key array and emits props.onChange/props.onSettingsChange from in-memory constants without network or async state."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::Button::onClick@6": {
+      "guard": "KeyEditor dialog is open.",
+      "trigger": "Click <Button> (label=\"Edit layout JSON\") via onClick inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:183).",
+      "postcondition": "Serializes current props.keys via exportLayout into jsonText, toggles the JSON editor panel open/closed, and clears prior jsonError.",
+      "negativeInvariant": "Opening or closing the JSON drawer never mutates props.keys until Apply layout is explicitly clicked.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Edit layout JSON toggle button in KeyEditor synchronously serializes props.keys with exportLayout into local jsonText and flips jsonOpen; it has no external or transient dependency."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::textarea::onChange@1": {
+      "guard": "JSON layout editor drawer is open.",
+      "trigger": "Edit JSON text via onChange on <textarea> (aria-label=\"Edit layout JSON\") inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:184).",
+      "postcondition": "Updates local jsonText buffer for subsequent validation and import.",
+      "negativeInvariant": "Malformed intermediate JSON edits do not throw during typing or mutate active toolbar keys.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Layout JSON <textarea> in KeyEditor only updates the local jsonText string buffer on each keystroke without parsing, persisting, or issuing any external call."
+      }
+    },
+    "web:src/client/source-terminal/KeyEditor.tsx::KeyEditor::Button::onClick@7": {
+      "guard": "JSON layout editor drawer is open.",
+      "trigger": "Click <Button> (label=\"Apply layout\") via onClick inside KeyEditor (src/client/source-terminal/KeyEditor.tsx:184).",
+      "postcondition": "Parses jsonText via importLayout, merges preserved row-0 off-toolbar keys, calls props.onChange, and clears jsonError.",
+      "negativeInvariant": "Malformed JSON, 0/3+ rows, unknown builtin key names, or custom keys with empty label/send throw inside importLayout, render an alert error, and never call props.onChange.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Apply layout button in KeyEditor performs deterministic synchronous JSON parsing via importLayout(jsonText) and notifies props.onChange; invalid user input is deterministic validation rather than a transient external fault."
+      }
+    },
+    "web:src/client/source-terminal/TouchBar.tsx::renderKey::button::onClick@0": {
+      "guard": "TouchBar is expanded and !(keyDisabled(key)).",
+      "trigger": "Click a TouchBar key <button> via onClick inside renderKey (src/client/source-terminal/TouchBar.tsx:161).",
+      "postcondition": "Dispatches the key's bound action (onSnippets, onCopy, onPaste, onKeyboard, onToggleModifier, or onPress(key.send)).",
+      "negativeInvariant": "When (keyDisabled(key)) is truthy (e.g. disconnected terminal for send/paste keys) or after a cancelled swipe/long-press repeat, onClick produces zero key writes.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "!keyDisabled(key) where props.disabled mirrors terminal disconnect/non-writable state",
+        "roundTripSequence": {
+          "healthy": "Terminal is connected (disabled=false); clicking send or paste TouchBar keys dispatches onPress/onPaste immediately.",
+          "transientFault": "Terminal disconnects (disabled=true, readOnlyActionsAvailable=true); send/paste keys disable and emit zero writes while active repeat timers clear.",
+          "recovered": "Terminal reconnects (disabled=false); send/paste keys re-enable automatically and resume dispatching onPress/onPaste."
+        },
+        "recoverabilityInvariant": "Clearing repeat timers and toggling keyDisabled on disconnect leaves no stale suppression or stuck disabled state once the terminal reconnects.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-terminal/TouchBar.tsx::TouchBar::button::onClick@0": {
+      "guard": "TouchBar Keyboard options dialog is open and !(props.disabled && !props.readOnlyActionsAvailable).",
+      "trigger": "Click <button> (label=\"Copy\") via onClick inside TouchBar (src/client/source-terminal/TouchBar.tsx:172).",
+      "postcondition": "Closes the options dialog and invokes props.onCopy() to open the terminal copy snapshot view.",
+      "negativeInvariant": "When (props.disabled && !props.readOnlyActionsAvailable) is truthy, Copy <button> is disabled and emits no copy request.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "!(props.disabled && !props.readOnlyActionsAvailable) && downstream readCopy snapshot availability",
+        "roundTripSequence": {
+          "healthy": "Options menu Copy button is enabled and invokes props.onCopy() while closing the menu.",
+          "transientFault": "Tab becomes hidden/unavailable (disabled=true, readOnlyActionsAvailable=false), disabling Copy button with zero calls.",
+          "recovered": "Tab visibility or terminal connection returns (readOnlyActionsAvailable=true or disabled=false), re-enabling Copy button to open the snapshot view."
+        },
+        "recoverabilityInvariant": "Options menu Copy button tracks live disabled and readOnlyActionsAvailable props and recovers immediately when visibility or connectivity returns.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-terminal/TouchBar.tsx::TouchBar::button::onClick@1": {
+      "guard": "TouchBar Keyboard options dialog is open.",
+      "trigger": "Click <button> (label=\"Snippets\") via onClick inside TouchBar (src/client/source-terminal/TouchBar.tsx:173).",
+      "postcondition": "Closes the options dialog and invokes props.onSnippets?.() to open the snippets modal.",
+      "negativeInvariant": "When props.onSnippets is omitted, clicking closes the options dialog cleanly without throwing.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Snippets button inside TouchBar Keyboard options synchronously calls setMenuOpen(false) and props.onSnippets?.(); it is never disabled by connectivity and performs no I/O."
+      }
+    },
+    "web:src/client/source-terminal/TouchBar.tsx::TouchBar::button::onClick@2": {
+      "guard": "TouchBar Keyboard options dialog is open and !(props.disabled).",
+      "trigger": "Click <button> (label=\"Paste\") via onClick inside TouchBar (src/client/source-terminal/TouchBar.tsx:174).",
+      "postcondition": "Closes the options dialog and invokes props.onPaste() to paste clipboard text or open fallback paste input.",
+      "negativeInvariant": "When (props.disabled) is truthy (disconnected or read-only terminal), Paste <button> is disabled and cannot write into the PTY.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "!props.disabled (terminal connected and writable)",
+        "roundTripSequence": {
+          "healthy": "Paste button in Keyboard options is enabled and triggers props.onPaste() to read clipboard or open fallback input.",
+          "transientFault": "Terminal disconnects (props.disabled=true), disabling Paste button so clicking emits zero clipboard or PTY writes.",
+          "recovered": "Terminal reconnects (props.disabled=false), re-enabling Paste button so clicking invokes props.onPaste() cleanly."
+        },
+        "recoverabilityInvariant": "Options menu Paste button re-enables immediately upon terminal reconnection without requiring TouchBar remount.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-terminal/TouchBar.tsx::TouchBar::button::onClick@3": {
+      "guard": "TouchBar Keyboard options dialog is open.",
+      "trigger": "Click <button> (label=\"Command\" or \"Direct\") via onClick inside TouchBar (src/client/source-terminal/TouchBar.tsx:175).",
+      "postcondition": "Closes the options dialog and invokes props.onCommand?.() to toggle between direct terminal input and command input bar.",
+      "negativeInvariant": "When props.onCommand is absent, toggling does not throw or leave the options dialog stuck open.",
+      "testFile": "tests/experience/source-terminal-controls.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Command/Direct mode button in TouchBar options synchronously closes menuOpen and calls props.onCommand?.() to flip local UI input mode without connectivity gating or external I/O."
+      }
+    },
+    "web:src/client/source-terminal/TouchBar.tsx::TouchBar::button::onClick@4": {
+      "guard": "TouchBar Keyboard options dialog is open.",
+      "trigger": "Click <button> (label=\"More keys\") via onClick inside TouchBar (src/client/source-terminal/TouchBar.tsx:176).",
+      "postcondition": "Closes the options dialog and invokes props.onMoreKeys?.() to show extra builtin keys.",
+      "negativeInvariant": "When props.onMoreKeys is absent, menu closes safely without side effects.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "More keys menu button in TouchBar synchronously closes the options modal and calls props.onMoreKeys?.() to show the static builtin key catalog without any RPC or async lock."
+      }
+    },
+    "web:src/client/source-terminal/TouchBar.tsx::TouchBar::button::onClick@5": {
+      "guard": "TouchBar Keyboard options dialog is open.",
+      "trigger": "Click <button> (label=\"Customize keys\") via onClick inside TouchBar (src/client/source-terminal/TouchBar.tsx:177).",
+      "postcondition": "Closes the options dialog and invokes props.onCustomize?.() to open KeyEditor.",
+      "negativeInvariant": "When props.onCustomize is absent, menu closes safely without side effects.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Customize keys button in TouchBar options synchronously dismisses menuOpen and invokes props.onCustomize?.() to open KeyEditor; it is never disabled and performs zero external I/O."
+      }
+    },
+    "web:src/client/source-terminal/TouchBar.tsx::TouchBar::button::onClick@6": {
+      "guard": "TouchBar Keyboard options dialog is open.",
+      "trigger": "Click <button> (label=\"Collapse key bar\") via onClick inside TouchBar (src/client/source-terminal/TouchBar.tsx:178).",
+      "postcondition": "Closes the options dialog, cancels any active repeat timers, and sets collapsed = true to render only the expand handle.",
+      "negativeInvariant": "Collapsing clears pending key-repeat timers so no phantom keystrokes fire while collapsed.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Collapse key bar button in TouchBar synchronously clears local repeat timers, closes menuOpen, and sets collapsed=true in React state with no external dependency."
+      }
+    },
+    "web:src/client/source-terminal/TouchBar.tsx::TouchBar::div::onContextMenu@0": {
+      "guard": "TouchBar wrapper div is mounted.",
+      "trigger": "Trigger onContextMenu on <div> (data-testid=\"termbeam-touchbar\") inside TouchBar (src/client/source-terminal/TouchBar.tsx:183).",
+      "postcondition": "Prevents browser default context menu and opens the Keyboard options TerminalDialog.",
+      "negativeInvariant": "Opening the options dialog does not write any sequence to the terminal.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "TouchBar wrapper onContextMenu handler synchronously calls event.preventDefault() and setMenuOpen(true) to show the options dialog; it has no network, storage, or PTY dependency."
+      }
+    },
+    "web:src/client/source-terminal/TouchBar.tsx::TouchBar::div::onKeyDown@0": {
+      "guard": "TouchBar wrapper div has focus or receives bubbled keydown.",
+      "trigger": "Dispatch onKeyDown on <div> (ContextMenu or Shift+F10) inside TouchBar (src/client/source-terminal/TouchBar.tsx:184).",
+      "postcondition": "Prevents default and opens the Keyboard options dialog for keyboard-only users.",
+      "negativeInvariant": "Unrelated keys do not prevent default or open the options dialog.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "TouchBar wrapper onKeyDown handler synchronously checks ContextMenu/Shift+F10 and calls setMenuOpen(true); it has no async lock, connectivity guard, or external fault domain."
+      }
+    },
+    "web:src/client/source-terminal/TouchBar.tsx::TouchBar::button::onClick@7": {
+      "guard": "TouchBar is currently collapsed (collapsed === true).",
+      "trigger": "Click <button> (aria-label=\"Expand key bar\") via onClick inside TouchBar (src/client/source-terminal/TouchBar.tsx:190).",
+      "postcondition": "Sets collapsed = false, restoring the full quick-keys toolbar.",
+      "negativeInvariant": "Expanding the bar sends no keystrokes and respects disabled/read-only terminal state.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Expand key bar handle button in TouchBar only flips local collapsed React state back to false; it is never disabled and emits zero PTY writes or async calls."
+      }
+    },
+    "web:src/client/source-terminal/dialog.tsx::TerminalDialog::button::onClick@0": {
+      "guard": "TerminalDialog is rendered with open === true.",
+      "trigger": "Click header close <button> (aria-label=closeLabel, text=\"×\") via onClick inside TerminalDialog (src/client/source-terminal/dialog.tsx:17).",
+      "postcondition": "Invokes onClose() to dismiss the modal and restore focus per caller policy.",
+      "negativeInvariant": "When open is false, TerminalDialog returns null and header close button cannot fire.",
+      "testFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "TerminalDialog header × close button synchronously calls props.onClose() to close the native <dialog> element; it holds no async lock and executes no external I/O."
+      }
+    },
+    "web:src/client/source-terminal/dialog.tsx::TerminalDialog::button::onClick@1": {
+      "guard": "TerminalDialog is rendered with open === true.",
+      "trigger": "Click footer close <button> (text=closeLabel) via onClick inside TerminalDialog (src/client/source-terminal/dialog.tsx:19).",
+      "postcondition": "Invokes onClose() cleanly; native Escape cancel event also prevents default and calls onClose().",
+      "negativeInvariant": "When open is false, footer close button is not mounted and cannot invoke stale close callbacks.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "TerminalDialog footer close button synchronously invokes props.onClose() without any disabled guard, async lock, or external resource dependency."
+      }
+    },
+    "web:src/client/source-terminal/view.tsx::CopyText::button::onClick@0": {
+      "guard": "CopyText snapshot has more than shown (200) lines so remaining > 0.",
+      "trigger": "Click <button> (label=\"Load more (N lines above)\") via onClick inside CopyText (src/client/source-terminal/view.tsx:57).",
+      "postcondition": "Records scroll anchor and increments shown by 200 to reveal earlier lines while preserving viewport scroll offset.",
+      "negativeInvariant": "Once all lines are revealed (remaining === 0), the Load more button is unmounted and cannot issue extra reads.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Load more button in CopyText synchronously increments local shown pagination state by 200 over the already-fetched in-memory snapshot.lines array and performs zero async or PTY reads."
+      }
+    },
+    "web:src/client/source-terminal/view.tsx::CopyText::button::onClick@1": {
+      "guard": "CopyText rendered text is non-empty (!(!text)).",
+      "trigger": "Click <button> (label=\"Copy\") via onClick inside CopyText (src/client/source-terminal/view.tsx:62).",
+      "postcondition": "Copies active selection within <pre> (or full displayed text) via copyTerminalText and sets role=status to Copied or Copy failed.",
+      "negativeInvariant": "When (!text) is truthy, Copy <button> is disabled; clipboard and execCommand rejection sets status to Copy failed without throwing.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Boolean(text) && browser clipboard write (navigator.clipboard.writeText or document.execCommand('copy'))",
+        "roundTripSequence": {
+          "healthy": "Clicking Copy writes text through copyTerminalText and sets role=status to Copied.",
+          "transientFault": "navigator.clipboard.writeText rejects and execCommand returns false, setting role=status to Copy failed while keeping the button enabled.",
+          "recovered": "Once clipboard permission/API succeeds, clicking Copy again copies the text and updates role=status to Copied."
+        },
+        "recoverabilityInvariant": "Clipboard write rejection never disables or breaks the Copy button and cleanly overwrites Copy failed with Copied upon recovery.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-terminal/view.tsx::ComposedTerminal::form::onSubmit@0": {
+      "guard": "Command mode is open, terminal is writable, command is non-empty, and IME composition is inactive.",
+      "trigger": "Submit <form> via onSubmit inside ComposedTerminal (src/client/source-terminal/view.tsx:165).",
+      "postcondition": "Prevents default, sends command + CR through controls.command(command), and clears command input on success.",
+      "negativeInvariant": "While hidden, disconnected/read-only, empty, or during IME composition (composing/compositionKey), submit writes nothing and retains the command draft.",
+      "testFile": "tests/experience/source-terminal-controls.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "writable (tab.visible && state.writable && state.phase === 'connected' && state.info?.state === 'running') && Boolean(command) && !composing && !compositionKey",
+        "roundTripSequence": {
+          "healthy": "Submitting command bar while terminal is connected writes command + CR via controls.command and clears the input.",
+          "transientFault": "Terminal disconnects (phase='disconnected', writable=false); submitting writes zero bytes and retains the user's command draft.",
+          "recovered": "Terminal reconnects (phase='connected', writable=true); submitting again sends the preserved command + CR and clears the input."
+        },
+        "recoverabilityInvariant": "Transient terminal disconnects preserve the command draft and emit zero writes, recovering full submit execution immediately upon reconnect.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-terminal/view.tsx::ComposedTerminal::input::onChange@0": {
+      "guard": "Command mode bar is open inside ComposedTerminal.",
+      "trigger": "Type text via onChange on <input> (aria-label=\"Command input\") inside ComposedTerminal (src/client/source-terminal/view.tsx:167).",
+      "postcondition": "Updates controlled command state without writing keystrokes to the PTY until submitted.",
+      "negativeInvariant": "Switching terminal view clears command draft and closes commandMode so text cannot leak across terminals.",
+      "testFile": "tests/experience/source-terminal-controls.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Command input <input> in ComposedTerminal only updates local React string state via setCommand(event.target.value); it is never disabled by terminal disconnect and performs zero PTY or RPC I/O."
+      }
+    },
+    "web:src/client/source-terminal/view.tsx::ComposedTerminal::input::onKeyDown@0": {
+      "guard": "Command mode bar is open inside ComposedTerminal.",
+      "trigger": "Press a key via onKeyDown on <input> (aria-label=\"Command input\") inside ComposedTerminal (src/client/source-terminal/view.tsx:169).",
+      "postcondition": "Tracks IME composition key state (isComposing || keyCode === 229) so CJK confirmation Enter does not prematurely execute the command.",
+      "negativeInvariant": "Enter pressed during composition never triggers controls.command.",
+      "testFile": "tests/experience/source-terminal-controls.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Command input onKeyDown handler synchronously records IME key state into local ref compositionKey.current (cleared on keyup or button click); it involves no async or external fault surface."
+      }
+    },
+    "web:src/client/source-terminal/view.tsx::ComposedTerminal::button::onClick@0": {
+      "guard": "Command mode bar is open and !(!writable || !command).",
+      "trigger": "Click <button> (type=\"submit\", label=\"Run command\") via onClick inside ComposedTerminal (src/client/source-terminal/view.tsx:171).",
+      "postcondition": "Clears stale compositionKey flag on explicit pointer tap or focused button activation so form submission proceeds reliably on mobile IMEs.",
+      "negativeInvariant": "When (!writable || !command) is truthy, Run command <button> is disabled and executes no command.",
+      "testFile": "tests/experience/source-terminal-controls.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "writable (tab.visible && state.writable && state.phase === 'connected' && state.info?.state === 'running') && Boolean(command)",
+        "roundTripSequence": {
+          "healthy": "Run command button is enabled when connected with a command draft and submits the command cleanly.",
+          "transientFault": "Terminal disconnects (phase='disconnected', writable=false), disabling Run command button and suppressing writes while retaining draft.",
+          "recovered": "Terminal reconnects (phase='connected', writable=true), re-enabling Run command so clicking executes the preserved command."
+        },
+        "recoverabilityInvariant": "Run command button reactively unlocks when terminal writability returns, with zero lost draft characters across disconnects.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-terminal/view.tsx::ComposedTerminal::KeyEditor::onChange@0": {
+      "guard": "Customize keys dialog (KeyEditor) is open inside ComposedTerminal.",
+      "trigger": "Save, add, remove, move, or import keys triggering onChange on <KeyEditor> inside ComposedTerminal (src/client/source-terminal/view.tsx:180).",
+      "postcondition": "Persists updated TouchBarKey list through preferences.updateKeys(keys), immediately updating TouchBar and Snippets.",
+      "negativeInvariant": "Storage quota/write failures surface a preference alert while keeping the updated keys usable in memory.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "TerminalPreferences.updateKeys -> WorkspaceUiPreferences localStorage persistence",
+        "roundTripSequence": {
+          "healthy": "KeyEditor changes persist to localStorage via preferences.updateKeys with saved.error === null.",
+          "transientFault": "localStorage.setItem throws QuotaExceededError transiently, surfacing role=alert in ComposedTerminal and KeyEditor while keeping keys usable in memory.",
+          "recovered": "Once localStorage writes succeed again, the next KeyEditor change persists cleanly and clears saved.error alert."
+        },
+        "recoverabilityInvariant": "Transient localStorage write failures never corrupt in-memory terminal keys and clear the preference alert once storage recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-terminal/view.tsx::ComposedTerminal::button::onClick@1": {
+      "guard": "More keys dialog is open and !(!writable).",
+      "trigger": "Click a builtin key <button> inside More keys dialog via onClick inside ComposedTerminal (src/client/source-terminal/view.tsx:183).",
+      "postcondition": "Sends key.send to the active terminal via controls.press(key.send).",
+      "negativeInvariant": "When (!writable) is truthy (disconnected, exited, or hidden terminal), More keys <button> is disabled and writes nothing to the PTY.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "writable (tab.visible && state.writable && state.phase === 'connected' && state.info?.state === 'running')",
+        "roundTripSequence": {
+          "healthy": "Builtin key button inside More keys dialog writes its escape sequence via controls.press.",
+          "transientFault": "Terminal disconnects (phase='disconnected', writable=false), disabling every builtin key button and emitting zero writes.",
+          "recovered": "Terminal reconnects (phase='connected', writable=true); builtin key buttons re-enable and write escape sequences to the PTY again."
+        },
+        "recoverabilityInvariant": "More keys dialog stays usable across terminal reconnects and immediately restores PTY writes once writable turns true.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-terminal/view.tsx::ComposedTerminal::button::onClick@2": {
+      "guard": "Snippets dialog is open, at least one custom/row-0 key with send exists, and !(!writable).",
+      "trigger": "Click a snippet <button> via onClick inside ComposedTerminal (src/client/source-terminal/view.tsx:186).",
+      "postcondition": "Sends key.send through controls.press, closes the Snippets dialog, and restores terminal input focus.",
+      "negativeInvariant": "When (!writable) is truthy, snippet <button> is disabled and emits no PTY write.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "writable (tab.visible && state.writable && state.phase === 'connected' && state.info?.state === 'running')",
+        "roundTripSequence": {
+          "healthy": "Clicking a snippet button while connected writes key.send to the PTY and closes the Snippets dialog.",
+          "transientFault": "Terminal disconnects (phase='disconnected', writable=false), disabling snippet buttons with zero writes while keeping Snippets open.",
+          "recovered": "Terminal reconnects (phase='connected', writable=true); snippet buttons re-enable, write key.send, and close the dialog."
+        },
+        "recoverabilityInvariant": "Snippet buttons cleanly recover PTY write capability upon terminal reconnection without losing saved snippets.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-terminal/view.tsx::ComposedTerminal::button::onClick@3": {
+      "guard": "Snippets dialog is open inside ComposedTerminal.",
+      "trigger": "Click <button> (label=\"Customize keys\") via onClick inside ComposedTerminal (src/client/source-terminal/view.tsx:187).",
+      "postcondition": "Closes the Snippets dialog and opens the KeyEditor customization dialog.",
+      "negativeInvariant": "Transitioning from Snippets to KeyEditor sends zero sequences to the terminal.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Customize keys button inside the Snippets dialog only executes setSnippets(false) and setCustomize(true) in local React state; it is never gated by terminal connectivity or async I/O."
+      }
+    },
+    "web:src/client/source-terminal/view.tsx::ComposedTerminal::button::onClick@4": {
+      "guard": "Copy dialog is open in failed state (copy?.state === 'failed').",
+      "trigger": "Click <button> (label=\"Read again\") via onClick inside ComposedTerminal (src/client/source-terminal/view.tsx:191).",
+      "postcondition": "Calls readCopy() with a fresh AbortController, transitioning back to loading and rendering CopyText on success.",
+      "negativeInvariant": "If the terminal is switched, hidden, or unmounted while retrying readCopy, the request is aborted and late results are dropped.",
+      "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "copy?.state === 'failed' && hapiTerminalActions.readCopy / readTerminalCopySnapshot reachable while view alive and visible",
+        "roundTripSequence": {
+          "healthy": "readCopy() resolves a TerminalTextSnapshot and renders CopyText.",
+          "transientFault": "readCopy() rejects (e.g. PTY buffer busy), transitioning to failed with Read again button; even a second transient rejection stays cleanly in failed state.",
+          "recovered": "Clicking Read again with a fresh AbortController once PTY recovers transitions loading -> ready and renders CopyText."
+        },
+        "recoverabilityInvariant": "Repeated transient readCopy failures never wedge the Copy dialog in loading or abort stale controllers permanently, so Read again recovers on the first healthy read.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    },
+    "web:src/client/source-terminal/view.tsx::ComposedTerminal::textarea::onChange@0": {
+      "guard": "Fallback Paste input dialog is open (paste !== null).",
+      "trigger": "Type or paste text via onChange on <textarea> (aria-label=\"Paste input\") inside ComposedTerminal (src/client/source-terminal/view.tsx:195).",
+      "postcondition": "Updates controlled paste buffer in preparation for manual submission.",
+      "negativeInvariant": "Switching or hiding the terminal clears paste state so buffered clipboard text never pastes into another terminal.",
+      "testFile": "tests/experience/source-terminal-controls.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Fallback Paste input <textarea> in ComposedTerminal only updates local React string state via setPaste(event.target.value); it is never disabled by disconnect and performs zero PTY or clipboard I/O."
+      }
+    },
+    "web:src/client/source-terminal/view.tsx::ComposedTerminal::button::onClick@5": {
+      "guard": "Fallback Paste input dialog is open and !(!writable || !paste).",
+      "trigger": "Click <button> (label=\"Paste\") via onClick inside ComposedTerminal (src/client/source-terminal/view.tsx:196).",
+      "postcondition": "Writes normalized paste text via controls.paste(paste), closes the fallback dialog, and restores terminal focus.",
+      "negativeInvariant": "When (!writable || !paste) is truthy, Paste <button> is disabled and emits no PTY write.",
+      "testFile": "tests/experience/source-terminal-controls.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "writable (tab.visible && state.writable && state.phase === 'connected' && state.info?.state === 'running') && Boolean(paste)",
+        "roundTripSequence": {
+          "healthy": "Fallback Paste button is enabled when connected with buffered text, writes via controls.paste(paste), and closes the dialog.",
+          "transientFault": "Terminal disconnects (phase='disconnected', writable=false), disabling Paste button with zero PTY writes while preserving the textarea draft.",
+          "recovered": "Terminal reconnects (phase='connected', writable=true); Paste button re-enables, writes the preserved draft, and closes the dialog."
+        },
+        "recoverabilityInvariant": "Transient terminal disconnects preserve the fallback paste buffer and re-enable Paste immediately on reconnect.",
+        "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
+      }
+    }
+  }
+}

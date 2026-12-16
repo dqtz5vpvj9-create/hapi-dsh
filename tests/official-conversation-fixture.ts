@@ -1,3 +1,4 @@
+import { dirname, join } from 'node:path'
 import { initializeOfficialController } from './official-controller-initialization.ts'
 /** Unchanged installed DSH registries, Chat definitions/builder, and history reader.
  * Only unused Host services and browser primitives are protocol test seats. */
@@ -5,7 +6,8 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { Context } from '@deepseek-ai/cordis'
-import SessionStore, { type Session, type SessionEvent, SessionSeq } from '@deepseek-ai/dsh-session'
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { type Session, type SessionEvent, SessionSeq } from '@deepseek-ai/dsh-session'
 import AgentRegistry from '@deepseek-ai/dsh-agent'
 import SessionProjectionRegistry from '@deepseek-ai/dsh-session-projection'
 import SessionQueryEngine from '@deepseek-ai/dsh-session-query'
@@ -42,12 +44,14 @@ export interface OfficialChatAssembler {
 }
 
 const browserModules = new Map<string, Record<string, unknown>>()
-function browserModule(name: string): Record<string, unknown> {
-    const cached = browserModules.get(name)
+function browserModule(name: string, chunk?: string): Record<string, unknown> {
+    const key = chunk ? name + '/' + chunk : name
+    const cached = browserModules.get(key)
     if (cached) return cached
-    assert.equal((require(`${name}/package.json`) as { version: string }).version, '0.2.2-rc.1')
+    assert.equal((require(`${name}/package.json`) as { version: string }).version, '0.3.0-rc.2')
     let registration: { id: string; factory(resolve: (id: string) => unknown): Record<string, unknown> } | undefined
-    new Function('window', readFileSync(require.resolve(`${name}/client`), 'utf8'))({
+    const entry = require.resolve(`${name}/client`)
+    new Function('window', readFileSync(chunk ? join(dirname(entry), chunk) : entry, 'utf8'))({
         __ModuleLoader__: { load(value: typeof registration) { registration = value } },
     })
     assert.equal(registration?.id, name)
@@ -55,10 +59,11 @@ function browserModule(name: string): Record<string, unknown> {
         return () => { throw new Error(`Conversation assembly unexpectedly rendered browser primitive ${String(key)}`) }
     } })
     const exports: Record<string, unknown> = {}
-    browserModules.set(name, exports)
+    browserModules.set(key, exports)
     try {
         Object.assign(exports, registration!.factory(Object.assign((id: string) => {
-            if (id === '@deepseek-ai/dsh-client-ui-primitives') return unusedBrowserPrimitive
+            if (/^\.\/client\.[a-zA-Z0-9_.-]+\.js$/.test(id)) return browserModule(name, id.slice(2))
+            if (id === '@deepseek-ai/dsh-client-ui-primitives' || id === '@deepseek-ai/dsh-client-ui-primitives/client') return unusedBrowserPrimitive
             if (id.startsWith('@deepseek-ai/dsh-')) {
                 const browserName = id.endsWith('/client') ? id.slice(0, -'/client'.length) : id
                 let clientPath: string
@@ -74,7 +79,7 @@ function browserModule(name: string): Record<string, unknown> {
         }, { asset: (reference: string) => reference })))
         return exports
     } catch (error) {
-        browserModules.delete(name)
+        browserModules.delete(key)
         throw error
     }
 }

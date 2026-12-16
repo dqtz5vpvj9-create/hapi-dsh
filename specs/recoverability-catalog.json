@@ -1,0 +1,1222 @@
+{
+  "extractedAt": "2026-12-09T11:13:38.047Z",
+  "totalSites": 135,
+  "byPattern": {
+    "R2_IRREVERSIBLE_LATCH": 46,
+    "R1_STALE_CACHE_READ": 60,
+    "R4_STICKY_PROMISE_CACHE": 24,
+    "R3_CAPABILITY_PROJECTION": 5
+  },
+  "sites": [
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/agent-functions.ts::stampUpstreamAccessibility@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/agent-functions.ts",
+      "line": 558,
+      "enclosing": "stampUpstreamAccessibility",
+      "operator": "||",
+      "snippet": "!existing || existing === 'dsh.web.composer.send' || existing === 'dsh.web.composer.stop' || existing.startsWith('dsh.web.composer.auto.')"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/agent-functions.ts::stampUpstreamAccessibility@1",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/agent-functions.ts",
+      "line": 558,
+      "enclosing": "stampUpstreamAccessibility",
+      "operator": "||",
+      "snippet": "!existing || existing === 'dsh.web.composer.send' || existing === 'dsh.web.composer.stop'"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/agent-functions.ts::stampUpstreamAccessibility@2",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/agent-functions.ts",
+      "line": 558,
+      "enclosing": "stampUpstreamAccessibility",
+      "operator": "||",
+      "snippet": "!existing || existing === 'dsh.web.composer.send'"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/antigravity-cards.tsx::AntigravityStepCards@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/antigravity-cards.tsx",
+      "line": 339,
+      "enclosing": "AntigravityStepCards",
+      "operator": "&&",
+      "snippet": "!!metadata && metadata.id === sessionId && metadata.capabilities.send && !sourceIsOffline(metadata) && (!current || !current.hasAfter && !settledQuestions(curre"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/composer-autosave.ts::get@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/composer-autosave.ts",
+      "line": 143,
+      "enclosing": "get",
+      "cacheExpr": "this.cache",
+      "snippet": "if (this.cache.has(key) && (typeof indexedDB !== 'undefined' || !this.legacy || this.failures.has(key))) return this.cache.get(key)! try { return chooseLegacyDr"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/composer-autosave.ts::settled@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/composer-autosave.ts",
+      "line": 234,
+      "enclosing": "settled",
+      "cacheExpr": "this.cache",
+      "snippet": "if (this.failures.has(key)) { this.write(key, this.cache.get(key) ?? null) if (this.failures.has(key)) throw this.failures.get(key) } return this.writes.get(key"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/composer-autosave.ts::listDatabasesOnce@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/composer-autosave.ts",
+      "line": 31,
+      "enclosing": "listDatabasesOnce",
+      "cacheExpr": "pending",
+      "snippet": "pending = Promise.resolve().then(() => factory.databases()).finally(() => { if (inFlightDatabaseLists.get(factory) === pending) inFlightDatabaseLists.delete(fac"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/composer-autosave.ts::openDrafts@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/composer-autosave.ts",
+      "line": 41,
+      "enclosing": "openDrafts",
+      "cacheExpr": "pending",
+      "snippet": "pending = new Promise<IDBDatabase>((resolve, reject) => { const request = factory.open('hapi-dsh-composer-drafts', 1) request.onupgradeneeded = () => request.re"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/composer-autosave.ts::hasStoredComposerAttachments@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/composer-autosave.ts",
+      "line": 267,
+      "enclosing": "hasStoredComposerAttachments",
+      "cacheExpr": "database",
+      "snippet": "database = await new Promise<IDBDatabase | undefined>(resolve => { const request = factory.open(name, 1) let abandoned = false const unknown = () => { abandoned"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/controller.ts::resolveCatalogTarget@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/controller.ts",
+      "line": 756,
+      "enclosing": "resolveCatalogTarget",
+      "cacheExpr": "this.catalogTargets",
+      "snippet": "const key = sessionResourceId(host.id, id), previous = this.catalogTargets.get(key) if (previous && previous.sessions === host.sessions && previous.phase !== 'r"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/controller.ts::resolveCatalogTarget@1",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/controller.ts",
+      "line": 761,
+      "enclosing": "resolveCatalogTarget",
+      "cacheExpr": "this.catalogTargets",
+      "snippet": "const active = () => !this.disposed && !entry.abort.signal.aborted && this.catalogTargets.get(key) === entry && this.hosts.get(host.id)?.sessions === entry.sess"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/controller.ts::source@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/controller.ts",
+      "line": 1172,
+      "enclosing": "source",
+      "cacheExpr": "this.hostCatalogs",
+      "snippet": "if (!host) throw new Error(`Host is offline: ${this.hostCatalogs.get(hostId)?.label ?? hostId}`) return { host, sessionId }"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/deferred-plugins.ts::workspaceDeferredDemand@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/deferred-plugins.ts",
+      "line": 38,
+      "enclosing": "workspaceDeferredDemand",
+      "operator": "&&",
+      "snippet": "row?.projectionValues?.hhpiSource?.capabilities.send === false && surface?.querySelector('[data-chat-node-key]')"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/deferred-plugins.ts::installDeferredPlugins@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/deferred-plugins.ts",
+      "line": 104,
+      "enclosing": "installDeferredPlugins",
+      "cacheExpr": "pending",
+      "snippet": "pending = new Promise<void>((resolve, reject) => { const link = document.createElement('link'); // The official loader uses same-origin classic scripts. // Prel"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/federation.tsx::bootGraph@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/federation.tsx",
+      "line": 401,
+      "enclosing": "bootGraph",
+      "cacheExpr": "resources.artifacts",
+      "snippet": "const loadBundle = async (url: string): Promise<void> => { const key = new URL(url, baseUrl).href let bytes = resources.artifacts.get(key) if (!bytes) { bytes ="
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/federation.tsx::bootGraph@1",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/federation.tsx",
+      "line": 405,
+      "enclosing": "bootGraph",
+      "cacheExpr": "resources.compiled",
+      "snippet": "let execute = resources.compiled.get(key) if (execute === undefined) { execute = await runInBundleSlice(() => { const compiled = new Function('window', 'globalT"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/federation.tsx::installFederation@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/federation.tsx",
+      "line": 1488,
+      "enclosing": "installFederation",
+      "cacheExpr": "workspace.getSnapshot().leases",
+      "snippet": "const lease = workspace.getSnapshot().leases.get(pane.id) if (lease?.status === 'failed') return activity.busy()"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/federation.tsx::bootHost@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/federation.tsx",
+      "line": 795,
+      "enclosing": "bootHost",
+      "cacheExpr": "opening",
+      "snippet": "opening = observePaneOpening(surface, { hostId: host.id, sessionId: sourceId }, context.sessions.binding(sourceId as SessionId)?.session.getSnapshot().openState"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/native-document-journal.ts::read@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/native-document-journal.ts",
+      "line": 40,
+      "enclosing": "read",
+      "cacheExpr": "database.transaction('drafts', 'readonly').objectStore('drafts')",
+      "snippet": "const request = database.transaction('drafts', 'readonly').objectStore('drafts').get(key); request.onsuccess = () => { if (request.result == null) { resolve(nul"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/plugin-events.ts::start@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/plugin-events.ts",
+      "line": 29,
+      "enclosing": "start",
+      "cacheExpr": "connection.opening",
+      "snippet": "connection.opening = this.fetch(this.url, { method: 'GET', headers: { accept: 'text/event-stream' }, signal: AbortSignal.any([this.lifetime.signal, connection.a"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-client-queue.ts::canDrain@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/remote-client-queue.ts",
+      "line": 130,
+      "enclosing": "canDrain",
+      "operator": "&&",
+      "snippet": "!this.disposed && !this.cancelling && (!this.journal.paused || !!this.journal.start) && !this.journal.fence && !!this.live && idle(this.live) && idle(this.curre"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-create-session.tsx::RemoteCreateSessionForm@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/remote-create-session.tsx",
+      "line": 151,
+      "enclosing": "RemoteCreateSessionForm",
+      "operator": "&&",
+      "snippet": "sources.length > 1 && <CreationChoice label={text('Connection', '连接')} value={sourceId} disabled={locked} placeholder={catalogLoading ? text('Loading available "
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/remote-history.ts::read@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/remote-history.ts",
+      "line": 842,
+      "enclosing": "read",
+      "cacheExpr": "pending",
+      "snippet": "pending = { promise: work, abort, users: 0, settled: false }"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-native-queue.ts::update@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/remote-native-queue.ts",
+      "line": 306,
+      "enclosing": "update",
+      "operator": "&&",
+      "snippet": "current.resumeOperationId && action.kind === 'steer'"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/remote-native-queue.ts::emit@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/remote-native-queue.ts",
+      "line": 73,
+      "enclosing": "emit",
+      "cacheExpr": "actions[pending.requestId]",
+      "snippet": "actions[pending.requestId] = { edit: false, remove: this.canDiscardSubmission(pending.requestId), steer: false, delivery: saved?.state === 'rejected' ? 'failed'"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-native-tasks.tsx::TaskBody@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/remote-native-tasks.tsx",
+      "line": 131,
+      "enclosing": "TaskBody",
+      "operator": "&&",
+      "snippet": "goalEditorOpen && <form noValidate aria-label={tr('Edit goal', '编辑目标')} className=\"hhpi-task-form\" onSubmit={event => { event.preventDefault(); event.stopPropag"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-native-tasks.tsx::TaskBody@1",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/remote-native-tasks.tsx",
+      "line": 143,
+      "enclosing": "TaskBody",
+      "operator": "&&",
+      "snippet": "(local || (state.queue && state.capabilities?.methods['thread/queue/list'] === 'read') || edits.size > 0 || (state.queue === undefined && state.loading)) && <se"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-native-tasks.tsx::TaskBody@2",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/remote-native-tasks.tsx",
+      "line": 154,
+      "enclosing": "TaskBody",
+      "operator": "&&",
+      "snippet": "state.unverifiedItem && <div className=\"hhpi-task-notice\" data-agent-id=\"dsh.web.queue.unverified_card\" role=\"alert\"> <p>{tr('Delivery of the previous message i"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-native-tasks.tsx::TaskBody@3",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/remote-native-tasks.tsx",
+      "line": 166,
+      "enclosing": "TaskBody",
+      "operator": "&&",
+      "snippet": "!!state.queue?.length && <ol className=\"hhpi-task-queue\">{state.queue.map((row, index) => <li key={row.id} data-native-queue-id={row.id}> <div className=\"hhpi-t"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-native-tasks.tsx::TaskBody@4",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/remote-native-tasks.tsx",
+      "line": 168,
+      "enclosing": "TaskBody",
+      "operator": "&&",
+      "snippet": "row.state !== 'unverified' && <div className=\"hhpi-task-actions hhpi-task-queue-actions\"> <Button size=\"sm\" variant=\"outline\" icon={<IconPlayOutlineRegular size"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-outbox.ts::discard@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/remote-outbox.ts",
+      "line": 420,
+      "enclosing": "discard",
+      "operator": "||",
+      "snippet": "value.state === 'confirming' || value.state === 'rejected' || !forResend && (value.state === 'accepted' || value.state === 'owner-accepted' || value.state === '"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-outbox.ts::discard@1",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/remote-outbox.ts",
+      "line": 421,
+      "enclosing": "discard",
+      "operator": "&&",
+      "snippet": "!forResend && (value.state === 'accepted' || value.state === 'owner-accepted' || value.state === 'queued' && value.operation.kind !== 'send' && value.attempts ="
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-outbox.ts::discard@2",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/remote-outbox.ts",
+      "line": 421,
+      "enclosing": "discard",
+      "operator": "||",
+      "snippet": "value.state === 'accepted' || value.state === 'owner-accepted' || value.state === 'queued' && value.operation.kind !== 'send' && value.attempts === 0"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-outbox.ts::discard@3",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/remote-outbox.ts",
+      "line": 422,
+      "enclosing": "discard",
+      "operator": "&&",
+      "snippet": "value.state === 'queued' && value.operation.kind !== 'send' && value.attempts === 0"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-outbox.ts::discard@4",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/remote-outbox.ts",
+      "line": 422,
+      "enclosing": "discard",
+      "operator": "&&",
+      "snippet": "value.state === 'queued' && value.operation.kind !== 'send'"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-session-state.ts::hint@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/remote-session-state.ts",
+      "line": 114,
+      "enclosing": "hint",
+      "operator": "&&",
+      "snippet": "value && session.capabilities[key as keyof SourceSession['capabilities']]"
+    },
+    {
+      "siteId": "R3_CAPABILITY_PROJECTION:hapi-dsh/src/client/remote-session-state.ts::hint@0",
+      "pattern": "R3_CAPABILITY_PROJECTION",
+      "file": "hapi-dsh/src/client/remote-session-state.ts",
+      "line": 113,
+      "enclosing": "hint",
+      "snippet": "Object.fromEntries(Object.entries(baseCaps!).map(([key, value]) => [key, value && session.capabilities[key as keyof SourceSession['capabilities']]])) as unknown"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/seamless/controller.ts::requestEarlier@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/seamless/controller.ts",
+      "line": 1096,
+      "enclosing": "requestEarlier",
+      "cacheExpr": "this.pending",
+      "snippet": "this.pending = { origin: 'automatic', identity, probe: this.probeOf(measured), startedAt: now }"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/seamless/controller.ts::observeEarlierPage@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/seamless/controller.ts",
+      "line": 1146,
+      "enclosing": "observeEarlierPage",
+      "cacheExpr": "this.pending",
+      "snippet": "this.pending = { origin: 'observed', identity, probe: this.probeOf(measured), startedAt: this.now() }"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/sidebar-search-controls.tsx",
+      "line": 161,
+      "enclosing": "NativeSourceSearchPanel",
+      "operator": "&&",
+      "snippet": "searching && <button type=\"button\" onClick={() => { submission.current = null; controller.cancelSearch(); controller.cancelOccurrences() }}>{zh ? '取消搜索' : 'Canc"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel@1",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/sidebar-search-controls.tsx",
+      "line": 174,
+      "enclosing": "NativeSourceSearchPanel",
+      "operator": "&&",
+      "snippet": "state.selected && <section aria-label={zh ? '正文命中' : 'Message matches'}><h4>{state.selected.title}</h4> {state.scope === 'source' && <button type=\"button\" onCli"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/sidebar-window.tsx::SidebarWindow@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/sidebar-window.tsx",
+      "line": 79,
+      "enclosing": "SidebarWindow",
+      "cacheExpr": "instance.itemSizeCache",
+      "snippet": "const measureElement = useCallback((element: Element, entry: ResizeObserverEntry | undefined, instance: { indexFromElement(el: Element): number; itemSizeCache: "
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/source-browser-recovery.tsx::readDatabase@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/source-browser-recovery.tsx",
+      "line": 24,
+      "enclosing": "readDatabase",
+      "cacheExpr": "opening.onupgradeneeded",
+      "snippet": "opening.onupgradeneeded = () => opening.transaction?.abort()"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/source-browser-recovery.tsx::readDatabase@1",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/source-browser-recovery.tsx",
+      "line": 25,
+      "enclosing": "readDatabase",
+      "cacheExpr": "opening.onerror",
+      "snippet": "opening.onerror = () => reject(opening.error ?? new Error('The saved browser data could not be opened.'))"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/source-browser-recovery.tsx::readDatabase@2",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/source-browser-recovery.tsx",
+      "line": 27,
+      "enclosing": "readDatabase",
+      "cacheExpr": "opening.onsuccess",
+      "snippet": "opening.onsuccess = () => { const db = opening.result, names = [...db.objectStoreNames] if (blocked) { db.close(); return } const result: BrowserRecoverySnapsho"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-directory-picker.tsx::SourceDirectoryPicker@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/source-directory-picker.tsx",
+      "line": 49,
+      "enclosing": "SourceDirectoryPicker",
+      "operator": "&&",
+      "snippet": "open && <section className=\"hapi-directory-browser\" aria-label={text('Choose folder', '选择文件夹')} aria-busy={busy}> <nav aria-label={text('Source roots', '磁盘与主目录'"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-export.tsx::WorkspaceSourceExportPanel@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/source-export.tsx",
+      "line": 21,
+      "enclosing": "WorkspaceSourceExportPanel",
+      "operator": "||",
+      "snippet": "!host || current?.hostOnline === false"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-file-actions.tsx::SourceEdit@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/source-file-actions.tsx",
+      "line": 193,
+      "enclosing": "SourceEdit",
+      "operator": "&&",
+      "snippet": "typeof state.base?.text === 'string' && <> <textarea ref={input} className=\"hapi-source-editor\" aria-label={t('content')} value={state.text} spellCheck={false} "
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-file-actions.tsx::SourceEdit@1",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/source-file-actions.tsx",
+      "line": 210,
+      "enclosing": "SourceEdit",
+      "operator": "&&",
+      "snippet": "state.current && <section><h3>{t('current')}</h3><p className=\"hapi-source-revision\">{state.current.version}</p> {state.current.text === null ? <p>{t('cannotEdi"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-file-actions.tsx::SourceEdit@2",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/source-file-actions.tsx",
+      "line": 212,
+      "enclosing": "SourceEdit",
+      "operator": "||",
+      "snippet": "!!state.busy || !state.current.writable || !writable"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-file-actions.tsx::SourceEdit@3",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/source-file-actions.tsx",
+      "line": 212,
+      "enclosing": "SourceEdit",
+      "operator": "||",
+      "snippet": "!!state.busy || !state.current.writable"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-file-actions.tsx::SourceManage@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/source-file-actions.tsx",
+      "line": 377,
+      "enclosing": "SourceManage",
+      "operator": "&&",
+      "snippet": "state.uncertain && state.request?.action === 'upload' && <div className=\"hapi-source-warning\"> {!state.hasUploadFile && <p>{t('needUploadFile')}</p>} <button ty"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/source-markdown.tsx::streamingMarkdown@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/source-markdown.tsx",
+      "line": 30,
+      "enclosing": "streamingMarkdown",
+      "cacheExpr": "opening",
+      "snippet": "opening = opening < 0 ? offset + match.index : -1"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-terminal/TouchBar.tsx::TouchBar@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/source-terminal/TouchBar.tsx",
+      "line": 155,
+      "enclosing": "TouchBar",
+      "operator": "||",
+      "snippet": "pressRef.current?.repeated || pressRef.current?.cancelled"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-terminal/view.tsx::ComposedTerminal@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/source-terminal/view.tsx",
+      "line": 165,
+      "enclosing": "ComposedTerminal",
+      "operator": "&&",
+      "snippet": "commandMode && <form className=\"hapi-terminal-command\" onSubmit={event => { event.preventDefault(); if (!writable || !command || composing.current || compositio"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/source-transcript.tsx::installSourceTranscript@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/source-transcript.tsx",
+      "line": 78,
+      "enclosing": "installSourceTranscript",
+      "cacheExpr": "liveQuestionSnapshots",
+      "snippet": "const getLiveQuestionCallIds = (sessionId: SessionId): ReadonlySet<string> => liveQuestionSnapshots.get(sessionId) ?? emptyCallIds const updateLiveQuestions = ("
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-voice/composer.tsx::VoiceComposer@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/source-voice/composer.tsx",
+      "line": 155,
+      "enclosing": "VoiceComposer",
+      "operator": "&&",
+      "snippet": "open && <Dialog title={tr('Local dictation', '本机听写')} close={() => { dictation.interrupt(); setOpen(false) }}><div className=\"hapi-voice-body\"> <VoicePreference"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/source-voice/realtime-transcription.ts::getBrowserLocalAvailabilityProbe@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/source-voice/realtime-transcription.ts",
+      "line": 58,
+      "enclosing": "getBrowserLocalAvailabilityProbe",
+      "cacheExpr": "probes",
+      "snippet": "const existing = probes.get(options.language) if (existing) return existing"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/source-voice/realtime-transcription.ts::settleBrowserLocalAvailabilityProbe@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/source-voice/realtime-transcription.ts",
+      "line": 86,
+      "enclosing": "settleBrowserLocalAvailabilityProbe",
+      "cacheExpr": "probes",
+      "snippet": "if (probes.get(probe.language) !== probe) return probes.delete(probe.language)"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/source-workspace-client.ts::createSourceFileClient@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/source-workspace-client.ts",
+      "line": 26,
+      "enclosing": "createSourceFileClient",
+      "cacheExpr": "pending",
+      "snippet": "pending = Promise.resolve().then(() => api.resolve({ sessionId }, capturedSignal)).finally(() => { if (inflight.get(key) === pending) inflight.delete(key); })"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/surface/pane-opening.ts::observePaneOpening@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/surface/pane-opening.ts",
+      "line": 57,
+      "enclosing": "observePaneOpening",
+      "cacheExpr": "target.dataset.hapiPaneOpening",
+      "snippet": "target.dataset.hapiPaneOpening = 'loading'"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/surface/prefetch.ts::prefetchPaneArtifacts@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/client/surface/prefetch.ts",
+      "line": 77,
+      "enclosing": "prefetchPaneArtifacts",
+      "cacheExpr": "pending",
+      "snippet": "pending = Promise.resolve().then(() => options.load(key)).catch(error => { if (options.artifacts.get(key) === pending) options.artifacts.delete(key) throw error"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/surface/session-view.tsx::readSourceWindowViewport@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/surface/session-view.tsx",
+      "line": 183,
+      "enclosing": "readSourceWindowViewport",
+      "cacheExpr": "snapshot.nodes",
+      "snippet": "const node = snapshot.nodes.get(key) if (!node || node.visibility !== 'visible') return undefined"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/surface/shared-resource-pane.tsx::SharedResourcePane@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/surface/shared-resource-pane.tsx",
+      "line": 142,
+      "enclosing": "SharedResourcePane",
+      "operator": "&&",
+      "snippet": "loaded && path && loaded.metadata.writable && loaded.context.services.mutations && <button onClick={() => { if (editor && !mayClose()) return if (editor) { setE"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/surface/source-window-navigation.tsx::installSourceWindowNavigation@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/surface/source-window-navigation.tsx",
+      "line": 128,
+      "enclosing": "installSourceWindowNavigation",
+      "cacheExpr": "snapshot?.nodes",
+      "snippet": "const node = target && snapshot?.nodes.get(target.key) if (!node || control.renderedNode(node.key) !== node) return"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/turn-timeline-scrubber.tsx::TurnTimelineScrubber@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/turn-timeline-scrubber.tsx",
+      "line": 178,
+      "enclosing": "TurnTimelineScrubber",
+      "operator": "&&",
+      "snippet": "open && <div className=\"hhpi-turn-popover\" id={popup}> <div className=\"hhpi-turn-heading\"><strong>{t('timelineTurn', { n: index + 1 })}</strong> <time>{new Date"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/client/ui.tsx::SessionSidebar@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/client/ui.tsx",
+      "line": 948,
+      "enclosing": "SessionSidebar",
+      "cacheExpr": "controller.getSnapshot().leases",
+      "snippet": "const renderRow = ({ branch, depth, expanded: childrenVisible }: SidebarTreeRow): ReactNode => { const { row, children } = branch const title = readableTitle(ro"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/ui.tsx::WorkspaceRoot@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/ui.tsx",
+      "line": 707,
+      "enclosing": "WorkspaceRoot",
+      "operator": "&&",
+      "snippet": "switcher && <Dialog title={t('windowList')} close={() => setSwitcher(false)} t={t}><div className=\"hapi-window-switcher\"> {layout.windows.map((window, index) =>"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/ui.tsx::SessionSidebar@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "hapi-dsh/src/client/ui.tsx",
+      "line": 1081,
+      "enclosing": "SessionSidebar",
+      "operator": "&&",
+      "snippet": "optionsOpen && <Dialog title={t('sidebarOptions')} close={() => setOptionsOpen(false)} t={t}> <div className=\"hapi-sidebar-toolbar\"> <IconButton label={t('refre"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::storeRemoteReadFromEnvelope@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/hub/federation.ts",
+      "line": 429,
+      "enclosing": "storeRemoteReadFromEnvelope",
+      "cacheExpr": "this.remoteCatalogGeneration",
+      "snippet": "if ((this.remoteCatalogGeneration.get(machineId) ?? 0) !== generation) return; if (!this.runners.has(machineId)) return;"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::warmRunnerTopSessions@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/hub/federation.ts",
+      "line": 503,
+      "enclosing": "warmRunnerTopSessions",
+      "cacheExpr": "this.remoteCatalogGeneration",
+      "snippet": "if ((this.remoteCatalogGeneration.get(machineId) ?? 0) !== generation) return; const hit = this.remoteReadCache.get(`${machineId}\\0${cand.id}\\0${limit}`);"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::storeRemoteCatalogFromEnvelope@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/hub/federation.ts",
+      "line": 516,
+      "enclosing": "storeRemoteCatalogFromEnvelope",
+      "cacheExpr": "this.remoteCatalogGeneration",
+      "snippet": "if ((this.remoteCatalogGeneration.get(machineId) ?? 0) !== generation) return; const runner = this.runners.get(machineId);"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::warmRunnerCatalog@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/hub/federation.ts",
+      "line": 689,
+      "enclosing": "warmRunnerCatalog",
+      "cacheExpr": "this.remoteCatalogCache",
+      "snippet": "const existing = this.remoteCatalogCache.get(machineId); if (existing?.revalidating) return existing.revalidating;"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::warmRunner@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/hub/federation.ts",
+      "line": 718,
+      "enclosing": "warmRunner",
+      "cacheExpr": "this.pluginCache",
+      "snippet": "const existing = this.pluginCache.get(cacheKey); if (existing && (existing.expiresAt === undefined || existing.expiresAt > Date.now())) return existing.body;"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/hub/federation.ts",
+      "line": 774,
+      "enclosing": "proxyHttp",
+      "cacheExpr": "this.pluginCache",
+      "snippet": "const hit = this.pluginCache.get(cacheKey); if (hit && (hit.expiresAt === undefined || hit.expiresAt > Date.now())) { this.pluginCache.delete(cacheKey); this.pl"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@1",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/hub/federation.ts",
+      "line": 824,
+      "enclosing": "proxyHttp",
+      "cacheExpr": "this.remoteCatalogGeneration",
+      "snippet": "const currentGen = this.remoteCatalogGeneration.get(id) ?? 0; if (rpcPath === '/api/hhpi/catalog') { const cached = this.remoteCatalogCache.get(id); if (cached "
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@2",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/hub/federation.ts",
+      "line": 826,
+      "enclosing": "proxyHttp",
+      "cacheExpr": "this.remoteCatalogCache",
+      "snippet": "const cached = this.remoteCatalogCache.get(id); if (cached && cached.generation === currentGen) { const out = `{\"type\":\"server-response\",\"rpcId\":${JSON.stringif"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@3",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/hub/federation.ts",
+      "line": 858,
+      "enclosing": "proxyHttp",
+      "cacheExpr": "this.remoteReadCache",
+      "snippet": "const hit = this.remoteReadCache.get(`${id}\\0${sessionId}\\0${limitKey}`); if (hit && hit.generation === currentGen) { const out = `{\"type\":\"server-response\",\"rp"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/index.ts::apply@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/index.ts",
+      "line": 177,
+      "enclosing": "apply",
+      "cacheExpr": "foreignAuthCache",
+      "snippet": "const key = foreignCacheKey(principal, source), now = Date.now(), expires = foreignAuthCache.get(key); if (expires !== undefined && expires > now) return;"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/index.ts::apply@1",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/index.ts",
+      "line": 190,
+      "enclosing": "apply",
+      "cacheExpr": "foreignAuthCache",
+      "snippet": "const uncached = sources.filter(source => { const key = foreignCacheKey(principal, source); if ((foreignAuthCache.get(key) ?? 0) > now) return false; if (princi"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/runner/client.ts::openHttp@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "hapi-dsh/src/runner/client.ts",
+      "line": 184,
+      "enclosing": "openHttp",
+      "cacheExpr": "state.opening",
+      "snippet": "state.opening = (async () => { const cookie = await this.credential(); abort.signal.throwIfAborted(); const url = new URL(validateUpstreamPath(frame.path), this"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/workspace/read-state-service.ts::read@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/workspace/read-state-service.ts",
+      "line": 79,
+      "enclosing": "read",
+      "cacheExpr": "this.stateCache",
+      "snippet": "const cached = this.stateCache.get(key); if (cached !== undefined) return cached;"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:hapi-dsh/src/workspace/sidebar-search.ts::cachedLowerFields@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "hapi-dsh/src/workspace/sidebar-search.ts",
+      "line": 29,
+      "enclosing": "cachedLowerFields",
+      "cacheExpr": "lowerFieldsCache",
+      "snippet": "const hit = lowerFieldsCache.get(row) if (hit?.key === key) return hit.fields"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity-tmux/antigravity-tmux-client.ts::actualSelection@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity-tmux/antigravity-tmux-client.ts",
+      "line": 111,
+      "enclosing": "actualSelection",
+      "cacheExpr": "catalog.variants",
+      "snippet": "if (base.reasoningEffort && !effort && (label?.endsWith('(' + base.reasoningEffort + ')') || label === catalog.variants.get(base.model + '/' + base.reasoningEff"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts::getDbSummaryColumns@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts",
+      "line": 506,
+      "enclosing": "getDbSummaryColumns",
+      "cacheExpr": "dbColumnsCache",
+      "snippet": "const cached = dbColumnsCache.get(key) if (cached && sameDbStamp(cached.stamp, stamp)) return cached.columns"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts::applyLineage@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts",
+      "line": 2637,
+      "enclosing": "applyLineage",
+      "cacheExpr": "catalogsByBrain",
+      "snippet": "const catalog = catalogsByBrain.get(resolve(brain)) return sessions.map(session => { const selection = resolveAgyDisplayModel(catalog, files.get(session.convers"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts::loadCachedDbSummaries@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts",
+      "line": 2653,
+      "enclosing": "loadCachedDbSummaries",
+      "cacheExpr": "dbSummariesCache",
+      "snippet": "const cached = dbSummariesCache.get(key) if (cached && sameDbStamp(cached.stamp, stamp)) return cached.rows"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/ecosystem-discovery.ts::readAntigravityTranscriptTasks@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/ecosystem-discovery.ts",
+      "line": 599,
+      "enclosing": "readAntigravityTranscriptTasks",
+      "cacheExpr": "transcriptTasksCache",
+      "snippet": "const cached = transcriptTasksCache.get(transcriptPath) if (cached && cached.size === st.size && cached.mtimeMs === st.mtimeMs) { return { hasTranscript: true, "
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/ecosystem-discovery.ts::listBackgroundTerminals@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/ecosystem-discovery.ts",
+      "line": 812,
+      "enclosing": "listBackgroundTerminals",
+      "cacheExpr": "dismissedBoundsById",
+      "snippet": "const idBound = dismissedBoundsById.get(t.id) if (idBound !== undefined && itemTs <= idBound) return false"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/plugin/src/acp/virtual-event-carrier.ts::answerRemoteEvent@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-event-carrier.ts",
+      "line": 104,
+      "enclosing": "answerRemoteEvent",
+      "operator": "||",
+      "snippet": "value === 'cancelled' || value === 'canceled' || value === 'cancel'"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/plugin/src/acp/virtual-event-carrier.ts::answerRemoteEvent@1",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-event-carrier.ts",
+      "line": 104,
+      "enclosing": "answerRemoteEvent",
+      "operator": "||",
+      "snippet": "value === 'cancelled' || value === 'canceled'"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::canonicalEventBody@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+      "line": 148,
+      "enclosing": "canonicalEventBody",
+      "cacheExpr": "canonicalEventBodyCache",
+      "snippet": "const cached = canonicalEventBodyCache.get(ev) if (cached !== undefined) return cached"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::discoverCatalog@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+      "line": 1149,
+      "enclosing": "discoverCatalog",
+      "cacheExpr": "this.workspaceById",
+      "snippet": "const run = (async () => { if (!this.client.listWorkspaces) throw new Error('The backend has no workspace catalog.') let usedSinglePass = false if (this.backend"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::backgroundSettlementEvidence@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+      "line": 2884,
+      "enclosing": "backgroundSettlementEvidence",
+      "cacheExpr": "canceledAtById",
+      "snippet": "const canceledAt = canceledAtById.get(t.processId) if (canceledAt !== undefined && canceledAt >= taskStart) { const cause = canceledCauseById.get(t.processId) ?"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::backgroundSettlementEvidence@1",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+      "line": 2886,
+      "enclosing": "backgroundSettlementEvidence",
+      "cacheExpr": "canceledCauseById",
+      "snippet": "const cause = canceledCauseById.get(t.processId) ?? 'task_canceled' if (cause === 'task_canceled' && killedByForegroundAgent) return false"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::backgroundSettlementEvidence@2",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+      "line": 2888,
+      "enclosing": "backgroundSettlementEvidence",
+      "cacheExpr": "failedEventIdxById",
+      "snippet": "const failIdx = failedEventIdxById.get(t.processId) if (cause === 'provider_error' && !defeatsDeferredWait && failIdx !== undefined && lastForegroundEventIdx > "
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::backgroundSettlementEvidence@3",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+      "line": 2897,
+      "enclosing": "backgroundSettlementEvidence",
+      "cacheExpr": "completedAtById",
+      "snippet": "const completedAt = completedAtById.get(t.processId) if (completedAt !== undefined && completedAt >= taskStart) return false"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::visibleWorkspaces@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+      "line": 4102,
+      "enclosing": "visibleWorkspaces",
+      "cacheExpr": "this.workspaceById",
+      "snippet": "const selected = this.workspaceById.get(this.selectedWorkspaceId) if (selected === undefined) return [...this.workspaceById.values()]"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::renameWorkspace@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+      "line": 4121,
+      "enclosing": "renameWorkspace",
+      "cacheExpr": "this.workspaceById",
+      "snippet": "const workspace = this.workspaceById.get(workspaceId) if (workspace === undefined) return failure('workspace-not-found', 'The ACP virtual Workspace was not foun"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::listDirectory@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+      "line": 8592,
+      "enclosing": "listDirectory",
+      "cacheExpr": "this.workspaceById",
+      "snippet": "const workspace = this.selectedWorkspaceId === undefined ? undefined : this.workspaceById.get(this.selectedWorkspaceId) if (workspace === undefined) return fail"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::finishDeferredBackgroundEndTurn@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+      "line": 2571,
+      "enclosing": "finishDeferredBackgroundEndTurn",
+      "operator": "||",
+      "snippet": "canceledInDrain || existingNotCompleted || Boolean(deferredBrokerTerm) || Boolean( session.interruptedBackground && !session.interruptedBackground.dismissed && "
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::finishDeferredBackgroundEndTurn@1",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+      "line": 2571,
+      "enclosing": "finishDeferredBackgroundEndTurn",
+      "operator": "||",
+      "snippet": "canceledInDrain || existingNotCompleted || Boolean(deferredBrokerTerm)"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::finishDeferredBackgroundEndTurn@2",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+      "line": 2571,
+      "enclosing": "finishDeferredBackgroundEndTurn",
+      "operator": "||",
+      "snippet": "canceledInDrain || existingNotCompleted"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-live.ts::ensureFollow@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-live.ts",
+      "line": 229,
+      "enclosing": "ensureFollow",
+      "cacheExpr": "this.openingFollows",
+      "snippet": "const opening = this.openingFollows.get(session.sessionId) if (opening) { const follow = await opening if (retainForPrompts) follow.retainForPrompts = true retu"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts::getSessionTurnIndex@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts",
+      "line": 185,
+      "enclosing": "getSessionTurnIndex",
+      "cacheExpr": "sessionTurnIndexCache",
+      "snippet": "const cached = isResidentSessionTail ? sessionTurnIndexCache.get(session) : undefined if ( cached && cached.eventsRef === targetEvents && cached.eventsLen === e"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts",
+      "line": 1197,
+      "enclosing": "dispatchAcpPrimitive",
+      "cacheExpr": "getSessionTurnIndex(session, fullEvents).itemById",
+      "snippet": "const found = getSessionTurnIndex(session, fullEvents).itemById.get(itemId) if (!found) return failure('item-not-found', 'The requested history item was not fou"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive@1",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts",
+      "line": 1206,
+      "enclosing": "dispatchAcpPrimitive",
+      "cacheExpr": "committedTimelineCache",
+      "snippet": "const cached = committedTimelineCache.get(session) if ( session.hydrated && !session.staleHistory && (K === 0 || (cached !== undefined && cached.committedCount "
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:ds-harness-remote/packages/plugin/src/host-log-store.ts::HostLogStore@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "ds-harness-remote/packages/plugin/src/host-log-store.ts",
+      "line": 80,
+      "enclosing": "HostLogStore",
+      "cacheExpr": "this.initPromise",
+      "snippet": "this.initPromise = this.loadInitialFile()"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::resolve@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts",
+      "line": 539,
+      "enclosing": "resolve",
+      "cacheExpr": "this.catalogById",
+      "snippet": "const cached = this.catalogById.get(nativeId); if (cached) { if (cached.capabilities.send === (this.canCreate() && !this.readOnlySessions.has(nativeId))) return"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::metadata@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts",
+      "line": 502,
+      "enclosing": "metadata",
+      "operator": "&&",
+      "snippet": "this.canCreate() && !value.readonly"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::metadata@1",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts",
+      "line": 514,
+      "enclosing": "metadata",
+      "operator": "&&",
+      "snippet": "writable && (value.steerSupported ?? true)"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::metadata@2",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts",
+      "line": 514,
+      "enclosing": "metadata",
+      "operator": "&&",
+      "snippet": "writable && (value.steerSupported ?? true)"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::metadata@3",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts",
+      "line": 514,
+      "enclosing": "metadata",
+      "operator": "&&",
+      "snippet": "writable && (value.approveSupported ?? Boolean(this.port().approve))"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::refreshOnce@0",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts",
+      "line": 657,
+      "enclosing": "refreshOnce",
+      "operator": "||",
+      "snippet": "nextSession.title !== prev.title || nextSession.cwd !== prev.cwd || nextSession.updatedAt !== prev.updatedAt || nextSession.status !== prev.status || nextSessio"
+    },
+    {
+      "siteId": "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::refreshOnce@1",
+      "pattern": "R2_IRREVERSIBLE_LATCH",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts",
+      "line": 840,
+      "enclosing": "refreshOnce",
+      "operator": "||",
+      "snippet": "session.title !== previous.title || session.cwd !== previous.cwd || session.updatedAt !== previous.updatedAt || session.status !== previous.status || session.ac"
+    },
+    {
+      "siteId": "R3_CAPABILITY_PROJECTION:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::DirectAcpAdapter@0",
+      "pattern": "R3_CAPABILITY_PROJECTION",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts",
+      "line": 454,
+      "enclosing": "DirectAcpAdapter",
+      "snippet": "async () => { const portCaps = await this.port().capabilities?.(); const unavailable = { ...portCaps?.unavailable }; const syncTier: SourceSyncTier = portCaps?."
+    },
+    {
+      "siteId": "R3_CAPABILITY_PROJECTION:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::metadata@0",
+      "pattern": "R3_CAPABILITY_PROJECTION",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts",
+      "line": 514,
+      "enclosing": "metadata",
+      "snippet": "{ send: writable, steer: writable && (value.steerSupported ?? true), cancel: writable && (value.steerSupported ?? true), approve: writable && (value.approveSupp"
+    },
+    {
+      "siteId": "R3_CAPABILITY_PROJECTION:ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts::descriptor@0",
+      "pattern": "R3_CAPABILITY_PROJECTION",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts",
+      "line": 406,
+      "enclosing": "descriptor",
+      "snippet": "{ send: resumable || loaded && this.subscriptions.get(nativeId) === this.rpc.currentGeneration, steer: loaded, cancel: loaded, approve: pendingRequests.length >"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts::recoverPending@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts",
+      "line": 1511,
+      "enclosing": "recoverPending",
+      "cacheExpr": "pending",
+      "snippet": "pending = { request: { ...saved.request, generation }, sessionId: owner.session.id, acknowledged: acknowledgment.promise, resolve: acknowledgment.resolve, submi"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts::perform@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts",
+      "line": 1882,
+      "enclosing": "perform",
+      "cacheExpr": "pending",
+      "snippet": "pending = this.approvals.get(operation.requestId!)"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-attachments.ts::retainedNativeImageCache@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-attachments.ts",
+      "line": 58,
+      "enclosing": "retainedNativeImageCache",
+      "cacheExpr": "cache",
+      "snippet": "const previous = cache.get(grantKey(attachment.attachmentId)); const granted = Array.isArray(previous) && previous.some(grant => { if (!isRecord(grant) || grant"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-history-migration.ts::candidate@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-history-migration.ts",
+      "line": 25,
+      "enclosing": "candidate",
+      "cacheExpr": "cache",
+      "snippet": "const checkpoint = cache.get(checkpointKey), order = cache.get('turn-order'); if (!isRecord(checkpoint) || checkpoint.version !== 1 || checkpoint.state !== 'com"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-history-migration.ts::candidate@1",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-history-migration.ts",
+      "line": 25,
+      "enclosing": "candidate",
+      "cacheExpr": "cache",
+      "snippet": "const checkpoint = cache.get(checkpointKey), order = cache.get('turn-order'); if (!isRecord(checkpoint) || checkpoint.version !== 1 || checkpoint.state !== 'com"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-history-migration.ts::candidate@2",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-history-migration.ts",
+      "line": 38,
+      "enclosing": "candidate",
+      "cacheExpr": "cache",
+      "snippet": "const state = cache.get(key('turn', id)); if (!isRecord(state) || !finite(state.time)) return;"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-history-migration.ts::candidate@3",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-history-migration.ts",
+      "line": 81,
+      "enclosing": "candidate",
+      "cacheExpr": "cache",
+      "snippet": "const tail = cache.get(`tail:${turn.turn.id}`); if (tail !== undefined && (!isRecord(tail) || tail.last !== turn.entries.at(-1)?.item.id || tail.previous !== (t"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs::nativeMetadataGenerations@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs",
+      "line": 230,
+      "enclosing": "nativeMetadataGenerations",
+      "cacheExpr": "generationsCache",
+      "snippet": "const hit = generationsCache.get(genKey); if (hit && Date.now() - hit.at <= 2_000) { options.signal?.throwIfAborted(); return { ids: [...hit.ids], cutovers: new"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs::latest@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs",
+      "line": 330,
+      "enclosing": "latest",
+      "cacheExpr": "this.database.query(`SELECT ${table === 'thread_items' ? ITEM_COLUMNS : TURN_COL",
+      "snippet": "const row = this.database.query(`SELECT ${table === 'thread_items' ? ITEM_COLUMNS : TURN_COLUMNS} FROM ${table} WHERE thread_id = ? AND ${key} ${generation.cuto"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs::positionAt@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs",
+      "line": 345,
+      "enclosing": "positionAt",
+      "cacheExpr": "this.database.query(`SELECT started_at, completed_at FROM thread_turns WHERE thr",
+      "snippet": "const row = this.database.query(`SELECT started_at, completed_at FROM thread_turns WHERE thread_id = ? AND rollout_ordinal <= ? ${generation.cutoff === undefine"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs::failure@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs",
+      "line": 365,
+      "enclosing": "failure",
+      "cacheExpr": "this.database.query(`SELECT error_json FROM thread_turns WHERE thread_id = ? AND",
+      "snippet": "const row = this.database.query(`SELECT error_json FROM thread_turns WHERE thread_id = ? AND turn_id = ? ${generation.cutoff === undefined ? '' : `AND rollout_o"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs::turnDirectory@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs",
+      "line": 402,
+      "enclosing": "turnDirectory",
+      "cacheExpr": "turnDirectoryCache",
+      "snippet": "const cached = turnDirectoryCache.get(key); if (cached) return cached.map(turn => ({ ...turn }));"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs::readNativeMetadata@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs",
+      "line": 581,
+      "enclosing": "readNativeMetadata",
+      "cacheExpr": "db",
+      "snippet": "db = openNativeMetadata(home)"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:ds-harness-remote/packages/native-runtime/src/remote/codex-uploads.ts::associations@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-uploads.ts",
+      "line": 32,
+      "enclosing": "associations",
+      "cacheExpr": "this.database",
+      "snippet": "this.database = openAssociations(this.directory)"
+    },
+    {
+      "siteId": "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/protocol.ts::parseSourceSessionId@0",
+      "pattern": "R1_STALE_CACHE_READ",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/protocol.ts",
+      "line": 16,
+      "enclosing": "parseSourceSessionId",
+      "cacheExpr": "PARSED_SOURCE_SESSION_ID_CACHE",
+      "snippet": "const cached = PARSED_SOURCE_SESSION_ID_CACHE.get(value); if (cached) return { ...cached };"
+    },
+    {
+      "siteId": "R3_CAPABILITY_PROJECTION:ds-harness-remote/packages/native-runtime/src/remote/protocol.ts::module@0",
+      "pattern": "R3_CAPABILITY_PROJECTION",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/protocol.ts",
+      "line": 99,
+      "enclosing": "module",
+      "snippet": "z.strictObject({ send: z.boolean(), steer: z.boolean(), cancel: z.boolean(), approve: z.boolean(), files: z.boolean(), images: z.boolean().optional(), queueOwne"
+    },
+    {
+      "siteId": "R4_STICKY_PROMISE_CACHE:ds-harness-remote/packages/native-runtime/src/web/source.ts::openHttp@0",
+      "pattern": "R4_STICKY_PROMISE_CACHE",
+      "file": "ds-harness-remote/packages/native-runtime/src/web/source.ts",
+      "line": 110,
+      "enclosing": "openHttp",
+      "cacheExpr": "state.opening",
+      "snippet": "state.opening = (async () => { const cookie = await this.credential(); abort.signal.throwIfAborted(); const url = new URL(validateUpstreamPath(frame.path), this"
+    }
+  ]
+}

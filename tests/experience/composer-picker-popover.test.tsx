@@ -1,10 +1,12 @@
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { userEvent } from '@testing-library/user-event'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { Context } from '@deepseek-ai/cordis'
 import { SourceControls, type InputProps } from '../../src/client/composer-picker/index.tsx'
 import { modelLabel, validPickerAction, type PickerData, type PickerPending } from '../../src/client/composer-picker/data.ts'
 import { DirectSourceControls } from '../../src/client/remote-codex-controls.tsx'
+import { NativeActionOwner } from '../../src/client/remote-native-actions.ts'
+import { memoryOperations } from '../fixtures/operation-transactions.ts'
 
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', async () => (await import('../fixtures/native-task-primitives.tsx')).nativeTaskPrimitives)
 
@@ -30,6 +32,7 @@ function nativeBrowser(anchor = true) {
   const matches = Element.prototype.matches
   vi.spyOn(Element.prototype, 'matches').mockImplementation(function (this: Element, selector) { return selector === ':popover-open' ? open.has(this as HTMLElement) : matches.call(this, selector) })
   vi.stubGlobal('CSS', { supports: () => anchor })
+  expect(CSS.supports('anchor-name', '--a')).toBe(anchor)
 }
 function bounds() {
   return vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
@@ -82,8 +85,11 @@ test('changing Pane closes its old popover, keeps both drafts and sends a select
   const panes = { a: within(screen.getByRole('region', { name: 'A' })), b: within(screen.getByRole('region', { name: 'B' })) }
   const draftA = panes.a.getByRole('textbox', { name: 'A draft' }), draftB = panes.b.getByRole('textbox', { name: 'B draft' })
   await user.click(panes.a.getByRole('button', { name: 'More input controls' }))
-  const parked = screen.getByRole('textbox', { name: 'A parked draft' }); await user.type(parked, ' unsaved')
+  const parked = screen.getByRole('textbox', { name: 'A parked draft' })
+  expect(parked).toBeVisible()
+  await user.type(parked, ' unsaved')
   await user.keyboard('{Escape}')
+  expect(panes.a.getByRole('button', { name: 'More input controls' })).toHaveAttribute('aria-expanded', 'false')
   await user.click(panes.a.getByRole('button', { name: 'More input controls' }))
   expect(screen.getByRole('textbox', { name: 'A parked draft' })).toBe(parked); expect(parked).toHaveValue('Keep attachment note unsaved')
   await user.click(panes.b.getByRole('button', { name: 'First' }))
@@ -107,6 +113,7 @@ test('native popover keeps measured placement in a reduced visual viewport and p
   await user.click(screen.getByRole('radio', { name: 'Workspace access' }))
   expect(f.apply).toHaveBeenCalledExactlyOnceWith({ kind: 'permission', value: ':workspace' })
   await user.keyboard('{Escape}'); await user.click(screen.getByRole('button', { name: /Reasoning effort/ }))
+  expect(screen.getByRole('dialog', { name: 'Reasoning effort' })).toBeVisible()
   await user.click(screen.getByRole('switch', { name: 'Fast mode' }))
   expect(f.apply).toHaveBeenLastCalledWith({ kind: 'fast', value: true })
 })
@@ -117,9 +124,11 @@ test('interleaved popovers in the same Pane release only their own anchors', asy
   const triggers = screen.getAllByRole('button', { name: 'First' }), pane = view.container.firstElementChild as HTMLElement
   pane.style.setProperty('anchor-name', '--existing-host-anchor')
   fireEvent.click(triggers[0]!)
+  expect(triggers[0]!).toHaveAttribute('aria-expanded', 'true')
   // Unlike user-event, this preserves focus so native auto-dismiss and React's
   // lifecycle release A after B has already contributed its Pane anchor.
   fireEvent.click(triggers[1]!)
+  expect(triggers[1]!).toHaveAttribute('aria-expanded', 'true')
   fireEvent.keyDown(document, { key: 'Escape' })
   expect(pane.style.getPropertyValue('anchor-name')).toBe('--existing-host-anchor')
   expect(triggers[0]!.style.getPropertyValue('anchor-name')).toBe('')
@@ -166,6 +175,7 @@ test('model popover exposes effort pills and Fast while retaining the standalone
   bounds(); const f = seat('A'), user = userEvent.setup(); render(f.ui)
   await user.click(screen.getByRole('button', { name: 'First' }))
   let panel = screen.getByRole('dialog', { name: 'Choose model' })
+  expect(panel).toBeVisible()
   await user.click(within(panel).getByRole('button', { name: 'High' }))
   expect(f.apply).toHaveBeenLastCalledWith({ kind: 'effort', value: 'high' })
   expect(panel).toBeVisible()
@@ -174,6 +184,7 @@ test('model popover exposes effort pills and Fast while retaining the standalone
   await user.keyboard('{Escape}')
   await user.click(screen.getByRole('button', { name: /Reasoning effort/ }))
   panel = screen.getByRole('dialog', { name: 'Reasoning effort' })
+  expect(panel).toBeVisible()
   await user.click(within(panel).getByRole('button', { name: 'High' }))
   expect(f.apply).toHaveBeenLastCalledWith({ kind: 'effort', value: 'high' })
   expect(within(panel).getByRole('slider')).toBeEnabled()
@@ -193,21 +204,17 @@ test.each(['antigravity', 'claude', 'future-acp'])('%s host-settings resolves it
   const metadata = { id: 'A', sourceId: 'source', nativeId: 'thread', engine, capabilities: {}, status: 'idle',
     agent: engine === 'future-acp' ? undefined : { provider: engine, model: engine === 'claude' ? 'published-model' : 'host-settings', reasoningEffort: 'medium' } }
   const directory = { capabilities: async () => ({ methods: { 'session/models': 'read' } }) }
-  let records: unknown[] = [], notify = () => {}
   let write = Promise.withResolvers<{ phase: string }>()
-  const submit = vi.fn(async (request: { request: { operationId: string; params: Record<string, unknown> } }) => {
-    records = [{ ...request, intent: 'settings', phase: 'submitted' }]
-    notify()
-    const result = await write.promise
-    records = []; notify()
-    return result
+  const emptyActions: unknown[] = []
+  const submit = vi.fn(async (_request: unknown) => {
+    await write.promise
+    return { ok: true, value: { status: 'accepted' } }
   })
-  const session = { sourceDirectory: () => directory, metadata: { getSnapshot: () => metadata, subscribe: () => () => {} }, nativeActions: {
-    view: () => ({ getSnapshot: () => records, subscribe: (listener: () => void) => { notify = listener; return () => { notify = () => {} } } }), recover: async () => {}, submit,
-  } }
+  const session = { sourceDirectory: () => directory, metadata: { getSnapshot: () => metadata, subscribe: () => () => {} },
+    nativeActions: { abandon: async () => {}, view: () => ({ getSnapshot: () => emptyActions, subscribe: () => () => {} }) } }
   const props = { sessionId: 'A', sessionBinding: { session }, useInput: () => false, useSession: () => false, renderSlot: () => null } as unknown as InputProps
   const current = { provider: engine, model: 'host-settings' }
-  const api = { nativeCall: vi.fn(async () => ({ ok: true, value: { status: 'accepted', result: {
+  const api = { nativeCall: vi.fn(async (request: { method: string }) => request.method === 'session/selectModel' ? submit(request) : ({ ok: true, value: { status: 'accepted', result: {
     current: { ...current }, routable: true,
     groups: [{ id: engine, models: [{ id: 'real-model', name: 'Gemini 4 Carbon', reasoning: {
       defaultEffort: 'medium', efforts: [{ id: 'low' }, { id: 'medium' }, { id: 'high' }],
@@ -218,7 +225,7 @@ test.each(['antigravity', 'claude', 'future-acp'])('%s host-settings resolves it
     expect(screen.getByRole('button', { name: 'published-model' })).toBeVisible()
     expect(screen.getByRole('button', { name: '推理强度 · 中' })).toBeVisible()
   }
-  await screen.findByRole('button', { name: 'Gemini 4 Carbon' })
+  expect(await screen.findByRole('button', { name: 'Gemini 4 Carbon' })).toHaveAttribute('title', 'Gemini 4 Carbon')
   expect(api.nativeCall).toHaveBeenCalledTimes(1)
   expect(api.nativeCall).toHaveBeenCalledWith({ sourceId: 'source', method: 'session/models', params: { sessionId: 'thread' } })
   expect(screen.getByRole('button', { name: '推理强度 · 中' })).toBeVisible()
@@ -226,18 +233,19 @@ test.each(['antigravity', 'claude', 'future-acp'])('%s host-settings resolves it
   const user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'Gemini 4 Carbon' }))
   const panel = screen.getByRole('dialog', { name: '选择模型' })
+  expect(panel).toBeVisible()
   await user.click(within(panel).getByRole('button', { name: '高' }))
-  expect(submit).toHaveBeenCalledWith(expect.objectContaining({ request: expect.objectContaining({
+  expect(submit).toHaveBeenCalledWith(expect.objectContaining({
     method: 'session/selectModel', params: { sessionId: 'thread', provider: engine, model: 'real-model', reasoningEffort: 'high' },
-  }) }))
+  }))
   expect(within(panel).getByText('推理强度: 高')).toBeVisible()
   expect(within(panel).getByRole('button', { name: '低' })).toBeDisabled()
   await act(async () => { write.resolve({ phase: 'accepted' }); await write.promise })
   write = Promise.withResolvers<{ phase: string }>()
   await user.click(within(panel).getByRole('radio', { name: 'Other model' }))
-  expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({ request: expect.objectContaining({
+  expect(submit).toHaveBeenLastCalledWith(expect.objectContaining({
     params: { sessionId: 'thread', provider: engine, model: 'other-model', reasoningEffort: 'high' },
-  }) }))
+  }))
   expect(within(panel).getByText('模型: Other model')).toBeVisible()
   current.model = 'other-model'
   await user.keyboard('{Escape}')
@@ -259,4 +267,171 @@ test('a source without model metadata or catalog capability keeps its model pick
   expect(directory.capabilities).toHaveBeenCalledOnce()
   expect(screen.queryByRole('button')).toBeNull()
   expect(api.nativeCall).not.toHaveBeenCalled()
+})
+
+test('read-only source metadata locks the model trigger while its capability read is pending', () => {
+  const ctx = { get: () => undefined, locale: { getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {} } } as unknown as Context
+  const session = { metadata: { getSnapshot: () => metadata, subscribe: () => () => {} }, nativeActions: {
+    view: () => ({ getSnapshot: () => records, subscribe: () => () => {} }), abandon: async () => {},
+  }, sourceDirectory: () => ({ capabilities: () => new Promise(() => {}) }) }
+  const records: unknown[] = []
+  const metadata = { id: 'A', readOnly: true, engine: 'acp', sourceId: 'source', agent: { provider: 'acp', model: 'A long model name' } }
+  const props = { sessionId: 'A', sessionBinding: { session }, useInput: () => false, useSession: () => false, renderSlot: () => null } as unknown as InputProps
+  render(<DirectSourceControls ctx={ctx} props={props} api={{ nativeCall: () => new Promise(() => {}) } as never}/>)
+  const model = screen.getByRole('button', { name: 'A long model name' })
+  expect(model).toBeDisabled()
+  expect(model).toHaveAttribute('title', 'A long model name')
+})
+
+test('ACP picker refresh preserves confirming/prepared settings records and enables permissions when advertised', async () => {
+  const ctx = { get: () => undefined, locale: { getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {} } } as unknown as Context
+  const metadata = {
+    id: 'hhpi:machine:source:antigravity:thread-perm',
+    machineId: 'machine', sourceId: 'source', engine: 'antigravity', nativeId: 'thread-perm',
+    title: 'ACP permissions', cwd: '/workspace', status: 'idle', updatedAt: 1, activeTurnId: null, pendingRequests: [],
+    capabilities: { send: true, steer: true, cancel: true, approve: true, files: true },
+    agent: { provider: 'antigravity', model: 'real-model' },
+  }
+  const abandon = vi.fn(async () => {})
+  const submit = vi.fn(async () => ({ phase: 'accepted', intent: 'settings', kind: 'settings', request: { operationId: 'op-perm' } }))
+  const confirmingRecord = { intent: 'settings', phase: 'confirming', kind: 'settings' }
+  const actionRecords = [confirmingRecord]
+  const directory = {
+    capabilities: vi.fn(async () => ({
+      methods: { 'session/models': 'read', 'permissionProfile/list': 'read', 'thread/settings/update': 'write', 'thread/read': 'read' },
+      unavailable: {},
+    })),
+    list: vi.fn(async (method: string) => method === 'permissionProfile/list'
+      ? [{ id: 'read-only', allowed: true }, { id: 'workspace-write', allowed: true }, { id: 'danger-full-access', allowed: true }]
+      : []),
+  }
+  const session = {
+    sourceDirectory: () => directory,
+    metadata: { getSnapshot: () => metadata, subscribe: () => () => {} },
+    nativeActions: {
+      abandon,
+      submit,
+      get: (_id: string, intent: string) => intent === 'settings' ? confirmingRecord : undefined,
+      view: () => ({ getSnapshot: () => actionRecords, subscribe: () => () => {} }),
+    },
+  }
+  const props = { sessionId: metadata.id, sessionBinding: { session }, useInput: () => false, useSession: () => false, renderSlot: () => null } as unknown as InputProps
+  const api = {
+    nativeCall: vi.fn(async (request: { method: string }) => {
+      if (request.method === 'session/models') {
+        return {
+          ok: true,
+          value: {
+            status: 'accepted',
+            result: {
+              current: { provider: 'antigravity', model: 'real-model' },
+              routable: true,
+              groups: [{ id: 'antigravity', models: [{ id: 'real-model', name: 'Gemini 4' }] }],
+              failures: [],
+            },
+          },
+        }
+      }
+      if (request.method === 'thread/read') {
+        return {
+          ok: true,
+          value: {
+            status: 'accepted',
+            result: { thread: { id: 'thread-perm', threadSettings: { activePermissionProfile: { id: 'workspace-write' } } } },
+          },
+        }
+      }
+      return { ok: true, value: { status: 'accepted', result: {} } }
+    }),
+  }
+  render(<DirectSourceControls ctx={ctx} props={props} api={api as never}/>)
+  const permBtn = await screen.findByRole('button', { name: /Session permissions · Workspace access/ })
+  expect(permBtn).toBeEnabled()
+  expect(abandon).not.toHaveBeenCalled()
+  const user = userEvent.setup()
+  await user.click(permBtn)
+  expect(screen.getByRole('dialog', { name: 'Permissions' })).toBeVisible()
+  await user.click(screen.getByRole('radio', { name: 'Full access' }))
+  await waitFor(() => expect(submit).toHaveBeenCalledWith(expect.objectContaining({
+    sessionId: metadata.id,
+    intent: 'settings',
+    kind: 'settings',
+    request: expect.objectContaining({
+      method: 'thread/settings/update',
+      params: { threadId: 'thread-perm', permissions: 'danger-full-access' },
+    }),
+  })))
+})
+
+test('real NativeActionOwner confirming settings write survives AcpControls model picker refresh and remains recoverable', async () => {
+  const ctx = { get: () => undefined, locale: { getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {} } } as unknown as Context
+  const metadata = {
+    id: 'hhpi:machine:source:antigravity:thread-live-confirm',
+    machineId: 'machine', sourceId: 'source', engine: 'antigravity', nativeId: 'thread-live-confirm',
+    title: 'ACP confirming settings', cwd: '/workspace', status: 'idle', updatedAt: 1, activeTurnId: null, pendingRequests: [],
+    capabilities: { send: true, steer: true, cancel: true, approve: true, files: true },
+    agent: { provider: 'antigravity', model: 'real-model' },
+  }
+  const receiptCalls: Array<{ operationId?: string; method: string }> = []
+  const actions = new NativeActionOwner({
+    async call() { return { status: 'indeterminate', message: 'Network lost during settings update' } },
+    async receipt(request) {
+      receiptCalls.push({ operationId: request.operationId, method: request.method })
+      return { status: 'accepted', message: 'Recovered original settings write' }
+    },
+  }, { createLedger: memoryOperations })
+  actions.setStorage({ storage: localStorage, scope: `acp-confirm-${crypto.randomUUID()}` })
+  const original = await actions.submit({
+    sessionId: metadata.id,
+    intent: 'settings',
+    kind: 'settings',
+    newAttempt: true,
+    request: {
+      sourceId: 'source',
+      method: 'thread/settings/update',
+      params: { threadId: 'thread-live-confirm', collaborationMode: { mode: 'plan' } },
+    },
+  })
+  expect(original.phase).toBe('confirming')
+
+  const directory = {
+    capabilities: vi.fn(async () => ({ methods: { 'session/models': 'read' }, unavailable: {} })),
+  }
+  const session = {
+    sourceDirectory: () => directory,
+    metadata: { getSnapshot: () => metadata, subscribe: () => () => {} },
+    nativeActions: actions,
+  }
+  const props = { sessionId: metadata.id, sessionBinding: { session }, useInput: () => false, useSession: () => false, renderSlot: () => null } as unknown as InputProps
+  const api = {
+    nativeCall: vi.fn(async () => ({
+      ok: true,
+      value: {
+        status: 'accepted',
+        result: {
+          current: { provider: 'antigravity', model: 'real-model' },
+          routable: true,
+          groups: [{ id: 'antigravity', models: [{ id: 'real-model', name: 'Gemini 4' }] }],
+          failures: [],
+        },
+      },
+    })),
+  }
+  try {
+    render(<DirectSourceControls ctx={ctx} props={props} api={api as never}/>)
+    const modelBtn = await screen.findByRole('button', { name: 'Gemini 4' })
+    // Open the picker to trigger a second refresh via SourceControls.
+    await userEvent.setup().click(modelBtn)
+    await waitFor(() => expect(api.nativeCall.mock.calls.length).toBeGreaterThanOrEqual(2))
+    // The real confirming settings record must still be intact in NativeActionOwner.
+    const retained = actions.get(metadata.id, 'settings')
+    expect(retained?.phase).toBe('confirming')
+    expect(retained?.request.operationId).toBe(original.request.operationId)
+    // Recovery handle must still resolve the original operation.
+    const recovered = await actions.recover(metadata.id, 'settings')
+    expect(recovered?.phase).toBe('accepted')
+    expect(receiptCalls).toEqual([{ operationId: original.request.operationId, method: 'thread/settings/update' }])
+  } finally {
+    actions.dispose()
+  }
 })

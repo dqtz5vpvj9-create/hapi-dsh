@@ -9,6 +9,7 @@ import type { ISessions } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { HhpiRemoteApi } from '../src/hhpi-api.ts'
 import type { RemoteSessions } from '../src/client/remote-sessions.ts'
+import { RemoteSessionState } from '../src/client/remote-session-state.ts'
 import { sourceSessionId, type SourceSession } from '../src/remote/protocol.ts'
 
 const require = createRequire(import.meta.url), root = resolve(import.meta.dirname, '..')
@@ -39,7 +40,7 @@ async function fixture(t: TestContext, initial: SourceSession[], readable = fals
   const sessions = new Sessions(ctx, original, api)
   t.after(async () => { sessions.dispose(); await ctx.fiber.dispose() })
   await sessions.refresh()
-  return { sessions, refreshes: () => ordinaryRefreshes, advertise: (next: SourceSession[]) => { values = next }, connection: (value: boolean | undefined) => { online = value } }
+  return { sessions, api, refreshes: () => ordinaryRefreshes, advertise: (next: SourceSession[]) => { values = next }, connection: (value: boolean | undefined) => { online = value } }
 }
 
 test('only a successful online native directory omission retires membership, keeping exact metadata and retained readers', async t => {
@@ -154,4 +155,28 @@ test('online catalog refresh clears stale offline connection state without resur
   f.connection(true); f.advertise([{ ...a }])
   await f.sessions.refresh()
   assert.notEqual(ref.binding.session.metadata.getSnapshot().connection?.state, 'offline', 'an online advertised session must not retain stale offline connection metadata')
+})
+
+test('an explicitly created session remains discoverable until the native directory catches up', async t => {
+  const created = source('just-created'), id = created.id as SessionId, f = await fixture(t, [])
+  f.connection(true)
+  f.api.resolve = async () => ({ ok: true, value: created })
+  await f.sessions.resolveSession(id, new AbortController().signal, true)
+  await f.sessions.refresh()
+  assert.ok(f.sessions.list.getSnapshot().ids.includes(id))
+  f.advertise([created]); await f.sessions.refresh()
+  f.advertise([]); await f.sessions.refresh()
+  assert.ok(!f.sessions.list.getSnapshot().ids.includes(id))
+})
+
+test('a current catalog title survives a live reader without replacing authoritative turn state', () => {
+  const state = new RemoteSessionState(), before = { ...source('rename'), updatedAt: 4, status: 'running' as const, activeTurnId: 'active' }
+  state.observe(before)
+  const renamed = state.hint({ ...before, title: 'renamed', status: 'idle', activeTurnId: null, updatedAt: 5 })
+  assert.equal(renamed.title, 'renamed')
+  assert.equal(renamed.activeTurnId, 'active')
+  assert.equal(state.hint({ ...before, title: 'stale', updatedAt: 3 }).title, 'renamed')
+  // Generic backend placeholder labels must never overwrite a real title across read/catalog ping-pong.
+  assert.equal(state.observe({ ...before, title: 'Antigravity', updatedAt: 6 }).title, 'renamed')
+  assert.equal(state.hint({ ...before, title: 'Untitled Session', updatedAt: 7 }).title, 'renamed')
 })

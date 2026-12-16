@@ -147,3 +147,70 @@ test('reading one pane never clears another pane, manual unread persists, and so
     sidebar.change({ mode: 'folders', machine: 'lab' }); sidebar.toggle('collapsed', '/folder')
     assert.deepEqual(new SidebarState(storage, 'view').getSnapshot().preferences, sidebar.getSnapshot().preferences)
 })
+
+test('VS Code-style preview tabs: switch when already open, reuse single preview tab, promote to kept-open, and allow explicit replace', () => {
+    const layout = store()
+    // 1. Opening first session in blank W1 fills W1 as an italic preview tab
+    layout.openSession('s1')
+    assert.equal(layout.getSnapshot().windows.length, 1)
+    assert.equal(layout.active().preview, true)
+    const w1 = layout.active().id
+
+    // 2. Clicking another unopened session reuses W1's preview slot in-place (no tab explosion)
+    layout.openSession('s2')
+    assert.equal(layout.getSnapshot().windows.length, 1)
+    assert.equal(layout.active().id, w1)
+    assert.equal(layout.active().preview, true)
+    assert.deepEqual(layout.focusedPane().resource, { kind: 'chat', sessionId: 's2' })
+
+    // 3. Promoting W1 (typing / double-clicking / Keep Open) makes it upright permanent
+    layout.keepWindow(w1)
+    assert.equal(layout.active().preview, undefined)
+
+    // 4. Clicking a new unopened session opens a NEW italic preview tab W2 instead of overwriting permanent W1
+    layout.openSession('s3')
+    assert.equal(layout.getSnapshot().windows.length, 2)
+    const w2 = layout.active().id
+    assert.notEqual(w2, w1)
+    assert.equal(layout.active().preview, true)
+    assert.deepEqual(layout.focusedPane().resource, { kind: 'chat', sessionId: 's3' })
+
+    // 5. Clicking already-open session s2 switches back to W1 without overwriting W2 or duplicating s2
+    layout.openSession('s2')
+    assert.equal(layout.getSnapshot().windows.length, 2)
+    assert.equal(layout.active().id, w1)
+    assert.deepEqual(layout.focusedPane().resource, { kind: 'chat', sessionId: 's2' })
+    assert.equal(layout.getSnapshot().windows[1]!.preview, true)
+
+    // 6. From permanent W1, clicking unopened session s4 reuses existing preview tab W2 and switches to it
+    layout.openSession('s4')
+    assert.equal(layout.getSnapshot().windows.length, 2)
+    assert.equal(layout.active().id, w2)
+    assert.equal(layout.active().preview, true)
+    assert.deepEqual(layout.focusedPane().resource, { kind: 'chat', sessionId: 's4' })
+
+    // 7. Opening s4 in permanent mode (e.g. double-click in sidebar) promotes W2 in-place
+    layout.openSession('s4', undefined, 'permanent')
+    assert.equal(layout.getSnapshot().windows.length, 2)
+    assert.equal(layout.active().id, w2)
+    assert.equal(layout.active().preview, undefined)
+
+    // 8. Explicit "Open in current pane" (`replace`) replaces focused pane in W2 and keeps it permanent
+    layout.openSession('s5', undefined, 'replace')
+    assert.equal(layout.getSnapshot().windows.length, 2)
+    assert.equal(layout.active().id, w2)
+    assert.equal(layout.active().preview, undefined)
+    assert.deepEqual(layout.focusedPane().resource, { kind: 'chat', sessionId: 's5' })
+
+    // 9. parseWorkspaceState preserves preview: true for single-pane chat and enforces at most one preview window
+    layout.openSession('s6')
+    const snap = layout.getSnapshot()
+    assert.equal(snap.windows.length, 3)
+    assert.equal(snap.windows[2]!.preview, true)
+    const reparsed = parseWorkspaceState({
+        ...snap,
+        windows: snap.windows.map((w, i) => i === 0 ? { ...w, preview: true } : w),
+    })
+    assert.equal(reparsed.windows[0]!.preview, undefined)
+    assert.equal(reparsed.windows[2]!.preview, true)
+})

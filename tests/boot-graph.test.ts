@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { createGraphModules } from '../src/client/graph-document.ts';
 import type { WebBootGraph } from '@deepseek-ai/dsh-client-modules';
-import { assertStableBootEntries, workspaceBootGraph, workspaceResourceBootGraph, deferredBootStages, independentBootBatches, stageWorkspaceBoot } from '../src/shared/boot-graph.ts';
+import { assertStableBootEntries, pinActiveBootEntries, workspaceBootGraph, workspaceResourceBootGraph, deferredBootStages, independentBootBatches, stageWorkspaceBoot } from '../src/shared/boot-graph.ts';
 import { PANE_GRAPH_POLICY } from '../src/client/surface/pane-graph.ts';
 
 const { parseBootManifest } = createGraphModules({} as Document,
@@ -90,7 +90,8 @@ test('pinned graph retains first-run onboarding, composer and live Cordis dispat
     for (const id of [models, cordisRunner, '@deepseek-ai/dsh-client-ui-model-selection',
         '@deepseek-ai/dsh-api-session-controller', '@deepseek-ai/dsh-client-ui-conversation',
         '@deepseek-ai/dsh-client-ui-attachment', '@deepseek-ai/dsh-client-ui-trajectory']) assert.ok(kept.has(id), id);
-    for (const id of ['@deepseek-ai/dsh-client-ui-open-in-app', '@deepseek-ai/dsh-client-ui-sidebar-documentpreview']) assert.ok(!kept.has(id), `${id} waits for resource demand`);
+    assert.ok(kept.has('@deepseek-ai/dsh-client-ui-sidebar-documentpreview'));
+    assert.ok(!kept.has('@deepseek-ai/dsh-client-ui-open-in-app'));
     const resumed = independentBootBatches(full);
     assert.equal(resumed.entries, full.entries);
     assert.ok(resumed.entries.some(row => row.id === models));
@@ -222,4 +223,22 @@ test('a refreshed optional graph cannot replace a running conversation, source o
         assert.throws(() => assertStableBootEntries(changed, active), /controlled update/, id);
     }
     assert.throws(() => assertStableBootEntries({ ...full, entries: full.entries.filter(row => row.id !== 'hapi-dsh') }, active), /controlled update/);
+});
+
+test('pinActiveBootEntries keeps running stage-1 revisions while admitting deferred stage-2 documentpreview across live deploys', () => {
+    const full = officialGraph();
+    const active = workspaceBootGraph(full).entries;
+    const redeployed = {
+        ...full,
+        rev: 'after-live-deploy',
+        entries: full.entries.map(row => row.id === 'hapi-dsh'
+            ? { ...row, rev: 'new-hapi-rev', url: 'plugins/hapi-dsh/client.js?rev=new-hapi-rev' }
+            : row),
+    };
+    assert.throws(() => assertStableBootEntries(redeployed, active), /controlled update/);
+    const pinned = pinActiveBootEntries(redeployed, active);
+    assert.doesNotThrow(() => assertStableBootEntries(pinned, active));
+    assert.doesNotThrow(() => parseBootManifest(pinned));
+    assert.equal(pinned.entries.find(row => row.id === 'hapi-dsh')?.rev, 'pinned');
+    assert.ok(pinned.entries.some(row => row.id === '@deepseek-ai/dsh-client-ui-sidebar-documentpreview'));
 });

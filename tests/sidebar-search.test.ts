@@ -38,5 +38,9 @@ test('restored panes keep readable titles while the catalog is missing or contai
     assert.equal(cached, 'Release notes')
     const root = { type: 'pane', id: 'pane', resource: { kind: 'chat', sessionId: id } } as const
     assert.equal(paneTitle(root, {}, 'Untitled', { pane: cached! }), 'Release notes')
+    // Generic engine fallback labels must not overwrite remembered real titles.
+    titles.remember(id, 'Antigravity', opened)
+    assert.equal(titles.get(id), 'Release notes')
+    assert.equal(paneTitle(root, { [id]: { id: id as never, displayTitle: 'Antigravity', title: 'Antigravity', cwd: '/', updatedAt: 0, hostId: 'local', hostLabel: 'Local', hostOnline: true, sourceSessionId: id, archived: false, pinned: false, running: false, blank: false, retainedBy: {} } }, 'Untitled', { pane: cached! }), 'Release notes')
     assert.equal(new KnownSessionTitles('other account', storage).get(id), undefined)
 })

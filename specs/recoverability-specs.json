@@ -1,0 +1,1657 @@
+{
+  "specVersion": 1,
+  "authoredBy": "model-hand-authored",
+  "purpose": "Hand-authored 3-step round-trip Recoverability Specs (healthy -> transientFault -> recovered) covering every AST-extracted site in specs/recoverability-catalog.json.",
+  "specs": {
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/native-continuity.tsx::NativeContinuityDialog@0": {
+      "dependencyPredicate": "One-time send depends on the current native send capability and active plan.",
+      "recoverabilityInvariant": "A scheduled send never permanently disables the form after cancellation.",
+      "roundTripSequence": {
+        "healthy": "A valid time and draft enable scheduling.",
+        "transientFault": "An armed plan locks out a second schedule.",
+        "recovered": "An acknowledged cancellation makes the form available again."
+      },
+      "reproTestFile": "tests/experience/native-continuity.test.tsx",
+      "reproTestName": "quota notice opens continuity dialog on demand, schedules and cancels same-session recovery, and never writes on open"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/native-continuity.tsx::NativeContinuityDialog@1": {
+      "dependencyPredicate": "Live quota deadline and same-session capability",
+      "recoverabilityInvariant": "Each refreshed options result replaces the previous resume permission.",
+      "roundTripSequence": {
+        "healthy": "Resume is available on a confirmed quota deadline.",
+        "transientFault": "Source reports that sending is unavailable.",
+        "recovered": "A fresh send capability enables the action without submitting a request."
+      },
+      "reproTestFile": "tests/experience/native-continuity.test.tsx",
+      "reproTestName": "quota notice opens continuity dialog on demand, schedules and cancels same-session recovery, and never writes on open"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/native-continuity.tsx::NativeContinuityDialog@2": {
+      "dependencyPredicate": "Active recovery plan returned by status",
+      "recoverabilityInvariant": "Cancel is available while a plan is pending and disappears once cancellation is acknowledged.",
+      "roundTripSequence": {
+        "healthy": "A native plan is armed.",
+        "transientFault": "The dialog closes while the plan remains pending.",
+        "recovered": "The dock still offers cancellation and clears the plan after the native reply."
+      },
+      "reproTestFile": "tests/experience/native-continuity.test.tsx",
+      "reproTestName": "quota notice opens continuity dialog on demand, schedules and cancels same-session recovery, and never writes on open"
+    },
+    "R3_CAPABILITY_PROJECTION:hapi-dsh/src/workspace/native-continuity-host.ts::options@0": {
+      "dependencyPredicate": "Source session send capability in options",
+      "recoverabilityInvariant": "Resolve current session capabilities on each options request.",
+      "roundTripSequence": {
+        "healthy": "The original native session is writable.",
+        "transientFault": "The source temporarily withdraws send capability.",
+        "recovered": "After a fresh resolve the session can be scheduled again without a quota CLI call."
+      },
+      "reproTestFile": "tests/native-continuity-host.test.ts",
+      "reproTestName": "quota options run only on explicit refreshQuota, pick latest exhausted bucket for active model, clear stale AGY inputIssue after recovery across restart, and stop on account/model drift"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/agent-functions.ts::stampUpstreamAccessibility@0": {
+      "dependencyPredicate": "DOM composer action element data-agent-id attribute matches current active button role (send/stop/auto)",
+      "recoverabilityInvariant": "Disjunction checks whether data-agent-id is empty or a replaceable composer role so send/stop transitions always re-stamp the live role instead of latching stale IDs.",
+      "roundTripSequence": {
+        "healthy": "Composer button renders in idle state and stamps dsh.web.composer.send.",
+        "transientFault": "Active turn or reconnect switches composer button to stop or temporary auto-id.",
+        "recovered": "Turn settles back to idle and stampUpstreamAccessibility overwrites the attribute back to dsh.web.composer.send."
+      },
+      "reproTestFile": "tests/client-agent-functions.test.ts",
+      "reproTestName": "Web AgentFunctions & W3C WebMCP integration registers tools, executes Must-6 primitives, and cleans up"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/agent-functions.ts::stampUpstreamAccessibility@1": {
+      "dependencyPredicate": "DOM composer action element data-agent-id is empty, send, or stop during button role transitions",
+      "recoverabilityInvariant": "Condition permits bidirectional overwrite between dsh.web.composer.send and dsh.web.composer.stop without permanently locking either state.",
+      "roundTripSequence": {
+        "healthy": "Button carries dsh.web.composer.send when session is idle.",
+        "transientFault": "Running turn changes button to dsh.web.composer.stop.",
+        "recovered": "Completion or cancel returns button to dsh.web.composer.send."
+      },
+      "reproTestFile": "tests/client-agent-functions.test.ts",
+      "reproTestName": "Web AgentFunctions & W3C WebMCP integration registers tools, executes Must-6 primitives, and cleans up"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/agent-functions.ts::stampUpstreamAccessibility@2": {
+      "dependencyPredicate": "DOM composer action element data-agent-id is absent or dsh.web.composer.send",
+      "recoverabilityInvariant": "Non-monotonic re-evaluation on every MutationObserver pass ensures cleared or re-mounted buttons always regain deterministic agent IDs.",
+      "roundTripSequence": {
+        "healthy": "Mounted composer button receives dsh.web.composer.send.",
+        "transientFault": "DOM remount strips custom data-agent-id attribute.",
+        "recovered": "Observer pass sees !existing and re-stamps the live button ID."
+      },
+      "reproTestFile": "tests/client-agent-functions.test.ts",
+      "reproTestName": "Web AgentFunctions & W3C WebMCP integration registers tools, executes Must-6 primitives, and cleans up"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/antigravity-cards.tsx::AntigravityStepCards@0": {
+      "dependencyPredicate": "Session metadata.capabilities.send is true, sourceIsOffline(metadata) is false, and question is unsettled",
+      "recoverabilityInvariant": "Pure render-time derivation recomputes interactivity on every metadata update so regaining send capability or online status immediately re-enables Antigravity question cards.",
+      "roundTripSequence": {
+        "healthy": "Online writable session renders interactive Antigravity question choices.",
+        "transientFault": "Transient offline metadata temporarily disables card submission.",
+        "recovered": "Fresh online metadata with capabilities.send=true restores clickable card controls."
+      },
+      "reproTestFile": "tests/experience/antigravity-cards.test.tsx",
+      "reproTestName": "single choice sends once, multi-select waits for confirmation, and rejected replies can be corrected"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/composer-autosave.ts::hasStoredComposerAttachments@0": {
+      "dependencyPredicate": "Browser IndexedDB open request settles within bounded helper scope without caching rejected promises globally",
+      "recoverabilityInvariant": "Local variable database is scoped per invocation and closes in finally; open errors resolve undefined instead of poisoning future attachment checks.",
+      "roundTripSequence": {
+        "healthy": "IndexedDB opens cleanly and reports stored draft attachments.",
+        "transientFault": "Blocked or failed IDB open returns undefined without leaving a sticky rejected promise.",
+        "recovered": "Next invocation opens a fresh IDB handle and reads attachments accurately."
+      },
+      "reproTestFile": "tests/workspace-controller.test.ts",
+      "reproTestName": "an empty attachment lookup is invalidated after opening and closing the same omitted Pane with a new file draft"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/controller.ts::resolveCatalogTarget@0": {
+      "dependencyPredicate": "host.sessions reference identity and target phase !== 'ready' match current host catalog generation",
+      "recoverabilityInvariant": "Early return requires previous.sessions === host.sessions; any catalog refresh replaces host.sessions and invalidates stale cached resolution targets.",
+      "roundTripSequence": {
+        "healthy": "Catalog target resolves session on current host.sessions snapshot.",
+        "transientFault": "Temporary catalog miss or refresh replaces host.sessions.",
+        "recovered": "Next resolveCatalogTarget sees mismatched sessions identity and re-resolves cleanly."
+      },
+      "reproTestFile": "tests/workspace-controller.test.ts",
+      "reproTestName": "canonical native directory entries deduplicate offline original and shadow without merging ordinary sessions or grants"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/controller.ts::resolveCatalogTarget@1": {
+      "dependencyPredicate": "Controller is not disposed, entry signal is not aborted, and host.sessions still matches entry.sessions",
+      "recoverabilityInvariant": "Stale async target resolutions check active() before committing, preventing late responses from overwriting newer host state.",
+      "roundTripSequence": {
+        "healthy": "In-flight catalog target resolution commits for active entry.",
+        "transientFault": "Host reconnects and supersedes the old entry with a new catalog generation.",
+        "recovered": "Late failure/response from old entry fails active() check and is discarded cleanly."
+      },
+      "reproTestFile": "tests/workspace-controller.test.ts",
+      "reproTestName": "omitted native rows preserve exact account drafts and open Panes while empty peers leave the sidebar"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/controller.ts::source@0": {
+      "dependencyPredicate": "this.hosts.get(hostId) reflects current live host availability; this.hostCatalogs is consulted only for human label",
+      "recoverabilityInvariant": "Offline error reads current live this.hosts map and throws explicit offline message; once host reconnects and repopulates this.hosts, source() succeeds immediately.",
+      "roundTripSequence": {
+        "healthy": "Connected host exists in this.hosts and returns live source handle.",
+        "transientFault": "Host disconnects and leaves this.hosts, throwing descriptive offline error.",
+        "recovered": "Host reconnects, re-registers in this.hosts, and source() returns live handle."
+      },
+      "reproTestFile": "tests/workspace-restore-state.test.ts",
+      "reproTestName": "source offline keeps the pane waiting and says execution is not interrupted"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/deferred-plugins.ts::workspaceDeferredDemand@0": {
+      "dependencyPredicate": "Current active row projectionValues.hhpiSource.capabilities.send === false and chat DOM node exists",
+      "recoverabilityInvariant": "Pure predicate evaluated freshly on each poll tick; never mutates or latches capability state.",
+      "roundTripSequence": {
+        "healthy": "Writable session evaluates false and defers non-essential plugin boot.",
+        "transientFault": "Temporary read-only capability flips predicate without mutating session state.",
+        "recovered": "Restored writable capability immediately flips predicate back."
+      },
+      "reproTestFile": "tests/hhpi-session-capabilities.test.ts",
+      "reproTestName": "a late catalog cannot revoke a newer accepted send capability or replace its canonical row"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/deferred-plugins.ts::installDeferredPlugins@0": {
+      "dependencyPredicate": "Preload link hint resolves on both onload and onerror; only lifecycle abort rejects",
+      "recoverabilityInvariant": "Preload is strictly a non-blocking cache hint; onerror resolves cleanly so official module loader owns retries and error reporting without sticky rejection.",
+      "roundTripSequence": {
+        "healthy": "Script preload link fires onload and resolves hint promise.",
+        "transientFault": "Transient network blip fires link.onerror and resolves hint without poisoning official script loader.",
+        "recovered": "Official module loader fetches script cleanly when network recovers."
+      },
+      "reproTestFile": "tests/federation-transport.test.ts",
+      "reproTestName": "reverse federation forwards streaming bytes, opaque plugin paths, and isolates transport credentials"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/federation.tsx::bootGraph@0": {
+      "dependencyPredicate": "Content-addressed/versioned bundle URL bytes in resources.artifacts are cached only after successful fetch",
+      "recoverabilityInvariant": "Failed bundle fetch throws before writing to resources.artifacts so a transient 502/network error never poisons the artifact cache.",
+      "roundTripSequence": {
+        "healthy": "Bundle URL fetches cleanly and populates resources.artifacts.",
+        "transientFault": "First fetch fails due to transient outage and does not store empty/failed bytes.",
+        "recovered": "Retry re-fetches bundle bytes and boots the graph cleanly."
+      },
+      "reproTestFile": "tests/federation-application.test.ts",
+      "reproTestName": "a paired Runner delivers short native-source tasks before any Pane or session catalog exists"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/federation.tsx::bootGraph@1": {
+      "dependencyPredicate": "Compiled module factory function in resources.compiled is cached only after successful compilation",
+      "recoverabilityInvariant": "Compilation exceptions abort before resources.compiled.set, preventing broken factory caching.",
+      "roundTripSequence": {
+        "healthy": "Valid bundle compiles and caches executable factory.",
+        "transientFault": "Interrupted or invalid bundle fails before caching compiled output.",
+        "recovered": "Subsequent boot with valid bundle compiles and executes normally."
+      },
+      "reproTestFile": "tests/federation-application.test.ts",
+      "reproTestName": "a paired Runner delivers short native-source tasks before any Pane or session catalog exists"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/federation.tsx::installFederation@0": {
+      "dependencyPredicate": "workspace.getSnapshot().leases reflects live pane display lease status",
+      "recoverabilityInvariant": "Reads fresh snapshot on every evaluation; when lease transitions from failed back to active, busy suppression clears immediately.",
+      "roundTripSequence": {
+        "healthy": "Active lease renders normal pane activity.",
+        "transientFault": "Lease enters failed status during transient host drop.",
+        "recovered": "Lease re-establishes and snapshot reflects active status without sticky failure."
+      },
+      "reproTestFile": "tests/workspace-restore-state.test.ts",
+      "reproTestName": "source offline keeps the pane waiting and says execution is not interrupted"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/federation.tsx::bootHost@0": {
+      "dependencyPredicate": "observePaneOpening returns a disposable cleanup handle, not a cached Promise",
+      "recoverabilityInvariant": "Each pane mount registers a fresh observer cleaned up on unmount or host re-boot.",
+      "roundTripSequence": {
+        "healthy": "Host boot attaches pane opening observer.",
+        "transientFault": "Host restarts and disposes previous observer handle.",
+        "recovered": "Re-boot mounts fresh observer and tracks new pane readiness cleanly."
+      },
+      "reproTestFile": "tests/federation-application.test.ts",
+      "reproTestName": "exact offline alias location checks the original Runner session without opening an execution owner"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/native-document-journal.ts::read@0": {
+      "dependencyPredicate": "Direct IndexedDB readonly objectStore lookup returns authoritative persisted draft or null",
+      "recoverabilityInvariant": "No stale in-memory bypass; every read queries IndexedDB and handles null/error cleanly.",
+      "roundTripSequence": {
+        "healthy": "Persisted document draft reads from IndexedDB object store.",
+        "transientFault": "Missing key or aborted transaction resolves null or rejects without corrupting store.",
+        "recovered": "Next write/read cycle operates against consistent IndexedDB state."
+      },
+      "reproTestFile": "tests/experience/source-documents.test.tsx",
+      "reproTestName": "an unavailable source file card retains a visible retry and a closed card ignores a late source reply"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/plugin-events.ts::start@0": {
+      "dependencyPredicate": "connection.opening is scoped to one SSE connection attempt and replaced on reconnect",
+      "recoverabilityInvariant": "On fetch rejection or stream end, the old connection is discarded and reconnect creates a brand-new connection object.",
+      "roundTripSequence": {
+        "healthy": "SSE stream opens and delivers plugin events.",
+        "transientFault": "Fetch rejects on network drop; old connection.opening is abandoned.",
+        "recovered": "Reconnect timer creates a fresh connection and resumes event delivery."
+      },
+      "reproTestFile": "tests/federation-transport.test.ts",
+      "reproTestName": "official compression completes small JSON and drains large responses without waiting for dropped write callbacks"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-create-session.tsx::RemoteCreateSessionForm@0": {
+      "dependencyPredicate": "sources.length > 1 determines whether connection picker JSX renders",
+      "recoverabilityInvariant": "Pure React conditional render; never latches disabled or hidden state across catalog updates.",
+      "roundTripSequence": {
+        "healthy": "Multiple online sources render the connection selector.",
+        "transientFault": "Temporary source drop reduces sources.length to 1.",
+        "recovered": "Source reconnects, sources.length becomes > 1, and selector renders again."
+      },
+      "reproTestFile": "tests/hhpi-session-capabilities.test.ts",
+      "reproTestName": "a late catalog omission cannot mark a newly updated native source offline"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/remote-history.ts::read@0": {
+      "dependencyPredicate": "In-flight pending read map entry is evicted in finally once settled or aborted",
+      "recoverabilityInvariant": "Rejected or aborted read promises are removed from this.pending so retries always trigger fresh transport reads.",
+      "roundTripSequence": {
+        "healthy": "Single-flight read resolves and evicts pending entry.",
+        "transientFault": "Transport throws TARGET_UNAVAILABLE or INTERNAL_ERROR; finally evicts failed pending entry.",
+        "recovered": "Subsequent read starts a fresh transport request and succeeds."
+      },
+      "reproTestFile": "tests/hhpi-reading-recovery.test.ts",
+      "reproTestName": "opening survives transient source failure and resumes without reopening the Pane"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-native-queue.ts::update@0": {
+      "dependencyPredicate": "current.resumeOperationId && action.kind === 'steer' guards in-flight steer resume correlation",
+      "recoverabilityInvariant": "Pure condition evaluated per update; clearing resumeOperationId on settle immediately restores normal queue actions.",
+      "roundTripSequence": {
+        "healthy": "Queued prompt supports steer when active turn is running.",
+        "transientFault": "Steer request encounters uncertain transport drop and records resumeOperationId.",
+        "recovered": "Reconciliation settles resumeOperationId and restores normal queue state."
+      },
+      "reproTestFile": "tests/hhpi-session-operations.test.ts",
+      "reproTestName": "unsupported Steer clears pending echo and retires the draft as failed without sending"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/remote-native-queue.ts::emit@0": {
+      "dependencyPredicate": "actions[pending.requestId] is a plain UI action descriptor rebuilt on every emit()",
+      "recoverabilityInvariant": "Not a Promise cache; rebuilt cleanly from latest outbox and server queue state on every tick.",
+      "roundTripSequence": {
+        "healthy": "Pending queued item computes fresh edit/remove/steer action flags.",
+        "transientFault": "Rejected delivery marks item delivery:'failed' with discard enabled.",
+        "recovered": "Resend or discard rebuilds action map cleanly without stale flags."
+      },
+      "reproTestFile": "tests/hhpi-session-operations.test.ts",
+      "reproTestName": "a pre-cancelled submission retires pending state without a source operation"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-native-tasks.tsx::TaskBody@0": {
+      "dependencyPredicate": "React boolean state goalEditorOpen controls inline goal editor form visibility",
+      "recoverabilityInvariant": "Pure JSX conditional render; toggling goalEditorOpen cleanly opens and closes form regardless of prior errors.",
+      "roundTripSequence": {
+        "healthy": "Goal editor opens and submits goal update.",
+        "transientFault": "Goal save fails with visible error while retaining draft objective.",
+        "recovered": "Retry succeeds and closes editor cleanly."
+      },
+      "reproTestFile": "tests/experience/hhpi-native-tasks.test.tsx",
+      "reproTestName": "a waiting native turn keeps queue editing available but requires Stop before explicit queue start"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-native-tasks.tsx::TaskBody@1": {
+      "dependencyPredicate": "Queue section visibility derives from live state.capabilities, edits.size, and state.loading",
+      "recoverabilityInvariant": "Recomputed on every render from latest capabilities snapshot; recovering thread/queue/list capability immediately shows queue section.",
+      "roundTripSequence": {
+        "healthy": "Queue capability 'read' renders native queue section.",
+        "transientFault": "Transient unavailable capabilities hides queue unless user has local edits.",
+        "recovered": "Refreshed capabilities restores queue section with live items."
+      },
+      "reproTestFile": "tests/experience/hhpi-native-tasks.test.tsx",
+      "reproTestName": "queue edit remains visible when the source starts the item and never touches the composer or re-adds it"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-native-tasks.tsx::TaskBody@2": {
+      "dependencyPredicate": "!!state.queue?.length controls rendering of the ordered queue list element",
+      "recoverabilityInvariant": "Pure JSX render predicate; queue repopulation immediately re-renders rows.",
+      "roundTripSequence": {
+        "healthy": "Non-empty queue renders queued items.",
+        "transientFault": "Temporary empty snapshot hides list without corrupting edits.",
+        "recovered": "Authoritative queue refresh restores rendered queue items."
+      },
+      "reproTestFile": "tests/experience/hhpi-native-tasks.test.tsx",
+      "reproTestName": "queue edit remains visible when the source starts the item and never touches the composer or re-adds it"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-native-tasks.tsx::TaskBody@3": {
+      "dependencyPredicate": "Pause/resume queue controls derive from live capabilities['hhpi/queue/pause'|'hhpi/queue/resume'], state.queue?.length, and state.queuePaused",
+      "recoverabilityInvariant": "Pure JSX render predicate; every Broker snapshot refresh recomputes queuePaused and unverifiedItem gating so pause/resume buttons immediately recover once unverified items resolve or capabilities restore.",
+      "roundTripSequence": {
+        "healthy": "Broker-managed session renders Pause/Resume buttons and toggles queuePaused cleanly.",
+        "transientFault": "Unverified head item temporarily disables Resume until user chooses resend_copy or skip_and_continue.",
+        "recovered": "Resolving the unverified item clears unverifiedItem and restores normal queue controls."
+      },
+      "reproTestFile": "tests/hhpi-native-tasks.test.ts",
+      "reproTestName": "P3 broker projection exposes honestStatus, queuePaused, unverifiedItem, and delegates pause/resume/resolveUnverified with expectedVersion"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-native-tasks.tsx::TaskBody@4": {
+      "dependencyPredicate": "Queue list rendering and per-row action controls derive from live state.queue and row.state !== 'unverified'",
+      "recoverabilityInvariant": "Pure JSX render predicate; hides raw start/edit buttons only while a row is unverified and restores normal queue item controls immediately after authoritative Broker resolution.",
+      "roundTripSequence": {
+        "healthy": "Normal queued items render start/edit/reorder/remove actions.",
+        "transientFault": "Unverified item hides raw edit/start actions in favor of the explicit 2-choice verification card.",
+        "recovered": "After resolution, subsequent queued items render full controls immediately."
+      },
+      "reproTestFile": "tests/hhpi-native-tasks.test.ts",
+      "reproTestName": "P3 broker projection exposes honestStatus, queuePaused, unverifiedItem, and delegates pause/resume/resolveUnverified with expectedVersion"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-outbox.ts::discard@0": {
+      "dependencyPredicate": "Outbox discard guard checks current record state (confirming/rejected/accepted/queued) before dropping durable intent",
+      "recoverabilityInvariant": "Prevents dropping uncertain in-flight writes while permitting discard once rejected or explicitly confirmed.",
+      "roundTripSequence": {
+        "healthy": "Confirmed or rejected outbox item can be discarded cleanly.",
+        "transientFault": "In-flight uncertain send blocks unsafe silent discard.",
+        "recovered": "Receipt reconciliation settles state and enables normal cleanup."
+      },
+      "reproTestFile": "tests/hhpi-session-operations.test.ts",
+      "reproTestName": "Steer without a native turn is rejected locally and preserves draft retirement"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-outbox.ts::discard@1": {
+      "dependencyPredicate": "!forResend guard separates user discard from resend replacement on settled operations",
+      "recoverabilityInvariant": "Pure guard evaluated on current outbox record; never permanently latches an item against resend.",
+      "roundTripSequence": {
+        "healthy": "Settled non-send operation can be discarded when not resending.",
+        "transientFault": "Failed send transitions to rejected and allows resend.",
+        "recovered": "Resend creates fresh attempt and commits cleanly."
+      },
+      "reproTestFile": "tests/hhpi-session-operations.test.ts",
+      "reproTestName": "unsupported Steer clears pending echo and retires the draft as failed without sending"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-outbox.ts::discard@2": {
+      "dependencyPredicate": "Outbox record state predicate checking accepted, owner-accepted, or unattempted non-send queued entries",
+      "recoverabilityInvariant": "Non-mutating boolean predicate over current ledger record state.",
+      "roundTripSequence": {
+        "healthy": "Accepted operation allows cleanup.",
+        "transientFault": "Queued send with attempts>0 resists premature discard during transport glitch.",
+        "recovered": "Host receipt resolves status and completes lifecycle."
+      },
+      "reproTestFile": "tests/hhpi-session-operations.test.ts",
+      "reproTestName": "a pre-cancelled submission retires pending state without a source operation"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-outbox.ts::discard@3": {
+      "dependencyPredicate": "Checks queued non-send operation has attempts === 0 before local discard",
+      "recoverabilityInvariant": "Safely discards unattempted local operations without risking double execution.",
+      "roundTripSequence": {
+        "healthy": "Unattempted non-send op discards immediately on cancel.",
+        "transientFault": "Attempted op waits for receipt instead of silent drop.",
+        "recovered": "Receipt arrives and settles record cleanly."
+      },
+      "reproTestFile": "tests/hhpi-session-operations.test.ts",
+      "reproTestName": "a pre-cancelled submission retires pending state without a source operation"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-outbox.ts::discard@4": {
+      "dependencyPredicate": "Checks queued operation is non-send before unattempted local discard",
+      "recoverabilityInvariant": "Protects user send prompts from silent loss while allowing cancel of local control ops.",
+      "roundTripSequence": {
+        "healthy": "Local non-send op cancels cleanly.",
+        "transientFault": "Send op retains durable record across transient failure.",
+        "recovered": "Send completes or retires with preserved draft."
+      },
+      "reproTestFile": "tests/hhpi-session-operations.test.ts",
+      "reproTestName": "Steer without a native turn is rejected locally and preserves draft retirement"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-session-state.ts::hint@0": {
+      "dependencyPredicate": "baseCaps reads immutable authoritativeCapabilities (not degraded previous.capabilities) before combining with incoming hint",
+      "recoverabilityInvariant": "Fixes the 422f0f07 bug: a transient send:false hint never overwrites authoritativeCapabilities, so the next healthy send:true hint restores capabilities.send=true.",
+      "roundTripSequence": {
+        "healthy": "Authoritative observe() stores send:true in authoritativeCapabilities.",
+        "transientFault": "Transient hint with send:false temporarily projects send:false without mutating authoritativeCapabilities.",
+        "recovered": "Next healthy hint with send:true evaluates baseCaps.send && true === true and unlocks composer."
+      },
+      "reproTestFile": "tests/hhpi-session-capabilities.test.ts",
+      "reproTestName": "a late catalog cannot revoke a newer accepted send capability or replace its canonical row"
+    },
+    "R3_CAPABILITY_PROJECTION:hapi-dsh/src/client/remote-session-state.ts::hint@0": {
+      "dependencyPredicate": "Projected capabilities object combines authoritativeCapabilities with incoming hint capabilities",
+      "recoverabilityInvariant": "Capability projection is non-monotonic and self-healing across transient capability drops because baseCaps is anchored to authoritativeCapabilities.",
+      "roundTripSequence": {
+        "healthy": "Session projects full writable capabilities.",
+        "transientFault": "Transient backend restart emits send:false hint.",
+        "recovered": "Backend recovers, emits send:true hint, and projection restores writable capabilities."
+      },
+      "reproTestFile": "tests/hhpi-session-capabilities.test.ts",
+      "reproTestName": "a late catalog cannot revoke a newer accepted send capability or replace its canonical row"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/seamless/controller.ts::requestEarlier@0": {
+      "dependencyPredicate": "this.pending holds an in-flight pagination descriptor (not a sticky Promise) cleared on settle/reset",
+      "recoverabilityInvariant": "Pagination failure or abort clears this.pending so subsequent scroll-up requests always trigger fresh page fetches.",
+      "roundTripSequence": {
+        "healthy": "Scrolling up sets this.pending, fetches older page, and clears pending.",
+        "transientFault": "Older page fetch fails or aborts during reconnect and clears pending.",
+        "recovered": "Next scroll-up triggers fresh older-page fetch and loads history."
+      },
+      "reproTestFile": "tests/client-seamless-history.test.ts",
+      "reproTestName": "a retiring live-tail anchor does not cancel the pending older page"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/seamless/controller.ts::observeEarlierPage@0": {
+      "dependencyPredicate": "this.pending tracks observed pagination probe and clears on completion or reset",
+      "recoverabilityInvariant": "Never retains a dead pagination state after history reset or transient read failure.",
+      "roundTripSequence": {
+        "healthy": "Observed pagination records probe and commits older page.",
+        "transientFault": "History window resets mid-flight and clears pending probe.",
+        "recovered": "Next pagination pass succeeds cleanly."
+      },
+      "reproTestFile": "tests/client-seamless-history.test.ts",
+      "reproTestName": "a genuinely shortened history window with a replacement head still resets paging"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel@0": {
+      "dependencyPredicate": "Boolean searching flag renders Cancel button while native search is in flight",
+      "recoverabilityInvariant": "Pure React JSX predicate; clicking cancel or completing search clears searching immediately.",
+      "roundTripSequence": {
+        "healthy": "Active search renders cancel button.",
+        "transientFault": "Search errors or is cancelled, resetting searching to false.",
+        "recovered": "Next search query runs cleanly."
+      },
+      "reproTestFile": "tests/experience/hhpi-native-search.test.tsx",
+      "reproTestName": "one source query continues empty scan batches, shows early matches and never calls a paused scan complete"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/sidebar-search-controls.tsx::NativeSourceSearchPanel@1": {
+      "dependencyPredicate": "state.selected renders matched message occurrences panel",
+      "recoverabilityInvariant": "Pure render condition scoped to current search controller state; stale account results are rejected.",
+      "roundTripSequence": {
+        "healthy": "Selecting search hit displays message occurrences.",
+        "transientFault": "Account switches or search fails, clearing stale selection.",
+        "recovered": "New query selects and opens valid hit cleanly."
+      },
+      "reproTestFile": "tests/experience/hhpi-native-search.test.tsx",
+      "reproTestName": "late search from a replaced account cannot fill the new source panel"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/sidebar-window.tsx::SidebarWindow@0": {
+      "dependencyPredicate": "Virtualizer itemSizeCache caches DOM row height measurements only, keyed by live index",
+      "recoverabilityInvariant": "Row height cache never gates session reachability or capabilities; ResizeObserver updates heights dynamically.",
+      "roundTripSequence": {
+        "healthy": "Sidebar rows measure and cache pixel heights.",
+        "transientFault": "Catalog shrinks/expands during reconnect.",
+        "recovered": "Virtualizer re-measures mounted rows cleanly."
+      },
+      "reproTestFile": "tests/workspace-controller.test.ts",
+      "reproTestName": "omitted native rows preserve exact account drafts and open Panes while empty peers leave the sidebar"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/source-browser-recovery.tsx::readDatabase@0": {
+      "dependencyPredicate": "Per-call IDBOpenDBRequest aborts unexpected upgrade to avoid creating empty recovery DBs",
+      "recoverabilityInvariant": "Fresh IDBOpenDBRequest per call; never cached across calls so recovery UI can retry cleanly.",
+      "roundTripSequence": {
+        "healthy": "Existing recovery DB opens readonly and lists snapshots.",
+        "transientFault": "Missing DB triggers onupgradeneeded abort cleanly without creating corrupt DB.",
+        "recovered": "Once DB exists, subsequent inspection reads records cleanly."
+      },
+      "reproTestFile": "tests/hhpi-offline-recovery.test.ts",
+      "reproTestName": "capture retains every selected byte, malformed JSONL and unknown receipts without a source operation"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/source-browser-recovery.tsx::readDatabase@1": {
+      "dependencyPredicate": "Per-call IDBOpenDBRequest onerror rejects that single invocation with descriptive error",
+      "recoverabilityInvariant": "No module-level cached Promise; failed IDB open never poisons subsequent recovery inspections.",
+      "roundTripSequence": {
+        "healthy": "IDB open succeeds and renders recovery state.",
+        "transientFault": "Browser storage lock fires onerror and surfaces clear error.",
+        "recovered": "Retry opens IDB cleanly once storage lock releases."
+      },
+      "reproTestFile": "tests/hhpi-offline-recovery.test.ts",
+      "reproTestName": "failed conversion resumes from the archived bytes after original exports disappear, without duplicating objects"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/source-browser-recovery.tsx::readDatabase@2": {
+      "dependencyPredicate": "Per-call IDBOpenDBRequest onsuccess closes DB if blocked or after reading snapshot",
+      "recoverabilityInvariant": "Always closes DB handle so browser recovery inspection never leaks locks across reloads.",
+      "roundTripSequence": {
+        "healthy": "DB opens, snapshots recovery data, and closes cleanly.",
+        "transientFault": "Concurrent block closes DB immediately.",
+        "recovered": "Next inspection opens and reads cleanly."
+      },
+      "reproTestFile": "tests/hhpi-offline-recovery.test.ts",
+      "reproTestName": "journal payload recovers an interrupted materialization and rejects reuse of an original object key"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-directory-picker.tsx::SourceDirectoryPicker@0": {
+      "dependencyPredicate": "Boolean open state controls directory browser panel rendering",
+      "recoverabilityInvariant": "Pure React render predicate; transient directory listing errors remain inside panel and allow retry or close.",
+      "roundTripSequence": {
+        "healthy": "Directory picker opens and lists remote roots.",
+        "transientFault": "Temporary host error shows retryable error inside open picker.",
+        "recovered": "Retry loads directory entries cleanly."
+      },
+      "reproTestFile": "tests/hhpi-session-capabilities.test.ts",
+      "reproTestName": "pending directory omission preserves an already accepted reader until an actual source failure"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-export.tsx::WorkspaceSourceExportPanel@0": {
+      "dependencyPredicate": "!host || current?.hostOnline === false computes live export button disabled state",
+      "recoverabilityInvariant": "Pure render derivation from live host/online props; re-enables automatically the moment hostOnline returns to true.",
+      "roundTripSequence": {
+        "healthy": "Online host enables export actions.",
+        "transientFault": "Host drops offline, disabling export with clear status.",
+        "recovered": "Host reconnects (hostOnline=true) and export re-enables immediately."
+      },
+      "reproTestFile": "tests/experience/source-export.test.tsx",
+      "reproTestName": "an online Host without an exporter keeps an explicit setup error and does not borrow another Host"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-file-actions.tsx::SourceEdit@0": {
+      "dependencyPredicate": "typeof state.base?.text === 'string' renders editable textarea only when base text loaded",
+      "recoverabilityInvariant": "Pure JSX predicate; reloading file after transient read failure populates state.base.text and restores editor.",
+      "roundTripSequence": {
+        "healthy": "Loaded text file renders editor textarea.",
+        "transientFault": "Transient file read failure leaves base undefined with explicit error.",
+        "recovered": "Retry loads base text and renders editor cleanly."
+      },
+      "reproTestFile": "tests/experience/source-documents.test.tsx",
+      "reproTestName": "an unavailable source file card retains a visible retry and a closed card ignores a late source reply"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-file-actions.tsx::SourceEdit@1": {
+      "dependencyPredicate": "state.current renders conflict/current-revision comparison panel",
+      "recoverabilityInvariant": "Pure render predicate; resolving or refreshing conflict updates state.current cleanly.",
+      "roundTripSequence": {
+        "healthy": "File save succeeds without conflict.",
+        "transientFault": "Concurrent edit conflict displays state.current revision comparison.",
+        "recovered": "User refreshes/merges and saves cleanly."
+      },
+      "reproTestFile": "tests/experience/source-documents.test.tsx",
+      "reproTestName": "an unavailable source file card retains a visible retry and a closed card ignores a late source reply"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-file-actions.tsx::SourceEdit@2": {
+      "dependencyPredicate": "!!state.busy || !state.current.writable || !writable disables save button during busy or read-only states",
+      "recoverabilityInvariant": "Recomputed on every render; clearing busy or regaining writable immediately re-enables save.",
+      "roundTripSequence": {
+        "healthy": "Writable idle editor enables Save.",
+        "transientFault": "Host temporarily drops writable or save is busy.",
+        "recovered": "Host reconnects writable and busy clears, re-enabling Save."
+      },
+      "reproTestFile": "tests/experience/source-documents.test.tsx",
+      "reproTestName": "an unavailable source file card retains a visible retry and a closed card ignores a late source reply"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-file-actions.tsx::SourceEdit@3": {
+      "dependencyPredicate": "!!state.busy || !state.current.writable checks live editor busy and file writability",
+      "recoverabilityInvariant": "Pure render expression; never latches disabled state across recovery.",
+      "roundTripSequence": {
+        "healthy": "Writable file permits overwrite save.",
+        "transientFault": "Save in flight sets busy=true until settled.",
+        "recovered": "Settled save clears busy=false and restores control."
+      },
+      "reproTestFile": "tests/experience/source-documents.test.tsx",
+      "reproTestName": "an unavailable source file card retains a visible retry and a closed card ignores a late source reply"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-file-actions.tsx::SourceManage@0": {
+      "dependencyPredicate": "state.uncertain && state.request?.action === 'upload' shows explicit upload uncertainty recovery prompt",
+      "recoverabilityInvariant": "Never silently drops or replays an uncertain upload; surfaces explicit user recovery action.",
+      "roundTripSequence": {
+        "healthy": "Normal upload completes directly.",
+        "transientFault": "Upload drops mid-flight, setting state.uncertain and showing recovery warning.",
+        "recovered": "User confirms or retries upload cleanly."
+      },
+      "reproTestFile": "tests/experience/source-documents.test.tsx",
+      "reproTestName": "an unavailable source file card retains a visible retry and a closed card ignores a late source reply"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/source-markdown.tsx::streamingMarkdown@0": {
+      "dependencyPredicate": "Local integer index opening tracks open fenced code block offset during one synchronous parse",
+      "recoverabilityInvariant": "Pure local integer variable, not a Promise or cross-call cache; every render parses cleanly from scratch.",
+      "roundTripSequence": {
+        "healthy": "Balanced markdown fences render normally.",
+        "transientFault": "Truncated streaming chunk leaves unclosed fence and auto-closes for preview.",
+        "recovered": "Final chunk completes fence and renders final markdown."
+      },
+      "reproTestFile": "tests/experience/antigravity-cards.test.tsx",
+      "reproTestName": "cached compact arguments render readable artifact previews and question choices"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-terminal/TouchBar.tsx::TouchBar@0": {
+      "dependencyPredicate": "pressRef.current?.repeated || pressRef.current?.cancelled suppresses duplicate tap after long-press or cancel",
+      "recoverabilityInvariant": "Scoped to a single pointer press ref reset on pointerdown/pointerup; cannot permanently lock touch keys.",
+      "roundTripSequence": {
+        "healthy": "Short tap sends terminal key once.",
+        "transientFault": "Interrupted touch sets cancelled=true on current pressRef.",
+        "recovered": "Next pointerdown creates fresh pressRef and sends keys normally."
+      },
+      "reproTestFile": "tests/client-agent-functions.test.ts",
+      "reproTestName": "Web AgentFunctions & W3C WebMCP integration registers tools, executes Must-6 primitives, and cleans up"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-terminal/view.tsx::ComposedTerminal@0": {
+      "dependencyPredicate": "commandMode && renders terminal command input form checking live writable flag on submit",
+      "recoverabilityInvariant": "Re-evaluates writable on each render and submit; reconnecting terminal immediately restores command submission.",
+      "roundTripSequence": {
+        "healthy": "Connected writable terminal submits command.",
+        "transientFault": "Transient terminal disconnect sets writable=false.",
+        "recovered": "Terminal reconnects with writable=true and accepts commands again."
+      },
+      "reproTestFile": "tests/client-agent-functions.test.ts",
+      "reproTestName": "Web AgentFunctions & W3C WebMCP integration registers tools, executes Must-6 primitives, and cleans up"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/source-transcript.tsx::installSourceTranscript@0": {
+      "dependencyPredicate": "liveQuestionSnapshots tracks active question call IDs per sessionId and updates on every transcript update",
+      "recoverabilityInvariant": "Never returns stale settled questions because updateLiveQuestions replaces the Set on every snapshot/delta.",
+      "roundTripSequence": {
+        "healthy": "Live question registers its call ID in liveQuestionSnapshots.",
+        "transientFault": "Reconnect delivers fresh snapshot with settled/replaced questions.",
+        "recovered": "updateLiveQuestions replaces the Set to match authoritative snapshot."
+      },
+      "reproTestFile": "tests/experience/antigravity-cards.test.tsx",
+      "reproTestName": "single choice sends once, multi-select waits for confirmation, and rejected replies can be corrected"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/source-voice/composer.tsx::VoiceComposer@0": {
+      "dependencyPredicate": "React boolean state open controls local dictation dialog visibility",
+      "recoverabilityInvariant": "Closing dialog interrupts active dictation and resets open=false; reopening starts a fresh dictation session.",
+      "roundTripSequence": {
+        "healthy": "Dictation dialog opens and captures speech.",
+        "transientFault": "Audio device error surfaces inside dialog without wedging open state.",
+        "recovered": "Closing and reopening restores clean dictation."
+      },
+      "reproTestFile": "tests/source-voice-local.test.tsx",
+      "reproTestName": "keeps retained words at the installed lazy dictation entry after closing and remounting, including a retry after the lazy loader fails"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/source-voice/realtime-transcription.ts::getBrowserLocalAvailabilityProbe@0": {
+      "dependencyPredicate": "probes map deduplicates only currently in-flight SpeechRecognition availability probes",
+      "recoverabilityInvariant": "settleBrowserLocalAvailabilityProbe deletes the key on both resolve and reject, preventing sticky failed probes.",
+      "roundTripSequence": {
+        "healthy": "Availability probe resolves and removes itself from probes map.",
+        "transientFault": "Browser availability API rejects; settle handler deletes failed probe from map.",
+        "recovered": "Next voice invocation triggers a fresh probe and succeeds."
+      },
+      "reproTestFile": "tests/source-voice-local.test.tsx",
+      "reproTestName": "keeps retained words at the installed lazy dictation entry after closing and remounting, including a retry after the lazy loader fails"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/source-voice/realtime-transcription.ts::settleBrowserLocalAvailabilityProbe@0": {
+      "dependencyPredicate": "Identity check probes.get(probe.language) !== probe guards against evicting a newer probe",
+      "recoverabilityInvariant": "Evicts only the matching settled probe and notifies all subscribers once.",
+      "roundTripSequence": {
+        "healthy": "Settling probe deletes itself and resolves subscribers.",
+        "transientFault": "Error settlement deletes probe and rejects subscribers without leaving stale entry.",
+        "recovered": "Subsequent probe registers cleanly under the same language key."
+      },
+      "reproTestFile": "tests/source-voice-local.test.tsx",
+      "reproTestName": "retains a transcript when the draft changes and requires explicit insertion into the new selection"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/source-workspace-client.ts::createSourceFileClient@0": {
+      "dependencyPredicate": "inflight map deduplicates concurrent workspace resolve calls and always evicts in finally",
+      "recoverabilityInvariant": "Finally block deletes inflight entry on both resolve and reject so settled or failed calls are never cached.",
+      "roundTripSequence": {
+        "healthy": "Concurrent resolve calls coalesce and evict upon resolution.",
+        "transientFault": "Resolve rejects or aborts; finally removes entry from inflight map.",
+        "recovered": "Next resolve initiates a fresh RPC and succeeds."
+      },
+      "reproTestFile": "tests/utg-runtime-recoverability-fixes.test.ts",
+      "reproTestName": "source-workspace-client coalesces concurrent resolve calls without abort contagion and does not cache settled calls"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/surface/pane-opening.ts::observePaneOpening@0": {
+      "dependencyPredicate": "DOM dataset.hapiPaneOpening attribute tracks pane open lifecycle ('loading' -> 'ready'/'failed')",
+      "recoverabilityInvariant": "Plain DOM string attribute, not a Promise cache; updated on every openState transition and cleared on cleanup.",
+      "roundTripSequence": {
+        "healthy": "Pane transitions dataset from loading to ready.",
+        "transientFault": "Open failure updates dataset to failed.",
+        "recovered": "Retry transitions dataset back to loading then ready."
+      },
+      "reproTestFile": "tests/workspace-restore-state.test.ts",
+      "reproTestName": "a busy catalog is transient, never a reported missing session"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/surface/prefetch.ts::prefetchPaneArtifacts@0": {
+      "dependencyPredicate": "options.artifacts caches in-flight prefetch promises and deletes on rejection in .catch()",
+      "recoverabilityInvariant": "Explicit .catch evicts failed promise from options.artifacts so a transient prefetch error never poisons future loads.",
+      "roundTripSequence": {
+        "healthy": "Prefetch loads artifact and caches resolved promise.",
+        "transientFault": "Network drop rejects prefetch; .catch deletes key from options.artifacts.",
+        "recovered": "Next prefetch retries load cleanly and succeeds."
+      },
+      "reproTestFile": "tests/hhpi-reading-recovery.test.ts",
+      "reproTestName": "opening survives transient source failure and resumes without reopening the Pane"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/surface/session-view.tsx::readSourceWindowViewport@0": {
+      "dependencyPredicate": "snapshot.nodes lookup checks live rendered visibility on the current viewport snapshot",
+      "recoverabilityInvariant": "Reads from fresh snapshot; hidden or unmounted nodes return undefined cleanly without throwing.",
+      "roundTripSequence": {
+        "healthy": "Visible node returns current viewport measurements.",
+        "transientFault": "Node unmounts or hides during rebaseline, returning undefined.",
+        "recovered": "Re-mounted node appears in new snapshot and returns valid viewport rect."
+      },
+      "reproTestFile": "tests/experience/turn-timeline-scrubber.test.tsx",
+      "reproTestName": "page extension and recovery merge preserve a body row from either side"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/surface/source-window-navigation.tsx::installSourceWindowNavigation@0": {
+      "dependencyPredicate": "Verifies snapshot.nodes.get(target.key) matches live control.renderedNode(node.key)",
+      "recoverabilityInvariant": "Stale node references after recovery re-render are ignored instead of scrolling to detached DOM.",
+      "roundTripSequence": {
+        "healthy": "Navigation seeks to live rendered node.",
+        "transientFault": "Background recovery replaces node instance; mismatch safely skips stale scroll.",
+        "recovered": "Next navigation locates the new rendered node and scrolls accurately."
+      },
+      "reproTestFile": "tests/experience/turn-timeline-scrubber.test.tsx",
+      "reproTestName": "a resident click cancels a delayed seek and older page; context-only and foreign panes cannot satisfy the click"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/turn-timeline-scrubber.tsx::TurnTimelineScrubber@0": {
+      "dependencyPredicate": "Boolean open state controls turn timeline popover visibility",
+      "recoverabilityInvariant": "Pure React popover toggle; recomputes turn summaries from latest timeline snapshot.",
+      "roundTripSequence": {
+        "healthy": "Popover opens showing live turn summaries.",
+        "transientFault": "Timeline refreshes during reconnect while popover is open/closed.",
+        "recovered": "Popover displays updated turns cleanly."
+      },
+      "reproTestFile": "tests/experience/turn-timeline-scrubber.test.tsx",
+      "reproTestName": "resident summaries prefer the first body user message, and a supplied directory adds nonresident turns"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/ui.tsx::SessionSidebar@0": {
+      "dependencyPredicate": "controller.getSnapshot().leases reads live lease map on each sidebar row render",
+      "recoverabilityInvariant": "Re-evaluates on every controller snapshot update; recovered lease clears failed badge immediately.",
+      "roundTripSequence": {
+        "healthy": "Sidebar row reflects healthy active lease.",
+        "transientFault": "Host drop marks lease failed in snapshot.",
+        "recovered": "Reconnect updates snapshot lease and row badge recovers."
+      },
+      "reproTestFile": "tests/workspace-controller.test.ts",
+      "reproTestName": "canonical native directory entries deduplicate offline original and shadow without merging ordinary sessions or grants"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/ui.tsx::WorkspaceRoot@0": {
+      "dependencyPredicate": "Boolean switcher state controls window-list modal visibility",
+      "recoverabilityInvariant": "Pure React dialog toggle; closing resets switcher=false cleanly.",
+      "roundTripSequence": {
+        "healthy": "Window switcher opens and lists windows.",
+        "transientFault": "Background host disconnect occurs while switcher is open.",
+        "recovered": "Closing or switching restores normal workspace control."
+      },
+      "reproTestFile": "tests/workspace-controller.test.ts",
+      "reproTestName": "canonical native directory entries deduplicate offline original and shadow without merging ordinary sessions or grants"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/ui.tsx::SessionSidebar@0": {
+      "dependencyPredicate": "Boolean optionsOpen state controls sidebar options dialog",
+      "recoverabilityInvariant": "Pure React dialog toggle; refresh button inside dialog always triggers fresh catalog load.",
+      "roundTripSequence": {
+        "healthy": "Sidebar options dialog opens and triggers refresh.",
+        "transientFault": "Refresh fails transiently without locking options dialog.",
+        "recovered": "Second refresh succeeds and updates sidebar."
+      },
+      "reproTestFile": "tests/workspace-controller.test.ts",
+      "reproTestName": "omitted native rows preserve exact account drafts and open Panes while empty peers leave the sidebar"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::storeRemoteReadFromEnvelope@0": {
+      "dependencyPredicate": "remoteCatalogGeneration.get(machineId) matches envelope generation and runner is still online",
+      "recoverabilityInvariant": "Generation fence rejects stale responses from a disconnected runner generation so reconnect cache is never poisoned.",
+      "roundTripSequence": {
+        "healthy": "Active runner generation stores warmed read cache.",
+        "transientFault": "Runner disconnects and bumps remoteCatalogGeneration; stale response is discarded.",
+        "recovered": "New runner generation stores fresh read envelopes cleanly."
+      },
+      "reproTestFile": "tests/federation-transport.test.ts",
+      "reproTestName": "reverse federation forwards streaming bytes, opaque plugin paths, and isolates transport credentials"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::warmRunnerTopSessions@0": {
+      "dependencyPredicate": "Checks remoteCatalogGeneration matches before warming remoteReadCache",
+      "recoverabilityInvariant": "Generation check aborts stale warming loops immediately when a runner reconnects.",
+      "roundTripSequence": {
+        "healthy": "Top sessions warm into remoteReadCache for current generation.",
+        "transientFault": "Runner restarts mid-warm and bumps generation, aborting old loop.",
+        "recovered": "New generation warms fresh session reads cleanly."
+      },
+      "reproTestFile": "tests/federation-application.test.ts",
+      "reproTestName": "a paired Runner delivers short native-source tasks before any Pane or session catalog exists"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::storeRemoteCatalogFromEnvelope@0": {
+      "dependencyPredicate": "Checks remoteCatalogGeneration matches before committing remote catalog snapshot",
+      "recoverabilityInvariant": "Prevents an old runner generation's catalog from overwriting a newer generation after reconnect.",
+      "roundTripSequence": {
+        "healthy": "Runner catalog envelope commits under active generation.",
+        "transientFault": "Runner drops and reconnects with incremented generation; late old envelope is ignored.",
+        "recovered": "New generation catalog commits and serves live sessions."
+      },
+      "reproTestFile": "tests/federation-application.test.ts",
+      "reproTestName": "configured Antigravity and Claude sources admit attention polls while retired DSH adapters stay excluded"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::warmRunnerCatalog@0": {
+      "dependencyPredicate": "Deduplicates concurrent catalog revalidation via existing.revalidating and clears upon settle",
+      "recoverabilityInvariant": "Revalidation promise clears in finally and is invalidated on runner disconnect/generation bump.",
+      "roundTripSequence": {
+        "healthy": "Catalog warm fetches and stores current runner catalog.",
+        "transientFault": "Runner disconnects or request fails; revalidating clears cleanly.",
+        "recovered": "Next warm fetches fresh catalog from reconnected runner."
+      },
+      "reproTestFile": "tests/federation-application.test.ts",
+      "reproTestName": "configured Antigravity and Claude sources admit attention polls while retired DSH adapters stay excluded"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::warmRunner@0": {
+      "dependencyPredicate": "pluginCache hit requires unexpired TTL and is purged on runner disconnect/generation change",
+      "recoverabilityInvariant": "Only successful 200 static plugin assets enter pluginCache with bounded TTL; disconnects purge stale entries.",
+      "roundTripSequence": {
+        "healthy": "Plugin bundle caches with valid TTL.",
+        "transientFault": "Runner upgrades/reconnects and clears old pluginCache entries.",
+        "recovered": "New plugin bundle fetches cleanly."
+      },
+      "reproTestFile": "tests/federation-transport.test.ts",
+      "reproTestName": "reverse federation forwards streaming bytes, opaque plugin paths, and isolates transport credentials"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@0": {
+      "dependencyPredicate": "pluginCache lookup enforces TTL expiration and LRU refresh",
+      "recoverabilityInvariant": "Expired or evicted entries fall through to live runner proxy; error responses are never cached.",
+      "roundTripSequence": {
+        "healthy": "Valid cached plugin asset serves quickly.",
+        "transientFault": "TTL expires or runner restarts and clears cache.",
+        "recovered": "Live proxy fetches updated asset from runner."
+      },
+      "reproTestFile": "tests/federation-transport.test.ts",
+      "reproTestName": "reverse federation forwards streaming bytes, opaque plugin paths, and isolates transport credentials"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@1": {
+      "dependencyPredicate": "Catalog proxy short-circuit requires cached.generation === currentGen",
+      "recoverabilityInvariant": "Generation mismatch forces live proxy read so a restarted runner never serves stale catalog.",
+      "roundTripSequence": {
+        "healthy": "Current generation serves warm catalog snapshot.",
+        "transientFault": "Runner disconnects/restarts, incrementing currentGen.",
+        "recovered": "Next /api/hhpi/catalog misses stale cache and fetches fresh catalog."
+      },
+      "reproTestFile": "tests/federation-application.test.ts",
+      "reproTestName": "a paired Runner delivers short native-source tasks before any Pane or session catalog exists"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@2": {
+      "dependencyPredicate": "remoteCatalogCache hit validates cached.generation === currentGen before replying",
+      "recoverabilityInvariant": "Failed catalog fetches never populate remoteCatalogCache; generation increments invalidate prior cache immediately.",
+      "roundTripSequence": {
+        "healthy": "Valid generation returns cached catalog payload.",
+        "transientFault": "Runner outage bumps generation and invalidates cached entry.",
+        "recovered": "Runner recovery populates new generation cache cleanly."
+      },
+      "reproTestFile": "tests/federation-application.test.ts",
+      "reproTestName": "a paired Runner delivers short native-source tasks before any Pane or session catalog exists"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@3": {
+      "dependencyPredicate": "remoteReadCache hit validates hit.generation === currentGen and invalidates on write RPCs",
+      "recoverabilityInvariant": "Never serves a previous runner generation's read or caches failed read responses.",
+      "roundTripSequence": {
+        "healthy": "Warm read serves current generation snapshot.",
+        "transientFault": "Runner restarts or session mutates, invalidating cached read.",
+        "recovered": "Live proxy fetches fresh session read from runner."
+      },
+      "reproTestFile": "tests/federation-application.test.ts",
+      "reproTestName": "exact offline alias location checks the original Runner session without opening an execution owner"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/index.ts::apply@0": {
+      "dependencyPredicate": "foreignAuthCache enforces bounded TTL (expires > now) and only caches positive authorizations",
+      "recoverabilityInvariant": "Denied or errored auth checks are never positively cached; TTL expiry re-checks authorization automatically.",
+      "roundTripSequence": {
+        "healthy": "Authorized principal caches positive entry until TTL.",
+        "transientFault": "Auth check fails transiently without poisoning cache.",
+        "recovered": "Subsequent auth check succeeds cleanly."
+      },
+      "reproTestFile": "tests/federation-transport.test.ts",
+      "reproTestName": "a migrated source cannot start a competing legacy carrier or request its credentials"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/index.ts::apply@1": {
+      "dependencyPredicate": "Filters only uncached or expired foreignAuthCache entries for authorization verification",
+      "recoverabilityInvariant": "Uncached or expired sources always undergo live authorization check; revoked sources fail closed upon expiry.",
+      "roundTripSequence": {
+        "healthy": "Authorized sources pass batch filter.",
+        "transientFault": "Transient denial stays uncached.",
+        "recovered": "Next authorized request passes cleanly."
+      },
+      "reproTestFile": "tests/federation-transport.test.ts",
+      "reproTestName": "a migrated source cannot start a competing legacy carrier or request its credentials"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/runner/client.ts::openHttp@0": {
+      "dependencyPredicate": "state.opening is scoped to one proxied HTTP stream frame object and deleted from active map on close/error",
+      "recoverabilityInvariant": "Failed upstream HTTP fetch settles the frame with error and removes stream state; subsequent requests open fresh streams.",
+      "roundTripSequence": {
+        "healthy": "Runner opens upstream HTTP stream and forwards response.",
+        "transientFault": "Upstream fetch rejects on local restart and cleans up frame state.",
+        "recovered": "Next proxied request opens a fresh HTTP stream cleanly."
+      },
+      "reproTestFile": "tests/federation-transport.test.ts",
+      "reproTestName": "reverse federation forwards streaming bytes, opaque plugin paths, and isolates transport credentials"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/workspace/read-state-service.ts::read@0": {
+      "dependencyPredicate": "this.stateCache stores normalized durable read-state snapshots updated atomically on every write",
+      "recoverabilityInvariant": "Write-through updates keep stateCache consistent with disk; failed writes never corrupt stateCache.",
+      "roundTripSequence": {
+        "healthy": "Read returns consistent cached read state.",
+        "transientFault": "Conflicting or failed write leaves prior consistent state intact.",
+        "recovered": "Rebased write updates both disk and stateCache cleanly."
+      },
+      "reproTestFile": "tests/workspace-read-state-service.test.ts",
+      "reproTestName": "two devices must rebase an explicit unread intent; older source positions cannot clear it"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/workspace/sidebar-search.ts::cachedLowerFields@0": {
+      "dependencyPredicate": "WeakMap lowerFieldsCache validates hit.key === key computed from current row title/cwd/id strings",
+      "recoverabilityInvariant": "Pure string normalization memoization keyed by exact content key; any metadata change misses cache and recomputes.",
+      "roundTripSequence": {
+        "healthy": "Row fields lowercase and cache under content key.",
+        "transientFault": "Session title updates after reconnect, changing key.",
+        "recovered": "Key mismatch recomputes lowercase search fields immediately."
+      },
+      "reproTestFile": "tests/experience/hhpi-native-search.test.tsx",
+      "reproTestName": "source search opens the selected native message and remount retains the query and return target"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts::getDbSummaryColumns@0": {
+      "dependencyPredicate": "dbColumnsCache hit validates sameDbStamp(cached.stamp, stamp) against SQLite file mtime/size/inode",
+      "recoverabilityInvariant": "Any Antigravity DB schema upgrade or file replacement changes stamp and bypasses stale column cache.",
+      "roundTripSequence": {
+        "healthy": "SQLite PRAGMA table_info columns cache under current DB file stamp.",
+        "transientFault": "DB file updates or temporarily fails open without writing bad columns to cache.",
+        "recovered": "Next call sees updated stamp and re-queries live columns."
+      },
+      "reproTestFile": "packages/plugin/tests/antigravity-transcript-loader.test.ts",
+      "reproTestName": "hydrates durable timestamps, messages and tool identities"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts::applyLineage@0": {
+      "dependencyPredicate": "catalogsByBrain caches optional model display-name catalog refreshed on brain discovery",
+      "recoverabilityInvariant": "Missing catalog entry gracefully falls back to raw model ID without breaking session listing or reading.",
+      "roundTripSequence": {
+        "healthy": "Brain model catalog enriches session display model names.",
+        "transientFault": "Catalog missing or brain temporarily unreadable falls back to raw model string.",
+        "recovered": "Brain catalog refreshes and display names populate cleanly."
+      },
+      "reproTestFile": "packages/plugin/tests/antigravity-transcript-loader.test.ts",
+      "reproTestName": "decodes compact tool arguments in assistant messages and tool events"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts::loadCachedDbSummaries@0": {
+      "dependencyPredicate": "dbSummariesCache validates sameDbStamp(cached.stamp, stamp) including WAL file stamp",
+      "recoverabilityInvariant": "Any SQLite write or WAL checkpoint changes stamp, invalidating stale DB summaries immediately.",
+      "roundTripSequence": {
+        "healthy": "Unchanged DB returns cached conversation summaries quickly.",
+        "transientFault": "DB write or lock occurs without caching failed query results.",
+        "recovered": "Updated stamp triggers fresh SQLite summary query."
+      },
+      "reproTestFile": "packages/plugin/tests/antigravity-transcript-loader.test.ts",
+      "reproTestName": "preserves every native planner response instead of overwriting one reader step"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/ecosystem-discovery.ts::readAntigravityTranscriptTasks@0": {
+      "dependencyPredicate": "transcriptTasksCache validates exact transcript size and mtimeMs before reusing parsed tasks",
+      "recoverabilityInvariant": "Any new transcript event alters size/mtimeMs and re-scans tasks cleanly.",
+      "roundTripSequence": {
+        "healthy": "Unchanged transcript hits transcriptTasksCache.",
+        "transientFault": "New background terminal starts/stops, modifying transcript size.",
+        "recovered": "Stat mismatch re-parses live terminal tasks immediately."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-primitives-goals-skills-services.test.ts",
+      "reproTestName": "supports persistent thread/goal/get, thread/goal/set, and thread/goal/clear primitives"
+    },
+    "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/plugin/src/acp/virtual-event-carrier.ts::answerRemoteEvent@0": {
+      "dependencyPredicate": "Checks whether incoming approval decision string is 'cancelled', 'canceled', or 'cancel'",
+      "recoverabilityInvariant": "Pure decision normalization for one approval response; never latches session approval state.",
+      "roundTripSequence": {
+        "healthy": "Approval response delivers allow/deny decision to backend.",
+        "transientFault": "Cancelled approval maps cleanly to cancel decision.",
+        "recovered": "Subsequent approval requests evaluate fresh user decisions."
+      },
+      "reproTestFile": "packages/plugin/tests/utg-operation-specs.test.ts",
+      "reproTestName": "fuzzes interleaved UTG protocol transitions via fast-check asyncModelRun with zero invariant violations"
+    },
+    "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/plugin/src/acp/virtual-event-carrier.ts::answerRemoteEvent@1": {
+      "dependencyPredicate": "Checks whether incoming approval decision string uses single-l 'canceled' spelling",
+      "recoverabilityInvariant": "Pure decision normalization for one approval response; never latches session approval state.",
+      "roundTripSequence": {
+        "healthy": "Approval response delivers allow/deny decision to backend.",
+        "transientFault": "Single-l canceled approval maps cleanly to cancel decision.",
+        "recovered": "Subsequent approval requests evaluate fresh user decisions."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-source-port.test.ts",
+      "reproTestName": "projects a cancelled background wait on repeated snapshot reads without settling the durable turn"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::visibleWorkspaces@0": {
+      "dependencyPredicate": "Falls back to all workspaceById values when selectedWorkspaceId is absent",
+      "recoverabilityInvariant": "Never returns an empty list solely because a previously selected workspace disappeared.",
+      "roundTripSequence": {
+        "healthy": "Selected workspace resolves from workspaceById.",
+        "transientFault": "Selected workspace disappears or resets.",
+        "recovered": "Falls back cleanly to all discovered workspaces."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-virtual-harness.test.ts",
+      "reproTestName": "recovers delayed ACP titles without stale catalog reads replacing newer metadata"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::renameWorkspace@0": {
+      "dependencyPredicate": "Checks live workspaceById membership before applying workspace rename",
+      "recoverabilityInvariant": "Missing workspace fails closed with workspace-not-found without mutating state.",
+      "roundTripSequence": {
+        "healthy": "Existing workspace renames cleanly.",
+        "transientFault": "Unknown workspace ID returns explicit failure.",
+        "recovered": "Catalog refresh registers workspace and rename succeeds."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-virtual-harness.test.ts",
+      "reproTestName": "restores OpenCode title metadata from history and accepts only its own live updates"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::listDirectory@0": {
+      "dependencyPredicate": "Checks selectedWorkspaceId in workspaceById before listing remote workspace files",
+      "recoverabilityInvariant": "Missing workspace returns explicit failure instead of throwing null deref.",
+      "roundTripSequence": {
+        "healthy": "Selected workspace lists directory entries.",
+        "transientFault": "Unselected workspace returns structured failure.",
+        "recovered": "Selecting workspace restores directory listing."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-virtual-harness.test.ts",
+      "reproTestName": "returns integer session timestamps on discovery and rediscovery"
+    },
+    "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::finishDeferredBackgroundEndTurn@0": {
+      "dependencyPredicate": "Existing turn/end for the current turn is non-completed (interrupted/error/aborted), canceledInDrain is true, or active interruptedBackground matches turn",
+      "recoverabilityInvariant": "Pauses autoDrainPaused on interrupted deferred turn settlement so queued prompts are never auto-dispatched after an interrupted turn; startPrompt explicitly clears autoDrainPaused once the user submits a new prompt or resumes.",
+      "roundTripSequence": {
+        "healthy": "Normal deferred turn completes cleanly and drains queued prompt Q1 automatically.",
+        "transientFault": "Disk already records turn/end(interrupted) or cancel receipt settles deferred turn, setting autoDrainPaused=true.",
+        "recovered": "User explicitly resumes or sends a new prompt, startPrompt deletes autoDrainPaused and normal queue draining resumes."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-source-port.test.ts",
+      "reproTestName": "projects a cancelled background wait on repeated snapshot reads without settling the durable turn"
+    },
+    "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::finishDeferredBackgroundEndTurn@1": {
+      "dependencyPredicate": "Deferred end_turn closure checks !existingNotCompleted before upgrading an existing completed turn/end to interrupted",
+      "recoverabilityInvariant": "Preserves already-authoritative error/aborted turn/end reasons without overwriting them and upgrades only completed turn/end events; next turn starts clean with its own turn number.",
+      "roundTripSequence": {
+        "healthy": "Completed deferred turn closes with turn/end(completed) and drains queued prompts.",
+        "transientFault": "Late interruption or broker_prompt_settled arrives after disk recorded completed or interrupted for turn N.",
+        "recovered": "Turn N retains its authoritative non-completed reason while subsequent user-initiated turn N+1 executes and completes normally."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-source-port.test.ts",
+      "reproTestName": "projects a cancelled background wait on repeated snapshot reads without settling the durable turn"
+    },
+    "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::finishDeferredBackgroundEndTurn@2": {
+      "dependencyPredicate": "Current deferred turn has a canceled drain or an already non-completed terminal event.",
+      "recoverabilityInvariant": "Cancellation is evaluated for the current deferred turn, preserving its non-completed outcome without settling durable history from a read projection.",
+      "roundTripSequence": {
+        "healthy": "Background wait retains current turn.",
+        "transientFault": "Background cancellation is projected as interrupted.",
+        "recovered": "Repeated snapshot reads preserve durable terminal ownership and do not create a completed turn."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-source-port.test.ts",
+      "reproTestName": "projects a cancelled background wait on repeated snapshot reads without settling the durable turn"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/ecosystem-discovery.ts::listBackgroundTerminals@0": {
+      "dependencyPredicate": "Reads per-call dismissedBoundsById map parsed fresh from session.interruptedBackground.dismissedIds",
+      "recoverabilityInvariant": "Timestamp-bounded dismiss keys (`pid@<=cutoff`) only filter instances with itemTs <= cutoff so future same-name instances arriving after dismiss are never hidden.",
+      "roundTripSequence": {
+        "healthy": "Earlier interrupted instance A@1000 dismissed with expectedUpdatedAt=2000 stays hidden.",
+        "transientFault": "A new same-name instance B@3000 arrives later from transcript discovery.",
+        "recovered": "dismissedBoundsById cutoff (2000 < 3000) keeps B@3000 visible in listBackgroundTerminals."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-primitives-goals-skills-services.test.ts",
+      "reproTestName": "discovers scoped ecosystem and memory files and manages real Antigravity background terminals"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-live.ts::ensureFollow@0": {
+      "dependencyPredicate": "openingFollows deduplicates concurrent stream opens and removes key in finally on settle/failure",
+      "recoverabilityInvariant": "Failed openStream rejects callers and deletes openingFollows entry so retries open a fresh stream.",
+      "roundTripSequence": {
+        "healthy": "Follow stream opens and registers live listener.",
+        "transientFault": "openStream fails transiently and evicts openingFollows key.",
+        "recovered": "Next ensureFollow opens a new stream and resumes live events."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-primitives-queue-steer.test.ts",
+      "reproTestName": "auto-drains queued messages on turn completion and preserves queue across prompt_failed or cancel"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts::getSessionTurnIndex@0": {
+      "dependencyPredicate": "WeakMap sessionTurnIndexCache validates eventsRef, eventsLen, firstEventRef, and lastEventRef",
+      "recoverabilityInvariant": "Any transcript append, replacement, or truncation fails reference checks and rebuilds turn index cleanly.",
+      "roundTripSequence": {
+        "healthy": "Unchanged session.events hits WeakMap turn index.",
+        "transientFault": "Transcript updates or recovers with new events array.",
+        "recovered": "Identity check misses and rebuilds exact turn index."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-primitives-goals-skills-services.test.ts",
+      "reproTestName": "supports thread/turns/list, thread/items/list, thread/items/read, thread/timeline/list, thread/search, and thread/searchOccurrences"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive@0": {
+      "dependencyPredicate": "Looks up itemId in freshly validated getSessionTurnIndex(session).itemById",
+      "recoverabilityInvariant": "Missing item returns structured item-not-found failure without mutating session state.",
+      "roundTripSequence": {
+        "healthy": "Existing history item resolves from turn index.",
+        "transientFault": "Before hydration completes, unknown itemId returns clean item-not-found.",
+        "recovered": "After hydration updates session.events, item resolves cleanly."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-primitives-goals-skills-services.test.ts",
+      "reproTestName": "supports thread/turns/list, thread/items/list, thread/items/read, thread/timeline/list, thread/search, and thread/searchOccurrences"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts::dispatchAcpPrimitive@1": {
+      "dependencyPredicate": "WeakMap committedTimelineCache requires session.hydrated, !session.staleHistory, and exact match on committedCount, committedRevision, and committedDiskAnchor",
+      "recoverabilityInvariant": "Any staleHistory flag, transcript revision bump, or committed anchor rotation bypasses committedTimelineCache and reloads full session events from disk before re-caching.",
+      "roundTripSequence": {
+        "healthy": "Settled disk prefix hits committedTimelineCache and combines with live uncommitted session.events tail in O(|tail|).",
+        "transientFault": "Session marks staleHistory during transient reload failure or new disk turn settles and rotates committedDiskAnchor / committedRevision.",
+        "recovered": "Guard misses cleanly, reloads full disk history via resolveFullSessionEvents, and refreshes committedTimelineCache once !session.staleHistory."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-primitives-goals-skills-services.test.ts",
+      "reproTestName": "supports thread/turns/list, thread/items/list, thread/items/read, thread/timeline/list, thread/search, and thread/searchOccurrences"
+    },
+    "R4_STICKY_PROMISE_CACHE:ds-harness-remote/packages/plugin/src/host-log-store.ts::HostLogStore@0": {
+      "dependencyPredicate": "initPromise rejection is absorbed via .catch(() => undefined) on writeChain and snapshot()",
+      "recoverabilityInvariant": "Disk log load failure records fileError for diagnostics without ever blocking live log recording or snapshot reads.",
+      "roundTripSequence": {
+        "healthy": "Initial log file loads cleanly into persistedEntries.",
+        "transientFault": "Corrupt or unreadable log file sets fileError while live logging continues.",
+        "recovered": "Subsequent log writes and snapshots operate normally."
+      },
+      "reproTestFile": "packages/plugin/tests/utg-operation-specs.test.ts",
+      "reproTestName": "fuzzes interleaved UTG protocol transitions via fast-check asyncModelRun with zero invariant violations"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::resolve@0": {
+      "dependencyPredicate": "catalogById cache hit validates cached.capabilities.send === this.canCreate() before early return",
+      "recoverabilityInvariant": "Fixes 422f0f07 root cause: if backend availability recovered (canCreate flipped false->true), stale send:false cache entry is deleted and re-resolved.",
+      "roundTripSequence": {
+        "healthy": "Backend available (canCreate=true) caches session with send:true.",
+        "transientFault": "Brief backend restart (canCreate=false) caches send:false.",
+        "recovered": "Backend recovers (canCreate=true); resolve() detects mismatch, deletes stale entry, and returns send:true."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-acp-source.test.ts",
+      "reproTestName": "ACP catalog reports list failures and keeps active sessions online through transient refresh failures"
+    },
+    "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::metadata@0": {
+      "dependencyPredicate": "writable = this.canCreate() computed live on every metadata() projection",
+      "recoverabilityInvariant": "steer capability is derived freshly from live canCreate() && steerSupported, never latched from prior outage.",
+      "roundTripSequence": {
+        "healthy": "Live canCreate()=true projects steer:true.",
+        "transientFault": "Temporary canCreate()=false projects steer:false.",
+        "recovered": "Next metadata() with canCreate()=true restores steer:true."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-acp-source.test.ts",
+      "reproTestName": "ACP source configuration accepts all six engines and exposes their native identity"
+    },
+    "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::metadata@1": {
+      "dependencyPredicate": "cancel capability computed live from writable && steerSupported on every metadata() call",
+      "recoverabilityInvariant": "Pure live derivation; regaining backend availability restores cancel immediately.",
+      "roundTripSequence": {
+        "healthy": "Writable backend projects cancel:true.",
+        "transientFault": "Unavailable backend temporarily projects cancel:false.",
+        "recovered": "Recovered backend restores cancel:true."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-acp-source.test.ts",
+      "reproTestName": "ACP source configuration accepts all six engines and exposes their native identity"
+    },
+    "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::metadata@2": {
+      "dependencyPredicate": "approve capability computed live from writable && approveSupported on every metadata() call",
+      "recoverabilityInvariant": "Pure live derivation; never retains a false latch after backend restart.",
+      "roundTripSequence": {
+        "healthy": "Writable backend with approve handler projects approve:true.",
+        "transientFault": "Temporary backend unavailability projects approve:false.",
+        "recovered": "Recovered backend restores approve:true."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-acp-source.test.ts",
+      "reproTestName": "ACP source configuration accepts all six engines and exposes their native identity"
+    },
+    "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::refreshOnce@0": {
+      "dependencyPredicate": "metaDiff compares live nextSession fields (including capabilities.send/approve) against prev",
+      "recoverabilityInvariant": "Disjunction triggers existingIndex.edit whenever capability or metadata recovers, guaranteeing recovery updates propagate to clients.",
+      "roundTripSequence": {
+        "healthy": "Unchanged idle session skips unnecessary edit.",
+        "transientFault": "Capability drops to send:false and emits metadata edit.",
+        "recovered": "Capability recovers to send:true; metaDiff detects change and publishes recovery."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-acp-source.test.ts",
+      "reproTestName": "ACP catalog reports list failures and keeps active sessions online through transient refresh failures"
+    },
+    "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::refreshOnce@1": {
+      "dependencyPredicate": "metaDiff disjunction includes capabilities.send and capabilities.approve inequality checks",
+      "recoverabilityInvariant": "Ensures fast-stamp short-circuit never hides a capability recovery transition.",
+      "roundTripSequence": {
+        "healthy": "Stable capabilities match prev.",
+        "transientFault": "Transient drop updates prev to false.",
+        "recovered": "Recovery flips nextSession.capabilities.send to true, triggering edit broadcast."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-acp-source.test.ts",
+      "reproTestName": "ACP catalog reports list failures and keeps active sessions online through transient refresh failures"
+    },
+    "R3_CAPABILITY_PROJECTION:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::DirectAcpAdapter@0": {
+      "dependencyPredicate": "nativeCapabilities() queries live this.port().capabilities() dynamically on every call",
+      "recoverabilityInvariant": "No stale capability cache; backend availability recovery is reflected immediately on the next capability query.",
+      "roundTripSequence": {
+        "healthy": "Port reports full native capabilities.",
+        "transientFault": "Temporary backend outage reports unavailable methods.",
+        "recovered": "Backend returns and nativeCapabilities() reports full capabilities again."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-acp-source.test.ts",
+      "reproTestName": "ACP source configuration accepts all six engines and exposes their native identity"
+    },
+    "R3_CAPABILITY_PROJECTION:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::metadata@0": {
+      "dependencyPredicate": "Constructs SourceSession.capabilities from live writable = this.canCreate() and snapshot flags",
+      "recoverabilityInvariant": "Non-monotonic live projection; always reflects current backend writability rather than historical outage.",
+      "roundTripSequence": {
+        "healthy": "Projects send/steer/cancel/approve true when backend available.",
+        "transientFault": "Projects false during backend restart window.",
+        "recovered": "Projects true immediately once canCreate() returns true."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-acp-source.test.ts",
+      "reproTestName": "ACP catalog reports list failures and keeps active sessions online through transient refresh failures"
+    },
+    "R3_CAPABILITY_PROJECTION:ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts::descriptor@0": {
+      "dependencyPredicate": "Computes Codex capabilities from live resumable, loaded, and rpc.currentGeneration match",
+      "recoverabilityInvariant": "Recomputed dynamically per descriptor; once Codex RPC reconnects with new generation, send/steer/cancel recover cleanly.",
+      "roundTripSequence": {
+        "healthy": "Loaded Codex thread with matching generation projects full capabilities.",
+        "transientFault": "Codex RPC disconnects and advances generation.",
+        "recovered": "Resumable/reloaded thread projects writable capabilities under new generation."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-native.test.ts",
+      "reproTestName": "native Codex creates once, sends, streams, pages, steers and interrupts without a DSH execution Session"
+    },
+    "R4_STICKY_PROMISE_CACHE:ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts::recoverPending@0": {
+      "dependencyPredicate": "Creates fresh approval acknowledgment deferred scoped to current RPC generation",
+      "recoverabilityInvariant": "Stale approvals from expired generations are retired cleanly and replaced on live reconnect.",
+      "roundTripSequence": {
+        "healthy": "Pending approval registers with live generation.",
+        "transientFault": "RPC disconnects and expires old generation.",
+        "recovered": "recoverPending rebuilds active approval for new generation cleanly."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-native.test.ts",
+      "reproTestName": "Codex changes disconnection propagates to the reader without an error trace"
+    },
+    "R4_STICKY_PROMISE_CACHE:ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts::perform@0": {
+      "dependencyPredicate": "Looks up live approval entry in this.approvals for explicit approval submission",
+      "recoverabilityInvariant": "Missing or expired approval rejects cleanly with INVALID_REQUEST without wedging the session.",
+      "roundTripSequence": {
+        "healthy": "Active approval resolves cleanly when user approves.",
+        "transientFault": "Approval expires across disconnect and rejects safely.",
+        "recovered": "New approval request works cleanly."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-send.test.ts",
+      "reproTestName": "shared cold history remains a pure read, then explicit send resumes the original native ID exactly once"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-attachments.ts::retainedNativeImageCache@0": {
+      "dependencyPredicate": "Validates cached image attachment grants against current attachment identity before retaining",
+      "recoverabilityInvariant": "Corrupt or non-matching cached grant records are ignored and rebuilt from authoritative history.",
+      "roundTripSequence": {
+        "healthy": "Valid cached image grant is retained across refresh.",
+        "transientFault": "Malformed or mismatched grant record fails validation and is discarded.",
+        "recovered": "Next history read re-establishes valid image grant."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-native.test.ts",
+      "reproTestName": "Codex model aliases normalize native reads and replay a durable selection"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-history-migration.ts::candidate@0": {
+      "dependencyPredicate": "Validates v1 cache checkpoint version===1 and state==='complete' before accepting local migration",
+      "recoverabilityInvariant": "Unverified or incomplete legacy caches are rejected, falling back to authoritative rollout scan without corrupting destination.",
+      "roundTripSequence": {
+        "healthy": "Complete v1 cache migrates cleanly.",
+        "transientFault": "Incomplete/interrupted checkpoint returns undefined and leaves destination untouched.",
+        "recovered": "Authoritative scan builds fresh valid history index."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-history-migration.test.ts",
+      "reproTestName": "unverified or incomplete legacy caches leave the destination untouched for an authoritative scan"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-history-migration.ts::candidate@1": {
+      "dependencyPredicate": "Validates turn-order array presence alongside complete v1 checkpoint",
+      "recoverabilityInvariant": "Missing or invalid turn-order aborts local cache reuse and falls back to full scan.",
+      "roundTripSequence": {
+        "healthy": "Valid checkpoint + turn-order reprojects history.",
+        "transientFault": "Corrupt turn-order aborts migration safely.",
+        "recovered": "Authoritative scan reconstructs exact turn order."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-history-migration.test.ts",
+      "reproTestName": "an unchanged complete v1 cache reprojects native content, identity, order and timestamps locally"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-history-migration.ts::candidate@2": {
+      "dependencyPredicate": "Validates every per-turn cached record has finite timestamp before accepting migration",
+      "recoverabilityInvariant": "Any single corrupt turn record aborts the entire v1 migration before committing.",
+      "roundTripSequence": {
+        "healthy": "All turns carry valid timestamps and migrate.",
+        "transientFault": "One corrupt turn entry rejects migration without partial writes.",
+        "recovered": "Authoritative scan populates complete turns cleanly."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-history-migration.test.ts",
+      "reproTestName": "the entire new projection is validated before the first durable import"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-history-migration.ts::candidate@3": {
+      "dependencyPredicate": "Validates cached tail pointers match exact last and previous item IDs in migrated turn",
+      "recoverabilityInvariant": "Tail mismatch aborts migration cleanly so torn legacy caches can never be imported.",
+      "roundTripSequence": {
+        "healthy": "Consistent tail pointers pass validation.",
+        "transientFault": "Mismatched tail aborts migration without side effects.",
+        "recovered": "Authoritative scan builds exact history cleanly."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-history-migration.test.ts",
+      "reproTestName": "the entire new projection is validated before the first durable import"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs::nativeMetadataGenerations@0": {
+      "dependencyPredicate": "generationsCache enforces 2-second TTL (Date.now() - hit.at <= 2_000) and clones returned copies",
+      "recoverabilityInvariant": "Short TTL guarantees new rollout generations appear promptly and failed queries never populate cache.",
+      "roundTripSequence": {
+        "healthy": "Recent metadata generations serve from 2s cache.",
+        "transientFault": "New generation created or query fails without caching error.",
+        "recovered": "After 2s TTL, fresh query observes new generation."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-native.test.ts",
+      "reproTestName": "Codex model aliases normalize native reads and replay a durable selection"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs::latest@0": {
+      "dependencyPredicate": "Direct SQLite prepared query scoped by thread_id and active generation cutoff",
+      "recoverabilityInvariant": "Not an in-memory cache; reads authoritative SQLite metadata index directly.",
+      "roundTripSequence": {
+        "healthy": "Queries latest item/turn from SQLite cleanly.",
+        "transientFault": "Missing or busy DB throws typed metadata error without caching stale row.",
+        "recovered": "Next query succeeds once SQLite index is available."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-native.test.ts",
+      "reproTestName": "native Codex creates once, sends, streams, pages, steers and interrupts without a DSH execution Session"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs::positionAt@0": {
+      "dependencyPredicate": "Direct SQLite query for turn timestamps scoped by thread_id and rollout_ordinal",
+      "recoverabilityInvariant": "Reads authoritative SQLite metadata without stale in-memory bypass.",
+      "roundTripSequence": {
+        "healthy": "Returns exact started_at/completed_at for ordinal.",
+        "transientFault": "Unavailable index propagates clean metadata error.",
+        "recovered": "Query succeeds once index is healthy."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-native.test.ts",
+      "reproTestName": "native Codex creates once, sends, streams, pages, steers and interrupts without a DSH execution Session"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs::failure@0": {
+      "dependencyPredicate": "Direct SQLite query for turn error_json scoped by thread_id and turn_id",
+      "recoverabilityInvariant": "Authoritative SQLite read; no sticky error caching.",
+      "roundTripSequence": {
+        "healthy": "Returns stored turn failure JSON when present.",
+        "transientFault": "DB read failure throws cleanly without corrupting state.",
+        "recovered": "Subsequent query reads SQLite cleanly."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-native.test.ts",
+      "reproTestName": "Codex changes disconnection propagates to the reader without an error trace"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs::turnDirectory@0": {
+      "dependencyPredicate": "turnDirectoryCache keys entries by DB file stamp + thread_id + generation cutoff",
+      "recoverabilityInvariant": "Any DB modification changes key stamp and returns cloned copies so callers cannot mutate cached summaries.",
+      "roundTripSequence": {
+        "healthy": "Unchanged DB hits turnDirectoryCache with cloned array.",
+        "transientFault": "DB updates with new turns, changing stamp key.",
+        "recovered": "Next call misses stale key and queries updated turns."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-native.test.ts",
+      "reproTestName": "Codex model aliases normalize native reads and replay a durable selection"
+    },
+    "R4_STICKY_PROMISE_CACHE:ds-harness-remote/packages/native-runtime/src/remote/codex-metadata-core.mjs::readNativeMetadata@0": {
+      "dependencyPredicate": "Per-call synchronous SQLite handle opened inside try/finally and closed before returning",
+      "recoverabilityInvariant": "Local variable db is never cached across calls; finally closes handle even on throw.",
+      "roundTripSequence": {
+        "healthy": "Opens SQLite metadata DB, reads page, and closes handle.",
+        "transientFault": "Corrupt or missing DB throws and closes cleanly without leaking handle.",
+        "recovered": "Next call opens freshly rebuilt DB cleanly."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-native.test.ts",
+      "reproTestName": "native Codex creates once, sends, streams, pages, steers and interrupts without a DSH execution Session"
+    },
+    "R4_STICKY_PROMISE_CACHE:ds-harness-remote/packages/native-runtime/src/remote/codex-uploads.ts::associations@0": {
+      "dependencyPredicate": "Synchronous openAssociations() only assigns this.database on success; throws leave this.database undefined",
+      "recoverabilityInvariant": "No rejected Promise is stored; transient open error leaves this.database undefined so the next upload retries open cleanly.",
+      "roundTripSequence": {
+        "healthy": "SQLite upload association DB opens and records attachment.",
+        "transientFault": "openAssociations throws transiently; this.database stays undefined.",
+        "recovered": "Next upload call re-opens association DB and succeeds."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-send.test.ts",
+      "reproTestName": "explicit settings join only the exact loaded generation; receipt reads and reconnect do not join or repeat settings"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::canonicalEventBody@0": {
+      "dependencyPredicate": "Pure WeakMap memoization of JSON body (excluding seq) strictly gated on Object.isFrozen(ev) immutable NativeEvent objects",
+      "recoverabilityInvariant": "Never caches mutable or transient event objects; frozen event bodies are mathematically immutable so cache entries can never become stale across turn replacements or reconnects.",
+      "roundTripSequence": {
+        "healthy": "Frozen NativeEvent serializes once and hits WeakMap on subsequent per-turn prefix comparisons.",
+        "transientFault": "Unfrozen/mutable NativeEvent bypasses WeakMap and serializes freshly every call.",
+        "recovered": "Newly frozen replacement event object gets its own WeakMap key with zero stale reuse."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-primitives-goals-skills-services.test.ts",
+      "reproTestName": "Per-turn single authoritative source: real 14-step live vs 17-step disk Antigravity Turn 165 across all 6 timings + receipt placement"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/native-runtime/src/remote/protocol.ts::parseSourceSessionId@0": {
+      "dependencyPredicate": "Pure deterministic parser memoization for immutable hhpi:<machine>:<source>:<engine>:<nativeId> strings",
+      "recoverabilityInvariant": "Pure string-to-parts function with zero dynamic health/capability dependency; invalid IDs throw before caching and returns fresh clone.",
+      "roundTripSequence": {
+        "healthy": "Valid sessionId string parses and caches immutable parts.",
+        "transientFault": "Malformed sessionId throws immediately without polluting cache.",
+        "recovered": "Valid sessionId parses cleanly."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-acp-source.test.ts",
+      "reproTestName": "ACP source configuration accepts all six engines and exposes their native identity"
+    },
+    "R3_CAPABILITY_PROJECTION:ds-harness-remote/packages/native-runtime/src/remote/protocol.ts::module@0": {
+      "dependencyPredicate": "Zod strictObject wire schema validating capabilities fields on every transport boundary",
+      "recoverabilityInvariant": "Schema definition only; rejects malformed capability payloads fail-closed at protocol boundary.",
+      "roundTripSequence": {
+        "healthy": "Valid capability payload passes strict schema validation.",
+        "transientFault": "Malformed payload fails schema validation cleanly.",
+        "recovered": "Valid recovered payload passes schema cleanly."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-acp-source.test.ts",
+      "reproTestName": "ACP source configuration accepts all six engines and exposes their native identity"
+    },
+    "R4_STICKY_PROMISE_CACHE:ds-harness-remote/packages/native-runtime/src/web/source.ts::openHttp@0": {
+      "dependencyPredicate": "state.opening is scoped to one HTTP stream frame and removed from active stream map on close/error",
+      "recoverabilityInvariant": "Failed upstream fetch cleans up stream state and notifies caller; subsequent requests create fresh streams.",
+      "roundTripSequence": {
+        "healthy": "HTTP proxy stream opens and streams bytes.",
+        "transientFault": "Upstream fetch rejects and cleans up stream state.",
+        "recovered": "Next request opens fresh stream cleanly."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-codex-send.test.ts",
+      "reproTestName": "an explicit send joins the exact loaded thread once before queueing, without starting another turn"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/composer-autosave.ts::get@0": {
+      "dependencyPredicate": "In-memory ComposerDraftStore cache mirrors the latest staged/hydrated draft or falls back to legacy storage when unhydrated",
+      "recoverabilityInvariant": "Every write() and completed hydrate() updates this.cache immediately so subsequent get(key) reads reflect live draft state.",
+      "roundTripSequence": {
+        "healthy": "Active draft is staged in memory and returned synchronously by get(key).",
+        "transientFault": "Legacy storage read throws or IDB hydration is still in flight.",
+        "recovered": "Next write() or completed hydrate() refreshes cache.set(key, raw) and clears failures.delete(key)."
+      },
+      "reproTestFile": "tests/client-draft-ownership.test.ts",
+      "reproTestName": "composer hydrates a legacy draft once, removes its recovery stack after commit, and deletes a sent draft"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/client/composer-autosave.ts::settled@0": {
+      "dependencyPredicate": "Pending IndexedDB/storage draft write settles cleanly on checkpoint()",
+      "recoverabilityInvariant": "When failures.has(key) is set after a transient storage failure, settled(key) retries this.write(key, ...) and clears failures on success instead of permanently latching failure.",
+      "roundTripSequence": {
+        "healthy": "Draft write succeeds with empty failures map and settled(key) resolves.",
+        "transientFault": "Storage setItem/IDB throws transiently and populates failures.set(key, error).",
+        "recovered": "Storage recovers; calling settled(key) re-executes write(), clears failures.delete(key), and resolves."
+      },
+      "reproTestFile": "tests/client-draft-ownership.test.ts",
+      "reproTestName": "composer hydrates a legacy draft once, removes its recovery stack after commit, and deletes a sent draft"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/composer-autosave.ts::listDatabasesOnce@0": {
+      "dependencyPredicate": "In-flight indexedDB.databases() promise deduplicates concurrent checks within a single turn and evicts on settle",
+      "recoverabilityInvariant": "finally() unconditionally deletes inFlightDatabaseLists.delete(factory) so neither resolved nor rejected database listings ever remain cached across turns.",
+      "roundTripSequence": {
+        "healthy": "Concurrent draft and attachment checks share one in-flight databases() call.",
+        "transientFault": "databases() rejects or returns empty list during startup.",
+        "recovered": "finally() evicts the promise immediately so the next check issues a fresh factory.databases() call."
+      },
+      "reproTestFile": "tests/workspace-controller.test.ts",
+      "reproTestName": "an empty attachment lookup is invalidated after opening and closing the same omitted Pane with a new file draft"
+    },
+    "R4_STICKY_PROMISE_CACHE:hapi-dsh/src/client/composer-autosave.ts::openDrafts@0": {
+      "dependencyPredicate": "IndexedDB connection to hapi-dsh-composer-drafts is open and has not fired onversionchange or rejected",
+      "recoverabilityInvariant": ".catch() and db.onversionchange both delete databases.delete(factory) so failed or closed IDB handles never poison subsequent openDrafts() calls.",
+      "roundTripSequence": {
+        "healthy": "openDrafts() resolves an open IDBDatabase cached per IDBFactory.",
+        "transientFault": "indexedDB.open rejects transiently or triggers versionchange close.",
+        "recovered": "databases.delete(factory) evicts the failed promise so the next openDrafts() opens a fresh connection."
+      },
+      "reproTestFile": "tests/client-draft-ownership.test.ts",
+      "reproTestName": "composer hydrates a legacy draft once, removes its recovery stack after commit, and deletes a sent draft"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/surface/shared-resource-pane.tsx::SharedResourcePane@0": {
+      "dependencyPredicate": "Loaded file metadata.writable is true and context.services.mutations is available",
+      "recoverabilityInvariant": "Render-time conjunction derives Edit button visibility from the latest loaded metadata on every refresh so regaining writable capability immediately re-enables editing.",
+      "roundTripSequence": {
+        "healthy": "Writable source file renders Edit button and toggles inline SourceFileEdit.",
+        "transientFault": "Read-only or failed load hides Edit button without mutating persistent state.",
+        "recovered": "Clicking Retry / reloading writable metadata restores Edit button interactivity."
+      },
+      "reproTestFile": "tests/experience/utg-web-all-470-specs.test.tsx",
+      "reproTestName": "3. surface/shared-resource-pane.tsx: Retry on load error, Markdown Source/Preview toggle, and inline Edit/Preview close-guard"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::discoverCatalog@0": {
+      "dependencyPredicate": "sourceCatalog refreshes this.workspaceById from live client.listWorkspaces / single-pass discovery",
+      "recoverabilityInvariant": "Failed catalog refresh throws without clearing live sessions; next catalog call re-runs live discovery.",
+      "roundTripSequence": {
+        "healthy": "Catalog discovers workspaces and populates workspaceById.",
+        "transientFault": "Backend listWorkspaces fails transiently without poisoning in-flight promise.",
+        "recovered": "Next sourceCatalog succeeds and refreshes workspaceById."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-virtual-harness.test.ts",
+      "reproTestName": "returns integer session timestamps on discovery and rediscovery"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::backgroundSettlementEvidence@0": {
+      "dependencyPredicate": "Consults local per-call tracker cache and falls back to forward event scan when tracker is absent or stale",
+      "recoverabilityInvariant": "Stale or missing tracker entry never drops a newly started background task (guarded by endedAt >= startedAt) and falls back cleanly to projected session events.",
+      "roundTripSequence": {
+        "healthy": "Active background task stays tracked while running.",
+        "transientFault": "Cached tracker absent or older endedAt < startedAt, or view_file quotes empty-list text.",
+        "recovered": "Subsequent completion receipt prunes backgroundWait, closes deferred turn, and drains queued prompt."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-primitives-goals-skills-services.test.ts",
+      "reproTestName": "Turn 193 regression + P0 interruption trace: self-heals premature truncated interrupted turn when disk progresses, settles non-zero bg exit with foreground continuation, and records unexpected interruptions as P0 JSONL + sink"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::backgroundSettlementEvidence@1": {
+      "dependencyPredicate": "Reads per-call toolNameByCallId and receipt timestamp maps constructed fresh from current turn events",
+      "recoverabilityInvariant": "Per-call ephemeral maps never leak across invocations and strictly compare receipt ev.time >= task.startedAt so prior receipts cannot prune newer instances.",
+      "roundTripSequence": {
+        "healthy": "Current-turn manage_task/system receipts match only tasks started at or before the receipt timestamp.",
+        "transientFault": "Non-manage_task tool (view_file) quotes empty-list text or older receipt precedes task start.",
+        "recovered": "Authentic completion receipt at ev.time >= startedAt prunes task and closes deferred end_turn."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-primitives-goals-skills-services.test.ts",
+      "reproTestName": "Turn 193 regression + P0 interruption trace: self-heals premature truncated interrupted turn when disk progresses, settles non-zero bg exit with foreground continuation, and records unexpected interruptions as P0 JSONL + sink"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::backgroundSettlementEvidence@2": {
+      "dependencyPredicate": "Reads per-call canceledCauseById map constructed fresh alongside canceledAtById during forward event scan",
+      "recoverabilityInvariant": "Cause lookup is gated by canceledAt >= taskStart and preserves server_restart -> engine_restarted / user_force_cancellation -> user_canceled without leaking across calls.",
+      "roundTripSequence": {
+        "healthy": "Cancel receipt carries exact server_restart / user_force_cancellation / task_canceled cause.",
+        "transientFault": "Prior turn cancel receipt precedes taskStart or lacks explicit reason suffix.",
+        "recovered": "Current-turn cancel receipt at ev.time >= startedAt promotes task with exact cause."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-primitives-goals-skills-services.test.ts",
+      "reproTestName": "Turn 193 regression + P0 interruption trace: self-heals premature truncated interrupted turn when disk progresses, settles non-zero bg exit with foreground continuation, and records unexpected interruptions as P0 JSONL + sink"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts::backgroundSettlementEvidence@3": {
+      "dependencyPredicate": "Reads per-call failedEventIdxById map constructed fresh during forward turn event scan alongside lastForegroundEventIdx",
+      "recoverabilityInvariant": "Per-call failure index map never leaks across calls; non-zero background command exit settles cleanly only when a strictly later foreground event (assistant/message or tool/call) follows the failure while !pendingEndTurnOnBackgroundDrain.",
+      "roundTripSequence": {
+        "healthy": "Background command exits non-zero during active foreground turn and agent continues working to fix/retry.",
+        "transientFault": "Non-zero exit receipt arrives before foreground continuation or during deferred wait.",
+        "recovered": "Foreground continuation settles task cleanly without latching interrupted; terminal failure without continuation still promotes provider_error."
+      },
+      "reproTestFile": "packages/plugin/tests/acp-primitives-goals-skills-services.test.ts",
+      "reproTestName": "Turn 193 regression + P0 interruption trace: self-heals premature truncated interrupted turn when disk progresses, settles non-zero bg exit with foreground continuation, and records unexpected interruptions as P0 JSONL + sink"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/remote-client-queue.ts::canDrain@0": {
+      "dependencyPredicate": "Current source is writable, idle and client-owned; local queue has no uncertain delivery fence or cancellation.",
+      "recoverabilityInvariant": "Recompute admission from fresh live state; manual recovery retires the uncertain ID before later queued messages can proceed.",
+      "roundTripSequence": {
+        "healthy": "Idle source accepts the head once.",
+        "transientFault": "Missing receipt freezes automatic drain across reload.",
+        "recovered": "Manual skip removes the uncertain row and resumes later items without replay."
+      },
+      "reproTestFile": "tests/client-terminal-queue.test.ts",
+      "reproTestName": "manual skip advances later messages without resending the uncertain original"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity-tmux/antigravity-tmux-client.ts::actualSelection@0": {
+      "dependencyPredicate": "Current native screen exposes a catalog-recognized model and effort or explicit variant label.",
+      "recoverabilityInvariant": "Catalog describes available choices only; the actual selection is recomputed from every capture and missing effort is not filled from catalog defaults.",
+      "roundTripSequence": {
+        "healthy": "Visible model and effort confirm selection.",
+        "transientFault": "Transient blank or model-only footer cannot confirm requested effort.",
+        "recovered": "Fresh complete footer confirms actual native selection."
+      },
+      "reproTestFile": "packages/plugin/tests/antigravity-tmux-client.test.ts",
+      "reproTestName": "sets the first explicit model in an existing blank 80x24 pane"
+    },
+    "R2_IRREVERSIBLE_LATCH:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts::metadata@3": {
+      "dependencyPredicate": "Port is writable and snapshot approveSupported or native approval handler permits approval.",
+      "recoverabilityInvariant": "Approval capability is recomputed from each native snapshot; read-only desktop cannot inherit terminal write controls.",
+      "roundTripSequence": {
+        "healthy": "Terminal snapshot exposes supported approval.",
+        "transientFault": "Read-only or unavailable source suppresses approval.",
+        "recovered": "Writable supported snapshot restores approval without recreating source identity."
+      },
+      "reproTestFile": "packages/native-runtime/tests/hhpi-acp-source.test.ts",
+      "reproTestName": "terminal and desktop snapshots advertise independent queue ownership, image transport and write access"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity-tmux/turn-identity.ts::readNativeInputIdentity@0": {
+      "dependencyPredicate": "The database path, inode and PRAGMA data_version on the same read-only connection match the cached generation.",
+      "recoverabilityInvariant": "Reuse a native input time only until another connection commits or the database is replaced. A failed read must withhold the turn identity.",
+      "roundTripSequence": {
+        "healthy": "readNativeInputIdentity opens read-only SQLite connection, caches last_user_input_time keyed by SQLite data_version, and serves repeated lookups in O(1).",
+        "transientFault": "conversation_summaries.db receives a WAL update with unchanged file timestamps and size, or temporarily disappears or rotates on disk.",
+        "recovered": "A new SQLite version clears cached values. A replaced or missing file retires the old connection. The next successful read returns the latest native input identity."
+      },
+      "reproTestFile": "packages/plugin/tests/antigravity-tmux-client.test.ts",
+      "reproTestName": "invalidates cached native input identity when SQLite updates or temporarily disappears on disk"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity-tmux/turn-identity.ts::readNativeInputIdentity@1": {
+      "dependencyPredicate": "The prepared PRAGMA data_version query on the retained reader reports the same external commit generation as the last successful lookup.",
+      "recoverabilityInvariant": "A committed second user input invalidates the previous turn ID even when SQLite reuses existing WAL space and the filesystem timestamps stay unchanged.",
+      "roundTripSequence": {
+        "healthy": "Store the first native timestamp from a read-only connection.",
+        "transientFault": "Another connection overwrites a reused WAL frame. Both files keep their size and timestamps.",
+        "recovered": "The reader observes a changed data_version and reloads the exact native timestamp for the second turn."
+      },
+      "reproTestFile": "packages/plugin/tests/antigravity-tmux-client.test.ts",
+      "reproTestName": "detects a second committed native turn even with unchanged file size and timestamps"
+    },
+    "R2_IRREVERSIBLE_LATCH:hapi-dsh/src/client/native-continuity.tsx::NativeContinuityDialog@3": {
+      "dependencyPredicate": "Target creation and explicit relay capability",
+      "recoverabilityInvariant": "A temporary loss of relay capability must never disable the target permanently.",
+      "roundTripSequence": {
+        "healthy": "The current native source permits an explicit relay.",
+        "transientFault": "A refreshed options response disables relay.",
+        "recovered": "A second refresh restores relay and leaves the target unsubmitted."
+      },
+      "reproTestFile": "tests/experience/native-continuity.test.tsx",
+      "reproTestName": "quota notice opens continuity dialog on demand, schedules and cancels same-session recovery, and never writes on open"
+    }
+  },
+  "productScenarios": [
+    {
+      "id": "P1.queued_item_survives_failed_queue_start",
+      "title": "Queued item survives failed thread/queue/start dispatch",
+      "dependencyPredicate": "ThreadQueueContainer dequeue-with-rollback + AcpDurableStateStore persistence around startPrompt",
+      "recoverabilityInvariant": "If thread/queue/start fails to dispatch to the upstream engine, the exact queued item (id, requestId, content, references, attachments) is restored to durable queue state so retrying start succeeds without silent item loss.",
+      "roundTripSequence": {
+        "healthy": "thread/queue/start removes queued item, starts live turn via client.prompt, and persists queue update.",
+        "transientFault": "client.prompt transiently throws or rejects during start; exact item is restored to queue head and session.running resets to false.",
+        "recovered": "Upstream recovers; retrying thread/queue/start with the same queuedSubmissionId dispatches and drains cleanly."
+      },
+      "relatedCodePaths": [
+        "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+        "ds-harness-remote/packages/plugin/src/acp/virtual-state-machine.ts"
+      ],
+      "reproTestFile": "tests/acp-cross-layer-contract.test.ts",
+      "reproTestName": "C9: failed thread/queue/start preserves queued item durability contract"
+    },
+    {
+      "id": "P2.cleared_antigravity_goal_stays_cleared_after_reload",
+      "title": "Cleared Antigravity /goal honors expectedRevision and stays cleared after transcript reload",
+      "dependencyPredicate": "expectedRevision CAS check + durable goalClearedAtSeq / goalClearedAt watermark checked in reconcileAntigravityNativeGoal",
+      "recoverabilityInvariant": "A stale goal/clear with mismatched expectedRevision is rejected with conflict without deleting a newer goal, and a valid goal/clear persists a durable watermark so re-hydrating a transcript containing an earlier /goal never resurrects it.",
+      "roundTripSequence": {
+        "healthy": "thread/goal/clear with matching expectedRevision sets session.goal=null and persists goalClearedAtSeq + goalClearedAt.",
+        "transientFault": "A stale expectedRevision clear arrives (rejected with conflict), or host restarts and reloads transcript.jsonl containing the historical /goal prompt.",
+        "recovered": "reconcileAntigravityNativeGoal skips historical /goal entries at or before goalClearedAtSeq so thread/goal/get remains { goal: null } until a strictly newer /goal arrives."
+      },
+      "relatedCodePaths": [
+        "ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts",
+        "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+        "ds-harness-remote/packages/plugin/src/acp/virtual-state-machine.ts"
+      ],
+      "reproTestFile": "tests/acp-cross-layer-contract.test.ts",
+      "reproTestName": "C10: cleared Antigravity goal honors expectedRevision and stays cleared after transcript reload"
+    },
+    {
+      "id": "P3.reopened_acp_fork_preserves_context_prelude",
+      "title": "Reopened ACP fork preserves inherited context prelude",
+      "dependencyPredicate": "Durable forkedFromNativeId and forkContextPrelude persisted in AcpDurableStateStore until child's first prompt",
+      "recoverabilityInvariant": "Cloning parent turns into an ACP fork persists forkedFromNativeId and forkContextPrelude durably so cold reopen/restart retains parent lineage and delivers inherited context to the fresh child engine on its first prompt.",
+      "roundTripSequence": {
+        "healthy": "thread/fork creates child session, persists forkedFromNativeId + forkContextPrelude, and delivers prelude on first prompt.",
+        "transientFault": "Host restarts or session cold-reopens before the child's first turn is sent.",
+        "recovered": "Reopened child loads durable forkedFromNativeId + forkContextPrelude and supplies inherited context on first prompt cleanly."
+      },
+      "relatedCodePaths": [
+        "ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts",
+        "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+        "ds-harness-remote/packages/plugin/src/acp/virtual-state-machine.ts"
+      ],
+      "reproTestFile": "tests/acp-cross-layer-contract.test.ts",
+      "reproTestName": "C11: reopened ACP fork preserves forkedFromNativeId and forkContextPrelude across cold reopen"
+    },
+    {
+      "id": "P4.failed_acp_approval_reply_preserves_pending_handle",
+      "title": "Failed ACP approval reply preserves pending handle for retry",
+      "dependencyPredicate": "AcpEventCarrier.answerRemoteEvent awaits client.respond before deleting pendingApprovals entry",
+      "recoverabilityInvariant": "Transient RPC failure while answering an ACP permission/approval request never removes the handle from pendingApprovals, allowing the client to retry cleanly without deadlocking the running turn.",
+      "roundTripSequence": {
+        "healthy": "answerRemoteEvent forwards decision to client.respond and deletes pendingApprovals entry after resolution.",
+        "transientFault": "client.respond throws a transient transport error; pendingApprovals retains the exact pending handle.",
+        "recovered": "Upstream recovers; retrying answerRemoteEvent delivers the decision and clears pendingApprovals cleanly."
+      },
+      "relatedCodePaths": [
+        "ds-harness-remote/packages/plugin/src/acp/virtual-event-carrier.ts"
+      ],
+      "reproTestFile": "tests/acp-cross-layer-contract.test.ts",
+      "reproTestName": "C12: failed ACP approval reply preserves pending approval handle for retry"
+    },
+    {
+      "id": "P5.model_picker_refresh_preserves_confirming_settings_write",
+      "title": "Model picker refresh preserves in-flight confirming settings write",
+      "dependencyPredicate": "AcpControls.refresh inspects existing settings NativeActionRecord phase before abandoning",
+      "recoverabilityInvariant": "Opening or refreshing the ACP model picker only abandons terminal rejected settings records and never deletes prepared/dispatching/confirming records, keeping /model, /effort, and /plan recovery handles intact.",
+      "roundTripSequence": {
+        "healthy": "Settings write enters confirming phase on indeterminate receipt while recovery handle stays stored.",
+        "transientFault": "User or mount lifecycle triggers AcpControls.refresh() while settings record is confirming.",
+        "recovered": "Confirming settings record survives refresh untouched and resolves to accepted via actions.recover()."
+      },
+      "relatedCodePaths": [
+        "hapi-dsh/src/client/remote-codex-controls.tsx",
+        "hapi-dsh/src/client/remote-native-actions.ts"
+      ],
+      "reproTestFile": "tests/acp-cross-layer-contract.test.ts",
+      "reproTestName": "C13: model picker refresh preserves in-flight confirming settings write"
+    }
+  ]
+}

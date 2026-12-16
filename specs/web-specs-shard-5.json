@@ -1,0 +1,1627 @@
+{
+  "schemaVersion": 1,
+  "domain": "web",
+  "shard": "shard-5",
+  "totalActions": 77,
+  "files": [
+    "src/client/antigravity-cards.tsx",
+    "src/client/composer-enter/index.tsx",
+    "src/client/native-tool-details.tsx",
+    "src/client/remote-elicitation.tsx",
+    "src/client/remote-native-question.tsx",
+    "src/client/share-picker.tsx",
+    "src/client/share-receiver.tsx",
+    "src/client/source-create-dialog.tsx",
+    "src/client/source-directory-picker.tsx",
+    "src/client/source-export.tsx",
+    "src/client/source-markdown.tsx",
+    "src/client/source-native-navigation.tsx",
+    "src/client/source-share-navigation.tsx",
+    "src/client/source-transcript.tsx",
+    "src/client/source-voice/composer.tsx",
+    "src/client/surface/session-view.tsx",
+    "src/client/surface/shared-resource-pane.tsx",
+    "src/client/turn-timeline-scrubber.tsx"
+  ],
+  "specs": {
+    "web:src/client/antigravity-cards.tsx::ArtifactCard::Button::onClick@0": {
+      "guard": "ArtifactCard is mounted and previewable: !(image ? !routed || !ctx.get?.('sourceFiles') : card.text === undefined).",
+      "trigger": "User clicks Preview <Button> via onClick in ArtifactCard (src/client/antigravity-cards.tsx:214).",
+      "postcondition": "Clears any prior card error and opens the artifact preview Modal; for images resolves bytes via sourceFiles and binds an object URL, for documents renders SourceMarkdown or MarkdownText.",
+      "negativeInvariant": "When (image ? !routed || !ctx.get?.('sourceFiles') : card.text === undefined) is true, the Preview <Button> is disabled and clicking neither opens the Modal nor requests sourceFiles; if workspace access is revoked or image MIME is unsupported, preview closes and surfaces an error alert.",
+      "adversarialScenarios": [
+        "Image artifact outside workspace cwd (routed === false) keeps Preview disabled.",
+        "Document artifact without text content keeps Preview disabled.",
+        "Workspace owner scope change or unsupported MIME closes Modal and displays alert."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.get('sourceFiles').resolve(sessionId) and loadWorkspaceArtifact/readWorkspaceArtifactBytes succeed under an active workspace access scope and metadata.cwd keeps routed=true",
+        "roundTripSequence": {
+          "healthy": "Clicking Preview resolves sourceFiles and artifact bytes, opening Modal with rendered blob image or SourceMarkdown without alert.",
+          "transientFault": "sourceFiles.resolve or readWorkspaceArtifactBytes rejects transiently -> ArtifactCard catches error, closes Modal, and displays role='alert' while keeping Preview enabled.",
+          "recovered": "sourceFiles.resolve and byte read succeed again -> clicking Preview clears the prior alert, re-runs load effect, and opens Modal with the rendered artifact."
+        },
+        "recoverabilityInvariant": "A transient artifact-load failure never latches preview closed permanently or leaves stale blob URLs; retrying Preview clears error and renders cleanly once sourceFiles recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/antigravity-cards.tsx::ArtifactCard::Button::onClick@1": {
+      "guard": "ArtifactCard is mounted with a non-empty artifact path.",
+      "trigger": "User clicks Copy path <Button> via onClick in ArtifactCard (src/client/antigravity-cards.tsx:215).",
+      "postcondition": "Copies card.path via navigator.clipboard.writeText (falling back to hidden textarea execCommand('copy')) and clears any existing card error.",
+      "negativeInvariant": "When both navigator.clipboard.writeText and legacy document.execCommand('copy') fail, the card catches the rejection, renders a role=\"alert\" fallback showing card.path, and never throws an unhandled rejection.",
+      "adversarialScenarios": [
+        "Clipboard API rejects and execCommand('copy') returns false -> alert appears with copyable path code element."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "navigator.clipboard.writeText resolves or legacy document.execCommand('copy') returns true",
+        "roundTripSequence": {
+          "healthy": "Clicking Copy path writes card.path to clipboard cleanly with no error alert.",
+          "transientFault": "navigator.clipboard.writeText rejects and execCommand('copy') returns false -> card renders role='alert' fallback displaying card.path without throwing.",
+          "recovered": "Clipboard write permission recovers -> clicking Copy path writes card.path and clears the role='alert' banner via setError('')."
+        },
+        "recoverabilityInvariant": "Transient clipboard denial never permanently disables Copy path or retains a stale copy-failed alert after a subsequent successful copy.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/antigravity-cards.tsx::ArtifactCard::Button::onClick@2": {
+      "guard": "Artifact path passes workspace or brain-document routing checks (routed === true with no '..' traversal or control chars).",
+      "trigger": "User clicks Open in sidebar <Button> via onClick in ArtifactCard (src/client/antigravity-cards.tsx:219).",
+      "postcondition": "Calls ctx.sidebarRight.openResourceIn(sessionId, fileAddressFor(sessionId, cwd, card.path)) to open the artifact in the right sidebar.",
+      "negativeInvariant": "When routed is false (missing cwd, traversal '..', control characters, or path outside workspace and brain directory), the Open in sidebar <Button> is not rendered and openResourceIn cannot be invoked.",
+      "adversarialScenarios": [
+        "Path containing '..' traversal or control character suppresses the sidebar button completely."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Open in sidebar invokes synchronous local ctx.sidebarRight.openResourceIn with no async RPC, local error state, or latch; its routed visibility is purely recomputed from card.path and cwd on every render."
+      }
+    },
+    "web:src/client/antigravity-cards.tsx::QuestionCard::Button::onClick@0": {
+      "guard": "QuestionCard has preset options and control is enabled (!(disabled), meaning canSend is true and no unrejected submission is in flight or accepted).",
+      "trigger": "User clicks an option <Button> via onClick in QuestionCard (src/client/antigravity-cards.tsx:285).",
+      "postcondition": "In multi-select mode toggles the option in local selection state without sending; in single-select mode selects the option and dispatches session.operate with kind='send'.",
+      "negativeInvariant": "When (disabled) is true (session offline, read-only, settled by a later turn/user message, or already submitted), option <Button> is disabled and clicking causes no state mutation or session.operate call.",
+      "adversarialScenarios": [
+        "Settled question from an earlier turn renders disabled options and ignores clicks.",
+        "Rejected single-select operate receipt surfaces alert and unlocks retry."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "canSend is true (metadata.capabilities.send && !sourceIsOffline(metadata) && !hasAfter && !settled) and session.operate accepts the send operation",
+        "roundTripSequence": {
+          "healthy": "Option buttons are enabled while session is online; clicking toggles multi-select or submits single-select option.",
+          "transientFault": "Session metadata transitions to sourceOnline=false (or single-select session.operate returns status='rejected') -> buttons disable while offline or display alert on rejection.",
+          "recovered": "Metadata restores sourceOnline=true (or backend recovers after rejection) -> option buttons re-enable and clicking dispatches session.operate successfully."
+        },
+        "recoverabilityInvariant": "Transient offline metadata or rejected/indeterminate-then-rejected operate receipts never permanently latch QuestionCard option buttons disabled.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/antigravity-cards.tsx::QuestionCard::input::onChange@0": {
+      "guard": "QuestionCard has zero preset options (!card.options.size) and control is enabled (!(disabled)).",
+      "trigger": "User types into the free-text answer <input> via onChange in QuestionCard (src/client/antigravity-cards.tsx:289).",
+      "postcondition": "Updates controlled reply state to event.target.value, dynamically enabling Send answer once reply.trim() is non-empty.",
+      "negativeInvariant": "When (disabled) is true or preset options exist, the free-text <input> is either disabled or not rendered; typing whitespace-only text keeps Send answer disabled and triggers no RPC.",
+      "adversarialScenarios": [
+        "Typing whitespace-only string keeps Send answer disabled and blocks submission.",
+        "Offline/settled question disables free-text input."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "canSend is true (session metadata online with send capability and question not settled or accepted)",
+        "roundTripSequence": {
+          "healthy": "Free-text <input> is enabled and updates reply state while session is online.",
+          "transientFault": "Session metadata transiently flips sourceOnline=false -> disabled becomes true and <input> disables while preserving typed reply in state.",
+          "recovered": "Session metadata returns sourceOnline=true -> disabled becomes false, <input> re-enables with prior text intact, and further edits update reply cleanly."
+        },
+        "recoverabilityInvariant": "A transient offline or capability drop never permanently locks the QuestionCard free-text input once canSend returns true.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/antigravity-cards.tsx::QuestionCard::Button::onClick@1": {
+      "guard": "QuestionCard is multi-select or free-text (card.multi || !card.options.size) and enabled (!(disabled || !(card.options.size ? selection.length : reply.trim()))).",
+      "trigger": "User clicks Send answer <Button> via onClick in QuestionCard (src/client/antigravity-cards.tsx:291).",
+      "postcondition": "Dispatches session.operate({ sessionId, operationId, kind: 'send', text }) with selected options or trimmed free-text reply, locks card while pending/accepted, and records indeterminate/rejected receipts.",
+      "negativeInvariant": "When (disabled || !(card.options.size ? selection.length : reply.trim())) is true, Send answer <Button> is disabled and clicking performs no RPC; if session.operate rejects or returns status='rejected', an alert is displayed and the card unlocks for retry.",
+      "adversarialScenarios": [
+        "Empty or whitespace-only free-text reply keeps Send answer disabled.",
+        "session.operate throwing network error displays role=\"alert\" and restores editability."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "canSend is true and session.operate resolves with status='accepted' (or deliveries reconciles an indeterminate attempt)",
+        "roundTripSequence": {
+          "healthy": "With non-empty answer and online session, Send answer is enabled and ready to submit.",
+          "transientFault": "session.operate rejects with network error or returns status='rejected' (or indeterminate later reconciled to rejected in deliveries) -> role='alert' displays and submitted remains undefined so Send answer unlocks.",
+          "recovered": "Backend recovers -> clicking Send answer dispatches a fresh operationId, receives status='accepted', clears error, and locks the answered card."
+        },
+        "recoverabilityInvariant": "Transient transport errors or rejected delivery reconciliations never leave the WeakMap-backed answer store stuck in an unretryable pending state.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/composer-enter/index.tsx::Section::SegmentedControl::onChange@0": {
+      "guard": "Settings Section is mounted via installComposerEnter with active workspace preferences and locale stores.",
+      "trigger": "User switches Enter key behavior on <SegmentedControl> via onChange in Section (src/client/composer-enter/index.tsx:61).",
+      "postcondition": "Persists preference ('send' or 'newline') via writeComposerEnterPreference, updates helper copy to match the active mode, and clears saveFailed alert when storage succeeds.",
+      "negativeInvariant": "When browser storage throws during setItem/removeItem, writeComposerEnterPreference returns false, Section displays a role=\"alert\" persistence warning instead of throwing, and leaves the settings UI responsive.",
+      "adversarialScenarios": [
+        "QuotaExceededError on preferences.setItem sets saveFailed=true and renders role=\"alert\".",
+        "Subsequent successful switch clears the alert."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "owner.hapiWorkspaceUi.preferences.setItem/removeItem completes without throwing QuotaExceededError",
+        "roundTripSequence": {
+          "healthy": "Switching Enter key mode persists to preferences store, updates helper copy, and shows no alert.",
+          "transientFault": "preferences.setItem throws QuotaExceededError -> writeComposerEnterPreference returns false and Section displays role='alert' saveFailed warning without crashing.",
+          "recovered": "Browser storage recovers -> switching mode again succeeds, persists the chosen value, and clears saveFailed so role='alert' unmounts."
+        },
+        "recoverabilityInvariant": "A transient browser storage write failure never permanently disables SegmentedControl or leaves the saveFailed alert latched once storage writes succeed again.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/native-tool-details.tsx::ToolDetailPanel::Button::onClick@0": {
+      "guard": "ToolDetailPanel is mounted with an active AbortController and control is enabled (!(busy || current?.previous === null)).",
+      "trigger": "User clicks Read first section / Previous section <Button> via onClick in ToolDetailPanel (src/client/native-tool-details.tsx:120).",
+      "postcondition": "Calls readToolDetailChunk at offset 0 (initial) or current.previous (paging backward), validates ref/revision/part/offset/bounds, decodes UTF-8 stream checkpoint, and renders the section text.",
+      "negativeInvariant": "When (busy || current?.previous === null) is true, the <Button> is disabled and clicking triggers no api.resource call; if the source returns mismatched revision or invalid base64, an alert is displayed without corrupting prior page state.",
+      "adversarialScenarios": [
+        "On the first loaded page (previous === null), Previous section is disabled.",
+        "Corrupted chunk payload during read surfaces alert and clears busy."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "api.resource returns ok=true with TOOL_DETAIL_MIME and valid matching ToolDetailPage envelope",
+        "roundTripSequence": {
+          "healthy": "Clicking Read first section / Previous section fetches and decodes the requested chunk with no error alert.",
+          "transientFault": "api.resource transiently returns ok=false or corrupted base64/MIME -> ToolDetailPanel renders role='alert', preserves prior current/visited cursors, and resets busy=false in finally.",
+          "recovered": "api.resource returns valid chunk again -> clicking Read first section / Previous section clears error, decodes chunk, and updates displayed text."
+        },
+        "recoverabilityInvariant": "Transient api.resource failure never leaves ToolDetailPanel stuck in busy=true or corrupts visited offset checkpoints.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/native-tool-details.tsx::ToolDetailPanel::Button::onClick@1": {
+      "guard": "A section is currently loaded (current !== null) and control is enabled (!(busy || current.next === null)).",
+      "trigger": "User clicks Next section <Button> via onClick in ToolDetailPanel (src/client/native-tool-details.tsx:121).",
+      "postcondition": "Fetches the chunk at current.next via readToolDetailChunk, records offset in visited history, and updates current text, offset indicator, and previous/next cursors.",
+      "negativeInvariant": "When (busy || current.next === null) is true, Next section <Button> is disabled and clicking makes no network/resource call.",
+      "adversarialScenarios": [
+        "On the final page (next === null), Next section is disabled and cannot request beyond total bytes."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "api.resource resolves valid next-offset ToolDetailPage chunk with matching ref and revision",
+        "roundTripSequence": {
+          "healthy": "After loading chunk 0, Next section is enabled and advances to chunk 1 when api.resource succeeds.",
+          "transientFault": "api.resource transiently fails on chunk 1 -> role='alert' appears, busy resets to false, and current remains at chunk 0 with current.next still intact.",
+          "recovered": "api.resource recovers -> clicking Next section fetches chunk 1, clears error, updates offset indicator, and enables Previous section."
+        },
+        "recoverabilityInvariant": "A failed forward chunk fetch preserves current.next and clears busy so retrying Next section seamlessly advances without skipping or duplicating offsets.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/native-tool-details.tsx::ToolDetailPanel::Button::onClick@2": {
+      "guard": "ToolDetailPanel is mounted and not busy (!(busy)).",
+      "trigger": "User clicks Download complete content <Button> via onClick in ToolDetailPanel (src/client/native-tool-details.tsx:122).",
+      "postcondition": "Iteratively reads all chunks from offset 0 until nextOffset === null, updates downloaded byte progress, assembles a JSON Blob, creates an object URL, and triggers anchor download as tool-<part>.json.",
+      "negativeInvariant": "When (busy) is true, Download <Button> is disabled and clicking starts no duplicate download; if any chunk fails MIME/base64/revision/API validation, download aborts, surfaces role=\"alert\", clears busy, and creates no Blob URL or anchor click.",
+      "adversarialScenarios": [
+        "Wrong MIME type on second chunk aborts download cleanly with alert and zero anchor clicks.",
+        "Revision drift mid-download rejects with source-changed alert."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Every paginated api.resource call from offset 0 through nextOffset===null succeeds with valid TOOL_DETAIL_MIME and matching revision",
+        "roundTripSequence": {
+          "healthy": "Clicking Download complete content streams all chunks, builds JSON Blob, and triggers anchor download.",
+          "transientFault": "A mid-download chunk returns wrong MIME or throws network error -> download aborts with role='alert', triggers zero anchor clicks, and clears busy=false.",
+          "recovered": "api.resource recovers -> clicking Download complete content resets downloaded counter to 0, clears alert, fetches all chunks cleanly, and completes anchor download."
+        },
+        "recoverabilityInvariant": "Mid-download chunk failures never leave Download complete content permanently busy or leak partial Blob downloads.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/remote-elicitation.tsx::NativeElicitation::form::onSubmit@0": {
+      "guard": "Form is enabled (!disabled) and either schema is supported or urlMode is valid (http:/https: URL).",
+      "trigger": "User submits the <form> via onSubmit in NativeElicitation (src/client/remote-elicitation.tsx:32).",
+      "postcondition": "Prevents default, validates HTML5 constraints plus typed integer/number, array minItems/maxItems, and RFC3339 date-time timezone suffix, then invokes submit({ action: 'accept', content }) (or without content in urlMode).",
+      "negativeInvariant": "When disabled, unsupported schema, invalid URL scheme (e.g. javascript:/file:), failed checkValidity, non-integer value for integer field, array count outside [minItems, maxItems], or date-time lacking timezone, onSubmit blocks submission, sets role=\"alert\" where applicable, and never calls submit.",
+      "adversarialScenarios": [
+        "javascript:alert(1) or file:///etc/passwd URL disables Confirm and blocks form submit.",
+        "date-time without timezone suffix sets alert and prevents submit.",
+        "Array selection violating minItems/maxItems sets alert and prevents submit.",
+        "openai/userVerification or unknown schema keyword blocks submit even if dispatched directly."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Parent approval host keeps disabled=false and submit({ action: 'accept', ... }) succeeds",
+        "roundTripSequence": {
+          "healthy": "With valid field values and disabled=false, submitting the form dispatches submit({ action: 'accept', content }).",
+          "transientFault": "Parent sets disabled=true during transient offline/in-flight rejection (or validation fails with role='alert') -> Confirm disables and submission is blocked.",
+          "recovered": "Parent restores disabled=false (or user fixes field value) -> Confirm re-enables, onSubmit clears error, and form submits accepted payload."
+        },
+        "recoverabilityInvariant": "Transient disabled locks or local validation alerts never permanently prevent form submission once disabled returns false and fields are valid.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/remote-elicitation.tsx::NativeElicitation::Button::onClick@0": {
+      "guard": "NativeElicitation is enabled (!(disabled)).",
+      "trigger": "User clicks Decline <Button> via onClick in NativeElicitation (src/client/remote-elicitation.tsx:76).",
+      "postcondition": "Invokes submit({ action: 'decline' }) to reject the MCP elicitation request.",
+      "negativeInvariant": "When (disabled) is true, Decline <Button> is disabled and clicking does not call submit.",
+      "adversarialScenarios": [
+        "Disabled elicitation card prevents Decline from emitting duplicate responses."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Parent approval host keeps disabled=false and accepts submit({ action: 'decline' })",
+        "roundTripSequence": {
+          "healthy": "With disabled=false, Decline button is enabled and clicking invokes submit({ action: 'decline' }).",
+          "transientFault": "Parent transitions disabled=true during transient disconnect or in-flight rejection -> Decline button disables and ignores clicks.",
+          "recovered": "Parent restores disabled=false after recovery -> Decline button re-enables and clicking invokes submit({ action: 'decline' }) cleanly."
+        },
+        "recoverabilityInvariant": "Toggling disabled through a transient fault cycle never leaves the Decline button stuck disabled or detached from submit.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/remote-elicitation.tsx::NativeElicitation::Button::onClick@1": {
+      "guard": "NativeElicitation is enabled (!(disabled)).",
+      "trigger": "User clicks Cancel <Button> via onClick in NativeElicitation (src/client/remote-elicitation.tsx:77).",
+      "postcondition": "Invokes submit({ action: 'cancel' }) to cancel the MCP elicitation request without transmitting partial form data.",
+      "negativeInvariant": "When (disabled) is true, Cancel <Button> is disabled and clicking produces no submit call.",
+      "adversarialScenarios": [
+        "Clicking Cancel when required fields are empty still succeeds immediately without form validation errors and sends { action: 'cancel' }.",
+        "Disabled state blocks Cancel."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Parent approval host keeps disabled=false and accepts submit({ action: 'cancel' })",
+        "roundTripSequence": {
+          "healthy": "With disabled=false, Cancel button is enabled and invokes submit({ action: 'cancel' }).",
+          "transientFault": "Parent transitions disabled=true during transient disconnect or rejected submission -> Cancel button disables and suppresses clicks.",
+          "recovered": "Parent restores disabled=false -> Cancel button re-enables and invokes submit({ action: 'cancel' }) without requiring valid form fields."
+        },
+        "recoverabilityInvariant": "Transient disabled states never permanently lock the Cancel button once parent readiness recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-question.tsx::SourceNativeQuestion::form::onSubmit@0": {
+      "guard": "request.method is item/tool/requestUserInput with validQuestions, all required questions are answered (complete === true), and form is unlocked (!locked).",
+      "trigger": "User submits the <form> via onSubmit in SourceNativeQuestion (src/client/remote-native-question.tsx:73).",
+      "postcondition": "Verifies pendingRequests signature matches, computes deterministic sourceControlOperationId, and dispatches session.operate with formatted answers.",
+      "negativeInvariant": "When !complete or locked, onSubmit prevents default and does not call session.operate; if the underlying request vanished or mutated in session.metadata.pendingRequests before submit, assertRequest throws and surfaces an alert without calling session.operate.",
+      "adversarialScenarios": [
+        "Submitting an incomplete form via direct DOM submit event performs zero operate calls.",
+        "Mutated or resolved pendingRequest aborts submission before RPC and renders error alert."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "session.metadata.pendingRequests contains matching request signature and session.operate resolves with status='accepted'",
+        "roundTripSequence": {
+          "healthy": "With matching pendingRequests and complete answers, Submit answers dispatches session.operate and settles accepted.",
+          "transientFault": "session.operate returns status='rejected', followed by a transient empty pendingRequests flicker during retry causing assertRequest() to throw -> original.current was cleared on rejection so form displays role='alert' without falsely latching status='indeterminate' or locking controls.",
+          "recovered": "pendingRequests restores the matching request and session.operate recovers -> Submit answers succeeds with status='accepted' and clears error."
+        },
+        "recoverabilityInvariant": "A rejected receipt clears original.current so a subsequent pre-RPC assertRequest() failure never falsely latches the question form into an irreversible indeterminate lock.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-question.tsx::SourceNativeQuestion::Input::onChange@0": {
+      "guard": "Fieldset is unlocked (!locked) for an item/tool/requestUserInput question with options.",
+      "trigger": "User selects or toggles an option radio/checkbox <Input> via onChange in SourceNativeQuestion (src/client/remote-native-question.tsx:83).",
+      "postcondition": "Updates answers[id] via selectQuestionOption and clears userNote unless the selected option isOther.",
+      "negativeInvariant": "When enclosing fieldset is disabled (locked === true), radio/checkbox inputs are disabled and do not mutate answer state.",
+      "adversarialScenarios": [
+        "Switching away from 'Other' option clears stale custom note."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "locked is false (!disabled && !busy && (!receipt || receipt.status === 'rejected'))",
+        "roundTripSequence": {
+          "healthy": "Enclosing fieldset is unlocked so radio/checkbox option <Input> updates selected answers.",
+          "transientFault": "Parent sets disabled=true or an in-flight submit sets busy=true -> fieldset disables option inputs; if operate settles status='rejected', locked returns false.",
+          "recovered": "disabled returns false (or rejected receipt unlocks fieldset) -> option <Input> re-enables and allows changing selection before retry."
+        },
+        "recoverabilityInvariant": "Transient disabled or rejected-submission cycles unlock the question fieldset so option selection remains editable until accepted.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-question.tsx::SourceNativeQuestion::Input::onChange@1": {
+      "guard": "Question supports free-text/other entry (question.isOther || !question.options.length) and fieldset is unlocked (!locked).",
+      "trigger": "User enters text into the other/free-text <Input> via onChange in SourceNativeQuestion (src/client/remote-native-question.tsx:88).",
+      "postcondition": "Calls setQuestionOther(question, event.target.value), automatically selecting REQUEST_USER_INPUT_OTHER when options exist and text is non-empty, and keeps secret inputs masked with type='password'.",
+      "negativeInvariant": "When fieldset is disabled (locked === true), the text <Input> is disabled and ignores edits; empty/whitespace-only note does not satisfy completion.",
+      "adversarialScenarios": [
+        "Secret question renders type='password' with autoComplete='off'."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "locked is false (!disabled && !busy && (!receipt || receipt.status === 'rejected'))",
+        "roundTripSequence": {
+          "healthy": "Other/free-text <Input> is enabled and updates userNote state.",
+          "transientFault": "Parent sets disabled=true or submission is in flight -> fieldset disables <Input>; when submission settles status='rejected', locked returns false.",
+          "recovered": "disabled returns false or rejection settles -> <Input> re-enables with prior text preserved and accepts revised answer text."
+        },
+        "recoverabilityInvariant": "Transient disable or rejected-submit faults never permanently lock or wipe the free-text question input.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-question.tsx::SourceNativeQuestion::Button::onClick@0": {
+      "guard": "request.method is item/permissions/requestApproval with object params.permissions and control is enabled (!(locked)).",
+      "trigger": "User clicks Allow for this turn <Button> via onClick in SourceNativeQuestion (src/client/remote-native-question.tsx:96).",
+      "postcondition": "Submits { permissions: grantedPermissionProfile(request.params.permissions), scope: 'turn' } via session.operate and locks controls upon acceptance.",
+      "negativeInvariant": "When (locked) is true (disabled, busy, accepted, or indeterminate), Allow <Button> is disabled and clicking does not call session.operate.",
+      "adversarialScenarios": [
+        "Stale request in metadata.pendingRequests aborts Allow before RPC."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "pendingRequests matches request signature and session.operate resolves with status='accepted'",
+        "roundTripSequence": {
+          "healthy": "Allow for this turn is enabled and dispatches requested permissions when clicked.",
+          "transientFault": "session.operate returns status='rejected' (clearing original.current), or pendingRequests transiently drops causing assertRequest() to throw -> alert appears while Allow stays unlocked.",
+          "recovered": "pendingRequests and session.operate recover -> clicking Allow for this turn submits permissions and transitions to accepted."
+        },
+        "recoverabilityInvariant": "Transient rejection or pendingRequests flicker never permanently latches Allow for this turn into an indeterminate lock.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-question.tsx::SourceNativeQuestion::Button::onClick@1": {
+      "guard": "request.method is item/permissions/requestApproval with object params.permissions and control is enabled (!(locked)).",
+      "trigger": "User clicks Allow for this session <Button> via onClick in SourceNativeQuestion (src/client/remote-native-question.tsx:97).",
+      "postcondition": "Submits { permissions: grantedPermissionProfile(request.params.permissions), scope: 'session' } via session.operate and locks controls upon acceptance.",
+      "negativeInvariant": "When (locked) is true, Allow for this session <Button> is disabled and clicking does not call session.operate; null permission branches are stripped before dispatch.",
+      "adversarialScenarios": [
+        "Null top-level branches in RequestPermissionProfile are omitted before submitting GrantedPermissionProfile with scope='session'."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "pendingRequests matches request signature and session.operate resolves with status='accepted'",
+        "roundTripSequence": {
+          "healthy": "Allow for this session is enabled and dispatches sanitized permissions with scope='session'.",
+          "transientFault": "session.operate returns status='rejected' or pendingRequests transiently drops -> alert appears while controls stay unlocked.",
+          "recovered": "pendingRequests and session.operate recover -> clicking Allow for this session settles accepted."
+        },
+        "recoverabilityInvariant": "Transient rejection or pendingRequests flicker never permanently latches Allow for this session into an indeterminate lock.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-question.tsx::SourceNativeQuestion::Button::onClick@2": {
+      "guard": "request.method is item/permissions/requestApproval with object params.permissions and control is enabled (!(locked)).",
+      "trigger": "User clicks Deny <Button> via onClick in SourceNativeQuestion (src/client/remote-native-question.tsx:98).",
+      "postcondition": "Submits empty grant { permissions: {}, scope: 'turn' } via session.operate and updates receipt status.",
+      "negativeInvariant": "When (locked) is true, Deny <Button> is disabled and clicking produces no session.operate call; never grants requested permissions on deny.",
+      "adversarialScenarios": [
+        "Deny submits permissions: {} rather than request.params.permissions.",
+        "Network failure during Deny records indeterminate receipt with original empty-permissions operation for safe recovery."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "pendingRequests matches request signature and session.operate resolves with status='accepted' or recovers via Check original answer",
+        "roundTripSequence": {
+          "healthy": "Deny button is enabled and sends { permissions: {}, scope: 'turn' }.",
+          "transientFault": "session.operate returns status='rejected' (unlocking Deny) or throws transport error (recording indeterminate receipt with original empty-permissions operation).",
+          "recovered": "Once transport/backend recovers, retrying Deny (after rejection) or clicking Check original answer (after transport throw) settles accepted without ever escalating permissions."
+        },
+        "recoverabilityInvariant": "Transient rejection or transport errors on Deny never leave controls permanently wedged and never alter the empty-permissions deny payload.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-question.tsx::SourceNativeQuestion::Button::onClick@3": {
+      "guard": "A prior submission settled as indeterminate (receipt?.status === 'indeterminate' && original.current) and control is enabled (!(disabled || busy)).",
+      "trigger": "User clicks Check original answer <Button> via onClick in SourceNativeQuestion (src/client/remote-native-question.tsx:101).",
+      "postcondition": "Re-dispatches the exact stored original SourceOperation (same operationId and cloned response) with recovering=true to reconcile receipt status.",
+      "negativeInvariant": "When (disabled || busy) is true or receipt is not indeterminate, the recovery <Button> is disabled or absent and never generates a new operationId or altered payload.",
+      "adversarialScenarios": [
+        "Recovery check after transport rejection reuses exact original operationId and transitions to accepted."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "session.operate reconciles the stored original.current SourceOperation when transport recovers",
+        "roundTripSequence": {
+          "healthy": "Indeterminate receipt exposes enabled Check original answer button bound to original.current.",
+          "transientFault": "Clicking Check original answer while transport is still down throws again -> busy resets to false in finally, receipt remains indeterminate, and Check original answer stays enabled.",
+          "recovered": "Transport recovers -> clicking Check original answer reuses the exact same operationId and settles accepted (or rejected, unlocking the form)."
+        },
+        "recoverabilityInvariant": "Repeated transient failures during recovery checks never clear flight=false incorrectly, never lose original.current, and never mint a new operationId.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/share-picker.tsx::SharePayloadPreview::Button::onClick@0": {
+      "guard": "Shared record contains one or more files and user inspects original files inside SharePayloadPreview.",
+      "trigger": "User clicks Save original file <Button> via onClick in SharePayloadPreview (src/client/share-picker.tsx:48).",
+      "postcondition": "Creates an object URL from file.blob, triggers anchor download with file.name, and schedules URL revocation.",
+      "negativeInvariant": "When record.files is empty, no Save original file <Button> is rendered and URL.createObjectURL is never called.",
+      "adversarialScenarios": [
+        "Broken image blob triggers img onError fallback badge while Save original file still exports the raw blob."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Save original file synchronously calls URL.createObjectURL on the already-in-memory record.files Blob and triggers anchor.click() with zero async RPC, store subscription, or busy/error latch."
+      }
+    },
+    "web:src/client/share-picker.tsx::ShareTargetPicker::Button::onClick@0": {
+      "guard": "Initial snapshot is still null (discovery.phase === 'pending'), at least one host is already ready (hasLoadedHost === true), and control is enabled (!(busy)).",
+      "trigger": "User clicks Use loaded conversations <Button> via onClick in ShareTargetPicker (src/client/share-picker.tsx:83).",
+      "postcondition": "Captures an immediate SharePickerSnapshot from currently loaded catalog/machines and reveals available destinations without waiting for slow hosts.",
+      "negativeInvariant": "When (busy) is true or no host is ready (!hasLoadedHost), the <Button> is disabled or omitted and clicking does not capture a snapshot.",
+      "adversarialScenarios": [
+        "One host pending and one host ready exposes Use loaded conversations; clicking populates destinations immediately.",
+        "With busy=true, Use loaded conversations is disabled."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "catalogDiscovery.hosts has at least one host with phase='ready' (hasLoadedHost=true) and busy=false",
+        "roundTripSequence": {
+          "healthy": "With one host ready during pending discovery and busy=false, Use loaded conversations is rendered and enabled.",
+          "transientFault": "All hosts transition transiently to pending/unavailable (hasLoadedHost=false) or busy=true -> button hides or disables and prevents snapshot capture.",
+          "recovered": "A host transitions back to phase='ready' and busy=false -> button reappears enabled and clicking captures the live SharePickerSnapshot."
+        },
+        "recoverabilityInvariant": "Transient host unavailability or busy state during pending discovery never permanently blocks capturing a snapshot once any host becomes ready.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/share-picker.tsx::ShareTargetPicker::Button::onClick@1": {
+      "guard": "A snapshot has been captured (results !== null) and control is enabled (!(busy || !hasLoadedHost)).",
+      "trigger": "User clicks Refresh conversation snapshot <Button> via onClick in ShareTargetPicker (src/client/share-picker.tsx:90).",
+      "postcondition": "Re-captures SharePickerSnapshot from live controller catalog and machines so newly discovered or reconnected sessions appear.",
+      "negativeInvariant": "When (busy || !hasLoadedHost) is true, Refresh <Button> is disabled and clicking does not overwrite the snapshot.",
+      "adversarialScenarios": [
+        "All hosts unavailable disables Refresh conversation snapshot."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "At least one host in catalogDiscovery.hosts has phase='ready' (hasLoadedHost=true) and busy=false",
+        "roundTripSequence": {
+          "healthy": "With snapshot loaded and host ready, Refresh conversation snapshot is enabled and updates destinations.",
+          "transientFault": "All hosts transiently become unavailable (hasLoadedHost=false) -> Refresh button disables and displays unavailable host status.",
+          "recovered": "Host reconnects to phase='ready' with updated catalog -> Refresh button re-enables and clicking captures the newly discovered conversations."
+        },
+        "recoverabilityInvariant": "A transient all-hosts-unavailable outage never leaves Refresh conversation snapshot stuck disabled once any host returns to phase='ready'.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/share-picker.tsx::ShareTargetPicker::Button::onClick@2": {
+      "guard": "Candidate appears in filtered results and control is enabled (!(busy || status !== 'ready')).",
+      "trigger": "User clicks a destination candidate <Button> via onClick in ShareTargetPicker (src/client/share-picker.tsx:96).",
+      "postcondition": "Invokes onSelect(candidate) with the immutable SharePickerCandidate destination.",
+      "negativeInvariant": "When (busy || status !== 'ready') is true (candidate is offline, missing, pending, or ambiguous, or picker is busy), the candidate <Button> is disabled, displays its status label, and clicking never calls onSelect.",
+      "adversarialScenarios": [
+        "Offline or missing candidate renders status explanation, is disabled, and blocks onSelect.",
+        "busy=true disables even ready candidates."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "resolveShareCandidates(results.candidates, current.catalog) resolves candidate status==='ready' and busy===false",
+        "roundTripSequence": {
+          "healthy": "Candidate host is online in live catalog -> button is enabled and clicking invokes onSelect(candidate).",
+          "transientFault": "Candidate host transiently disconnects (hostOnline=false -> status='offline') or disappears from catalog -> button disables and displays status explanation.",
+          "recovered": "Candidate host reconnects in live catalog (hostOnline=true -> status='ready') -> button re-enables automatically via useSyncExternalStore and clicking calls onSelect."
+        },
+        "recoverabilityInvariant": "Transient host offline or missing-row transitions recompute candidate availability reactively without requiring component remount to re-enable selection.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/share-picker.tsx::ShareTargetPicker::Button::onClick@3": {
+      "guard": "Snapshot is displayed in non-searching mode (!results.searching) and control is enabled (!(busy)).",
+      "trigger": "User clicks Browse all conversations <Button> via onClick in ShareTargetPicker (src/client/share-picker.tsx:103).",
+      "postcondition": "Sets search query to '*' and expands search controls to list inactive and hidden conversations.",
+      "negativeInvariant": "When (busy) is true or already searching, Browse all <Button> is disabled or omitted and clicking does not alter query.",
+      "adversarialScenarios": [
+        "Snapshot with zero active sessions prompts user and Browse all reveals inactive sessions."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Browse all conversations synchronously mutates local React search state (setQuery('*') and setExpanded(true)) over the already-captured snapshot without async RPC, persistence, or fault latches."
+      }
+    },
+    "web:src/client/share-receiver.tsx::Receiver::button::onClick@0": {
+      "guard": "Incoming share record targets this pane/session, has an id, is not dismissed, and phase is active ('waiting' | 'inserting' | 'inserted' | 'unknown').",
+      "trigger": "User clicks Review share <button> via onClick in Receiver (src/client/share-receiver.tsx:81).",
+      "postcondition": "Calls inbox.show() to open the incoming share review dialog without discarding or re-inserting content.",
+      "negativeInvariant": "When target does not match this pane/session, sourceRoute throws on invalid sessionId, phase is 'idle'/'pick', or notice is dismissed, the status bar is not rendered and inbox.show cannot be triggered from it.",
+      "adversarialScenarios": [
+        "Malformed sessionId causing sourceRoute to throw renders null without crashing.",
+        "Auto-dismiss triggers when phase === 'inserted' and draft + attachments become empty."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "WorkspaceShareInbox has an active share record matching this pane target and receiver readiness recovers for insertion or manual review",
+        "roundTripSequence": {
+          "healthy": "When incoming share is inserted into the active pane, Review share button is mounted and calls inbox.show().",
+          "transientFault": "Composer transiently becomes unready or insertion throws (phase='waiting' or 'unknown') -> Receiver keeps status bar mounted with Review share so user can reopen the inbox dialog.",
+          "recovered": "Composer readiness recovers (blocks clear / pane focused) -> inbox wakes and completes insertion to phase='inserted' while Review share continues opening inbox.show() cleanly."
+        },
+        "recoverabilityInvariant": "Transient composer unreadiness or failed share insertion never auto-dismisses the Receiver banner or breaks Review share recovery access.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/share-receiver.tsx::Receiver::button::onClick@1": {
+      "guard": "Incoming share status bar is visible for a matching non-dismissed share record.",
+      "trigger": "User clicks Dismiss notice <button> via onClick in Receiver (src/client/share-receiver.tsx:82).",
+      "postcondition": "Records dismissed=id in local component state and unmounts the status banner while preserving the draft and underlying share record.",
+      "negativeInvariant": "Dismissing the notice never mutates the composer draft, never calls inbox.discard, and does not suppress a future share with a different id.",
+      "adversarialScenarios": [
+        "Clicking Dismiss hides banner without altering composer draft or calling inbox.show."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Dismiss notice only sets local React state dismissed=id to hide the current banner without invoking inbox.discard, mutating composer drafts, or touching network/storage."
+      }
+    },
+    "web:src/client/source-create-dialog.tsx::HostAgentForm::CreationChoice::onChange@0": {
+      "guard": "HostAgentForm is rendered for a connected host and control is enabled (!(busy || (!catalog.catalog && catalog.loading))).",
+      "trigger": "User selects an Agent option on <CreationChoice> via onChange in HostAgentForm (src/client/source-create-dialog.tsx:72).",
+      "postcondition": "Calls setAgent with the chosen agent id ('dsh' or 'source:<engine>'), switching the rendered creation form without mutating hostId.",
+      "negativeInvariant": "When (busy || (!catalog.catalog && catalog.loading)) is true, Agent <CreationChoice> is disabled and onChange cannot switch agents mid-submission.",
+      "adversarialScenarios": [
+        "Selecting an unavailable engine displays explicit unavailable status with Cancel/Retry rather than silently switching to DSH."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "useCreationCatalog completes loading (catalog.catalog present or !catalog.loading) and busy is false",
+        "roundTripSequence": {
+          "healthy": "Catalog loaded and busy=false -> Agent CreationChoice is enabled and switches between available engines.",
+          "transientFault": "Initial catalog fetch is loading or fails (catalog.error) or session creation sets busy=true -> Agent selector disables while loading/busy or marks engines unavailable.",
+          "recovered": "catalog.refresh() succeeds and busy returns false -> Agent selector re-enables with live online engines and switches cleanly."
+        },
+        "recoverabilityInvariant": "A transient catalog load failure or busy submission never permanently locks the Agent CreationChoice once catalog settles and busy clears.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-create-dialog.tsx::HostAgentForm::Button::onClick@0": {
+      "guard": "Creation catalog loading returned an error (catalog.error is truthy).",
+      "trigger": "User clicks Retry <Button> inside the catalog error banner via onClick in HostAgentForm (src/client/source-create-dialog.tsx:73).",
+      "postcondition": "Invokes catalog.refresh() to re-fetch available source engines for the selected host.",
+      "negativeInvariant": "When catalog.error is null, the catalog-error Retry <Button> is not rendered.",
+      "adversarialScenarios": [
+        "Catalog RPC failure renders alert and Retry button that recovers on next catalog response."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "host.sourceCreation.api.catalog(signal) resolves ok=true with available sources",
+        "roundTripSequence": {
+          "healthy": "When api.catalog resolves cleanly, catalog.error is null and the creation form mounts directly.",
+          "transientFault": "api.catalog transiently fails on initial load -> catalog.error populates, role='alert' and Retry button mount.",
+          "recovered": "api.catalog recovers -> clicking Retry invokes catalog.refresh(), clears catalog.error, hides alert, and mounts the agent creation form."
+        },
+        "recoverabilityInvariant": "Transient api.catalog errors never latch catalog.error permanently; clicking Retry clears error and reloads sources cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-create-dialog.tsx::HostAgentForm::Button::onClick@1": {
+      "guard": "Catalog is settled without error (!catalog.loading && !catalog.error) and selected Agent is unavailable on this host (or no Agent is available).",
+      "trigger": "User clicks Cancel <Button> via onClick in HostAgentForm (src/client/source-create-dialog.tsx:82).",
+      "postcondition": "Calls controller.closeNewSession() to dismiss the creation dialog cleanly.",
+      "negativeInvariant": "When an available Agent form is mounted or catalog is still loading, this empty-state Cancel <Button> is absent; clicking Cancel never creates a session.",
+      "adversarialScenarios": [
+        "Host with zero online creatable engines and no DSH create capability shows empty state; Cancel closes dialog without side effects."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Empty-state Cancel directly invokes synchronous controller.closeNewSession to dismiss the dialog without issuing any RPC, persistence write, or retaining transient fault state."
+      }
+    },
+    "web:src/client/source-create-dialog.tsx::HostAgentForm::Button::onClick@2": {
+      "guard": "HostAgentForm is showing the no-available-agent empty state (!catalog.loading && !catalog.error).",
+      "trigger": "User clicks Retry <Button> via onClick in HostAgentForm (src/client/source-create-dialog.tsx:83).",
+      "postcondition": "Calls catalog.refresh() when host.sourceCreation exists, otherwise calls controller.refresh() to rediscover host capabilities.",
+      "negativeInvariant": "When host lacks sourceCreation, Retry delegates to controller.refresh() and never throws accessing undefined sourceCreation.",
+      "adversarialScenarios": [
+        "Host without sourceCreation invokes controller.refresh() cleanly on Retry.",
+        "Host with sourceCreation invokes catalog.refresh() on Retry."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "host.sourceCreation.api.catalog or controller.refresh discovers an online creatable engine or DSH workspace capability",
+        "roundTripSequence": {
+          "healthy": "Host exposes an online creatable source engine -> HostCreation form renders immediately.",
+          "transientFault": "Host catalog transiently reports all engines offline (online=false) -> empty-state notice and Retry button render.",
+          "recovered": "Engine comes back online -> clicking Retry runs catalog.refresh() (or controller.refresh()), recomputes available engines, and replaces empty state with the active creation form."
+        },
+        "recoverabilityInvariant": "An empty or all-offline source catalog snapshot never permanently traps HostAgentForm in the empty state once Retry refreshes live availability.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-create-dialog.tsx::SourceCreateDialog::CreationChoice::onChange@0": {
+      "guard": "SourceCreateDialog is mounted and control is enabled (!(busy)).",
+      "trigger": "User selects a Machine on <CreationChoice> via onChange in SourceCreateDialog (src/client/source-create-dialog.tsx:99).",
+      "postcondition": "Updates hostId via setHostId while preserving explicit agent selection; renders disconnected message if chosen host disappears.",
+      "negativeInvariant": "When (busy) is true, Machine <CreationChoice> is disabled and prevents switching hosts while session creation is pending.",
+      "adversarialScenarios": [
+        "Switching to a host that disconnects renders explicit disconnection status without crashing."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "controller.host(hostId) resolves a connected WorkspaceHost and busy is false",
+        "roundTripSequence": {
+          "healthy": "Machine selector is enabled and renders HostAgentForm for the selected connected host.",
+          "transientFault": "Selected host transiently disconnects (controller.host(hostId) returns undefined) -> dialog shows disconnected status while Machine selector stays usable.",
+          "recovered": "Host reconnects and controller notifies subscribers (or user switches to another connected machine) -> HostAgentForm remounts cleanly without stale state."
+        },
+        "recoverabilityInvariant": "Transient host disconnection never permanently traps SourceCreateDialog in the disconnected status once controller publishes the reconnected host or another machine is selected.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-directory-picker.tsx::SourceDirectoryPicker::Input::onKeyDown@0": {
+      "guard": "Working directory <Input> is enabled (!(disabled)) and user presses Enter outside IME composition.",
+      "trigger": "User presses Enter on <Input> via onKeyDown in SourceDirectoryPicker (src/client/source-directory-picker.tsx:41).",
+      "postcondition": "Prevents parent form submission; if value is trimmed non-empty absolute path scans that folder via browse, otherwise opens browser panel with an explicit validation alert.",
+      "negativeInvariant": "When (disabled) is true, key is not Enter, or isComposing is true, onKeyDown does not call scan; empty input yields 'Enter a folder path.' and relative path yields 'Enter an absolute folder path.' without calling browse.",
+      "adversarialScenarios": [
+        "Enter on empty path shows alert and performs zero browse RPCs.",
+        "Enter on relative path 'src/client' shows absolute-path alert and performs zero browse RPCs."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "browse(source, trimmedPath, signal) resolves a matching SourceDirectoryListing without timeout or source mismatch",
+        "roundTripSequence": {
+          "healthy": "Pressing Enter on a valid absolute path scans via browse and opens the populated directory listing.",
+          "transientFault": "browse rejects transiently (network error, timeout, or wrong-source identity) -> alert appears, busy resets to false, and Select this folder disables.",
+          "recovered": "browse recovers -> pressing Enter again clears error, loads the folder listing, and re-enables Select this folder."
+        },
+        "recoverabilityInvariant": "Transient browse rejections on Enter never wedge busy=true or prevent subsequent Enter scans from clearing error and loading the directory.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-directory-picker.tsx::SourceDirectoryPicker::Input::onChange@0": {
+      "guard": "Working directory <Input> is enabled (!(disabled)).",
+      "trigger": "User edits path text in <Input> via onChange in SourceDirectoryPicker (src/client/source-directory-picker.tsx:46).",
+      "postcondition": "Aborts any in-flight scan, closes the folder browser popup, clears transient error, and calls onChange(event.currentTarget.value).",
+      "negativeInvariant": "When (disabled) is true, <Input> is disabled and onChange cannot mutate the path or cancel active flows.",
+      "adversarialScenarios": [
+        "Editing path while a slow browse RPC is pending aborts its AbortSignal immediately."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Working directory Input onChange synchronously calls local cancel() (aborting pending controller, resetting open/busy/error) and forwards event.currentTarget.value to parent onChange without starting any async operation."
+      }
+    },
+    "web:src/client/source-directory-picker.tsx::SourceDirectoryPicker::Button::onClick@0": {
+      "guard": "Choose folder <Button> is enabled (!(disabled)).",
+      "trigger": "User clicks Choose folder <Button> via onClick in SourceDirectoryPicker (src/client/source-directory-picker.tsx:47).",
+      "postcondition": "Opens the directory browser section and scans value (or default home root when value is empty).",
+      "negativeInvariant": "When (disabled) is true, Choose folder <Button> is disabled and clicking does not open the browser or invoke browse; missing browse prop surfaces unavailable alert.",
+      "adversarialScenarios": [
+        "Clicking Choose folder when browse prop is omitted shows explicit unavailable alert."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "browse prop is provided and resolves a matching SourceDirectoryListing for value or default home root",
+        "roundTripSequence": {
+          "healthy": "Clicking Choose folder invokes browse and opens the folder listing with roots and breadcrumbs.",
+          "transientFault": "browse is transiently unavailable or rejects with transport error -> panel renders role='alert', resets busy=false, and keeps Choose folder enabled.",
+          "recovered": "browse becomes available again -> clicking Choose folder clears error, loads directory listing, and restores folder selection."
+        },
+        "recoverabilityInvariant": "A transient browse outage when opening the picker never latches error or busy permanently once browse recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-directory-picker.tsx::SourceDirectoryPicker::Button::onClick@1": {
+      "guard": "Directory browser is open and Home <Button> is enabled (!(disabled || busy)).",
+      "trigger": "User clicks Home <Button> via onClick in SourceDirectoryPicker (src/client/source-directory-picker.tsx:50).",
+      "postcondition": "Scans the source's default home directory by calling scan(undefined).",
+      "negativeInvariant": "When (disabled || busy) is true, Home <Button> is disabled and clicking initiates no scan.",
+      "adversarialScenarios": [
+        "Concurrent scan keeps Home disabled while busy."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "browse(source, undefined, signal) succeeds and busy clears to false",
+        "roundTripSequence": {
+          "healthy": "Clicking Home loads the source default home directory and updates listing/breadcrumbs.",
+          "transientFault": "browse(source, undefined) rejects transiently -> Home button disables while in flight, surfaces alert on failure, and re-enables once busy clears.",
+          "recovered": "browse recovers -> clicking Home clears the prior error alert and loads the home listing cleanly."
+        },
+        "recoverabilityInvariant": "A failed home-root scan always releases busy in finally so Home immediately recovers on the next click.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-directory-picker.tsx::SourceDirectoryPicker::Button::onClick@2": {
+      "guard": "Directory browser is open with page.roots entries and control is enabled (!(disabled || busy)).",
+      "trigger": "User clicks a root shortcut <Button> via onClick in SourceDirectoryPicker (src/client/source-directory-picker.tsx:51).",
+      "postcondition": "Scans root.path via browse and updates listing and breadcrumbs.",
+      "negativeInvariant": "When (disabled || busy) is true, root <Button> is disabled and clicking causes no browse call.",
+      "adversarialScenarios": [
+        "Root listing returning wrong source identity rejects with 'Wrong source directory result'."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "browse(source, root.path, signal) resolves a listing whose source identity matches source",
+        "roundTripSequence": {
+          "healthy": "Clicking a root shortcut loads root.path and updates listing.",
+          "transientFault": "browse transiently returns wrong source identity or network failure -> alert displays, previous roots remain intact, and busy resets to false.",
+          "recovered": "browse returns matching source listing -> clicking the root shortcut clears alert and loads root.path."
+        },
+        "recoverabilityInvariant": "A wrong-source or network failure on a root shortcut never discards page.roots or leaves root buttons stuck disabled.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-directory-picker.tsx::SourceDirectoryPicker::Button::onClick@3": {
+      "guard": "Directory browser is open with an error state and Retry <Button> is enabled (!(disabled || busy)).",
+      "trigger": "User clicks Retry <Button> via onClick in SourceDirectoryPicker (src/client/source-directory-picker.tsx:54).",
+      "postcondition": "Re-invokes scan(retryPath.current) for the exact path that previously failed.",
+      "negativeInvariant": "When (disabled || busy) is true or error is null, Retry <Button> is disabled or hidden and triggers no RPC.",
+      "adversarialScenarios": [
+        "ENOENT error maps to 'Folder does not exist.' and Retry re-requests the exact failed path."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "browse(source, retryPath.current, signal) resolves after a transient scan failure",
+        "roundTripSequence": {
+          "healthy": "Directory browser displays loaded listing with no Retry button.",
+          "transientFault": "Scanning a path fails with ENOENT or timeout -> error alert and Retry button mount while retryPath.current preserves the exact failed path.",
+          "recovered": "Underlying browse succeeds for retryPath.current -> clicking Retry clears error, hides Retry, loads the target listing, and re-enables Select this folder."
+        },
+        "recoverabilityInvariant": "Retry always replays retryPath.current and clears error/busy cleanly once browse recovers, including after multiple consecutive failures.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-directory-picker.tsx::SourceDirectoryPicker::Button::onClick@4": {
+      "guard": "Directory browser has a listing with at least two breadcrumbs (listing.crumbs.length > 1) and control is enabled (!(disabled || busy)).",
+      "trigger": "User clicks Parent folder <Button> via onClick in SourceDirectoryPicker (src/client/source-directory-picker.tsx:57).",
+      "postcondition": "Scans listing.crumbs.at(-2)!.path to navigate up one directory level.",
+      "negativeInvariant": "When (disabled || busy) is true or listing is at root (crumbs.length <= 1), Parent folder <Button> is disabled or not rendered.",
+      "adversarialScenarios": [
+        "At filesystem root with single crumb, Parent folder button is omitted."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "browse(source, listing.crumbs.at(-2).path, signal) resolves and busy clears",
+        "roundTripSequence": {
+          "healthy": "Clicking Parent folder navigates up one directory level and updates breadcrumbs.",
+          "transientFault": "browse transiently rejects for parent path -> alert shows, current listing breadcrumbs remain intact, and busy returns to false.",
+          "recovered": "browse recovers -> clicking Parent folder again clears error and ascends to the parent directory cleanly."
+        },
+        "recoverabilityInvariant": "Transient parent-folder scan failures preserve existing breadcrumbs and release busy so ascending succeeds immediately on retry.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-directory-picker.tsx::SourceDirectoryPicker::Button::onClick@5": {
+      "guard": "Directory browser displays breadcrumbs and target crumb is an ancestor enabled (!(disabled || busy || crumb.path === listing.path)).",
+      "trigger": "User clicks an ancestor breadcrumb <Button> via onClick in SourceDirectoryPicker (src/client/source-directory-picker.tsx:58).",
+      "postcondition": "Calls scan(crumb.path) to jump directly to the clicked ancestor folder.",
+      "negativeInvariant": "When (disabled || busy || crumb.path === listing.path) is true (including the active current folder crumb), the breadcrumb <Button> is disabled and clicking performs no browse RPC.",
+      "adversarialScenarios": [
+        "Clicking the current-directory breadcrumb is blocked by disabled attribute.",
+        "Clicking a grandparent breadcrumb skips intermediate parent and fetches grandparent directly."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "browse(source, crumb.path, signal) resolves a matching listing and busy returns false",
+        "roundTripSequence": {
+          "healthy": "Clicking an ancestor breadcrumb jumps straight to crumb.path and updates current crumb.",
+          "transientFault": "browse transiently rejects for ancestor crumb.path -> alert renders, existing breadcrumbs stay mounted, and busy resets to false.",
+          "recovered": "browse recovers -> clicking the same ancestor breadcrumb clears error and loads crumb.path."
+        },
+        "recoverabilityInvariant": "Failed ancestor breadcrumb scans keep all ancestor buttons intact and re-enabled once busy clears.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-directory-picker.tsx::SourceDirectoryPicker::Button::onClick@6": {
+      "guard": "Directory browser lists subfolder entries and entry <Button> is enabled (!(disabled || busy)).",
+      "trigger": "User clicks a subfolder entry <Button> via onClick in SourceDirectoryPicker (src/client/source-directory-picker.tsx:60).",
+      "postcondition": "Calls scan(entry.path) to descend into the chosen subfolder.",
+      "negativeInvariant": "When (disabled || busy) is true, subfolder <Button> is disabled and clicking issues no browse call.",
+      "adversarialScenarios": [
+        "Hidden subfolder entries remain excluded until Show hidden folders is checked."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "browse(source, entry.path, signal) resolves the subfolder listing and busy clears",
+        "roundTripSequence": {
+          "healthy": "Clicking a subfolder entry descends into entry.path and refreshes entries and breadcrumbs.",
+          "transientFault": "browse transiently fails for entry.path -> alert appears, current folder entries stay visible, and busy resets to false.",
+          "recovered": "browse recovers -> clicking the subfolder entry clears error and opens entry.path cleanly."
+        },
+        "recoverabilityInvariant": "Transient subfolder scan failures never erase the parent folder's entry list or permanently disable subfolder buttons.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-directory-picker.tsx::SourceDirectoryPicker::Checkbox::onChange@0": {
+      "guard": "Directory browser is open with a loaded listing.",
+      "trigger": "User toggles Show hidden folders <Checkbox> via onChange in SourceDirectoryPicker (src/client/source-directory-picker.tsx:63).",
+      "postcondition": "Updates hidden boolean state to reveal or hide dot/hidden subfolder entries without issuing a new browse RPC.",
+      "negativeInvariant": "Toggling hidden visibility never mutates the selected working directory value or fires extraneous browse requests.",
+      "adversarialScenarios": [
+        "Enabling Show hidden folders reveals .git/.config entries immediately from cached listing."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Show hidden folders Checkbox only flips local React boolean state hidden via setHidden to filter already-fetched listing.entries in memory with zero RPC or storage dependencies."
+      }
+    },
+    "web:src/client/source-directory-picker.tsx::SourceDirectoryPicker::Button::onClick@7": {
+      "guard": "Directory browser section is open.",
+      "trigger": "User clicks Cancel selection <Button> via onClick in SourceDirectoryPicker (src/client/source-directory-picker.tsx:65).",
+      "postcondition": "Aborts any in-flight scan, closes the browser panel, clears busy/error state, and leaves value unchanged.",
+      "negativeInvariant": "Clicking Cancel selection never invokes onChange and cleanly aborts pending browse AbortSignal.",
+      "adversarialScenarios": [
+        "Cancelling while browse is pending aborts signal and closes browser without changing input value."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Cancel selection synchronously invokes local cancel() to abort pending.current, set open=false/busy=false/error=null, and close the browser popup without touching network or parent value."
+      }
+    },
+    "web:src/client/source-directory-picker.tsx::SourceDirectoryPicker::Button::onClick@8": {
+      "guard": "Directory browser has a valid listing with no error and control is enabled (!(disabled || busy || error !== null || !listing)).",
+      "trigger": "User clicks Select this folder <Button> via onClick in SourceDirectoryPicker (src/client/source-directory-picker.tsx:66).",
+      "postcondition": "Commits listing.path via onChange(listing.path) and closes the directory browser.",
+      "negativeInvariant": "When (disabled || busy || error !== null || !listing) is true (e.g. after a wrong-source or ENOENT error), Select this folder <Button> is disabled and clicking does not emit a stale or unverified path.",
+      "adversarialScenarios": [
+        "After a failed scan, Select this folder becomes disabled even if an earlier listing existed."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "error === null && !busy && !disabled && listing !== null after browse completes cleanly",
+        "roundTripSequence": {
+          "healthy": "After a clean scan, Select this folder is enabled and commits listing.path via onChange.",
+          "transientFault": "A subsequent scan fails transiently (wrong source or ENOENT) -> error !== null disables Select this folder even while stale listing remains visible.",
+          "recovered": "Retry or re-scan succeeds -> error clears to null, Select this folder re-enables, and clicking commits the verified listing.path and closes browser."
+        },
+        "recoverabilityInvariant": "Transient scan errors safely block Select this folder while error is active and automatically re-enable it as soon as a verified scan clears error.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-export.tsx::WorkspaceSourceExportPanel::button::onClick@0": {
+      "guard": "Export target is currently unavailable (offline host, missing row, invalid route, or missing sourceExporter) and control is enabled (!(refreshing)).",
+      "trigger": "User clicks Refresh conversations <button> via onClick in WorkspaceSourceExportPanel (src/client/source-export.tsx:28).",
+      "postcondition": "Sets refreshing=true, clears prior refresh error, invokes controller.refresh(), and restores refreshing=false when settled.",
+      "negativeInvariant": "When (refreshing) is true, Refresh <button> is disabled and prevents concurrent refreshes; if controller.refresh() rejects, surfaces role=\"alert\" error without borrowing another Host's exporter.",
+      "adversarialScenarios": [
+        "controller.refresh() rejecting shows role=\"alert\" and re-enables Refresh for subsequent retry."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "controller.refresh() resolves and host reconnects with matching catalog row and host.sourceExporter",
+        "roundTripSequence": {
+          "healthy": "When host is online with row and sourceExporter, WorkspaceSourceExportPanel mounts SourceExportPanel directly.",
+          "transientFault": "Host goes offline and clicking Refresh conversations encounters a controller.refresh() rejection -> error alert renders and refreshing resets to false in finally.",
+          "recovered": "Host reconnects and controller.refresh() succeeds -> clicking Refresh conversations clears error and transitions directly into the active SourceExportPanel."
+        },
+        "recoverabilityInvariant": "A rejected controller.refresh() never latches refreshing=true or blocks WorkspaceSourceExportPanel from mounting SourceExportPanel once the host reconnects.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-export.tsx::SourceExportPanel::select::onChange@0": {
+      "guard": "SourceExportPanel is mounted and not busy (!(busy)).",
+      "trigger": "User changes export format on <select> via onChange in SourceExportPanel (src/client/source-export.tsx:69).",
+      "postcondition": "Calls controller.setFormat('json' | 'markdown'), revokes any previous prepared export URL, clears stale warning/error state, and updates direct-stream link query format.",
+      "negativeInvariant": "When (busy) is true (export preparing or downloading), format <select> is disabled and cannot mutate format mid-export.",
+      "adversarialScenarios": [
+        "Switching from json to markdown clears a prior export error alert and updates format for next export.",
+        "Format select is disabled while export promise is in flight."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "busy is false (no export preparation or blob download in flight) so controller.setFormat can switch format and clear stale errors",
+        "roundTripSequence": {
+          "healthy": "With busy=false, switching format updates state.format and clears prior result/error.",
+          "transientFault": "An in-flight export disables <select> (busy=true) and then rejects with API error -> busy returns to false and error alert displays.",
+          "recovered": "Format <select> re-enables immediately; changing format clears the stale error alert and prepares a clean export in the new format."
+        },
+        "recoverabilityInvariant": "Transient export rejections always release busy so the format selector re-enables and clears stale error/warning state cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-export.tsx::SourceExportPanel::button::onClick@0": {
+      "guard": "Initial export returned a soft-limit warning (state.result?.type === 'warning') and control is enabled (!(busy)).",
+      "trigger": "User clicks Export all events <button> via onClick in SourceExportPanel (src/client/source-export.tsx:80).",
+      "postcondition": "Calls prepare(true) passing force: true to api.sourceExport, completing export and triggering download (in download mode) or rendering Download link (in prepare mode).",
+      "negativeInvariant": "When (busy) is true or no warning is active, Export all events <button> is disabled or not rendered; if forced export fails, renders role=\"alert\" and does not trigger browser download.",
+      "adversarialScenarios": [
+        "Large conversation warning requires explicit Export all events confirmation before force: true is sent.",
+        "Forced export failure displays alert and leaves retry available."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "api.sourceExport({ source, format, force: true }) and downloadPreparedSourceExport resolve without error",
+        "roundTripSequence": {
+          "healthy": "After soft-limit warning, clicking Export all events sends force: true and completes download.",
+          "transientFault": "Forced api.sourceExport transiently rejects -> error alert appears, state.result preserves warning, download.current/busy reset to false, and zero anchor downloads occur.",
+          "recovered": "api.sourceExport recovers -> clicking Export all events retries force: true, clears error, triggers download, and fires onDownloaded."
+        },
+        "recoverabilityInvariant": "A transient failure on forced export preserves the warning confirmation state and resets busy/download locks so retry succeeds cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-export.tsx::SourceExportPanel::button::onClick@1": {
+      "guard": "No warning banner is active and control is enabled (!(busy)).",
+      "trigger": "User clicks Download conversation / Prepare download <button> via onClick in SourceExportPanel (src/client/source-export.tsx:81).",
+      "postcondition": "Calls prepare(false), persists chosen format preference, runs api.sourceExport, and downloads the blob or displays a ready link (or warning prompt if soft limits exceeded).",
+      "negativeInvariant": "When (busy) is true, <button> is disabled and ignores duplicate clicks; API error or empty/failed download sets role=\"alert\" without leaving busy stuck true.",
+      "adversarialScenarios": [
+        "Export API rejection surfaces role=\"alert\" and unlocks controls.",
+        "Empty conversation (0-byte/empty events) exports cleanly without crashing.",
+        "Preference storage setItem failure surfaces persistenceError alert while still completing export."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "api.sourceExport({ source, format }) resolves ready blob (and optional preferences.setItem persists format)",
+        "roundTripSequence": {
+          "healthy": "Clicking Download conversation calls api.sourceExport, creates Blob URL, and triggers anchor download.",
+          "transientFault": "api.sourceExport rejects (and/or preferences.setItem throws) -> role='alert' displays, busy and download.current reset cleanly, and no download triggers.",
+          "recovered": "Backend and storage recover -> clicking Download conversation clears error/persistenceError and completes Blob download."
+        },
+        "recoverabilityInvariant": "Transient export API or preference storage failures never leave SourceExportController stuck busy or permanently poisoned.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-markdown.tsx::SourceMarkdown::Button::onClick@0": {
+      "guard": "At least one workspace image referenced in Markdown failed to load (images.failures.size > 0).",
+      "trigger": "User clicks Reload images <Button> via onClick in SourceMarkdown (src/client/source-markdown.tsx:119).",
+      "postcondition": "Clears images.failures map and increments retry counter so the image-loading effect re-requests failed workspace images via context.services.documents.open.",
+      "negativeInvariant": "When images.failures is empty, Reload images <Button> is not rendered; reloading never permits non-image/SVG MIME types or dangerous link schemes (javascript:, data:, vbscript:) to bypass path validation.",
+      "adversarialScenarios": [
+        "Transient image load failure renders alert + Reload images; clicking Reload images re-fetches and displays the recovered blob image.",
+        "Dangerous links (javascript:alert(1), data:text/html) and invalid percent-encoding are rejected by sourceDocumentPath and never call openFile.",
+        "Relative path links resolve against documentPath and are rejected when documentPath is absent."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "context.services.documents.open and readWorkspaceArtifactBytes return valid raster image MIME and bytes",
+        "roundTripSequence": {
+          "healthy": "Workspace image opens and reads bytes cleanly, rendering <img src='blob:...'> with no Reload images alert.",
+          "transientFault": "documents.open transiently throws or returns invalid MIME -> path is recorded in images.failures, role='alert' and Reload images button render.",
+          "recovered": "documents.open recovers -> clicking Reload images clears images.failures, increments retry, re-fetches image bytes, renders <img src='blob:...'>, and removes the alert."
+        },
+        "recoverabilityInvariant": "Failed image entries are cleared from images.failures and loading set on retry so Reload images always re-fetches cleanly even after repeated transient failures.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-native-navigation.tsx::Entry::Button::onClick@0": {
+      "guard": "Pane is visible, sessionId is a valid source session, and metadata.codex is truthy.",
+      "trigger": "User clicks Search this conversation <Button> via onClick in Entry (src/client/source-native-navigation.tsx:135).",
+      "postcondition": "Acquires account-scoped navigation Owner, sets search scope to 'conversation', opens SOURCE_NATIVE_NAVIGATION_KIND tab in mode='search', and closes the More popup.",
+      "negativeInvariant": "When pane.hostId !== options.hostId or workspace access is revoked, sets inline role=\"alert\" error and does not open the tab or close the popup.",
+      "adversarialScenarios": [
+        "Cross-host pane mismatch sets alert and blocks opening navigation tab."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.hhpiSessions.captureWorkspaceAccess(sessionId) is current (unaborted) and pane.hostId === options.hostId",
+        "roundTripSequence": {
+          "healthy": "With valid workspace access and matching hostId, clicking Search this conversation opens tab in conversation search scope and closes popup.",
+          "transientFault": "captureWorkspaceAccess transiently throws/aborts or pane.hostId mismatches -> Entry catches error, renders inline role='alert', and neither opens tab nor closes popup.",
+          "recovered": "Workspace access/host alignment recovers -> clicking Search this conversation calls setError(''), acquires a fresh active Owner, opens tab, and calls onClose()."
+        },
+        "recoverabilityInvariant": "Transient workspace-access failure never caches an inactive Owner in retained map or permanently blocks Search this conversation.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-native-navigation.tsx::Entry::Button::onClick@1": {
+      "guard": "Pane is visible, sessionId is a valid source session, and metadata.codex is truthy.",
+      "trigger": "User clicks Search messages <Button> via onClick in Entry (src/client/source-native-navigation.tsx:136).",
+      "postcondition": "Acquires navigation Owner, sets search scope to 'source', opens SOURCE_NATIVE_NAVIGATION_KIND tab in mode='search', and invokes entry.onClose().",
+      "negativeInvariant": "Opening the entry never issues an immediate nativeCall read; access revocation or foreign host fails closed with an alert.",
+      "adversarialScenarios": [
+        "Revoked workspace access prevents opening tab and renders alert."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.hhpiSessions.captureWorkspaceAccess(sessionId) succeeds and pane.hostId === options.hostId",
+        "roundTripSequence": {
+          "healthy": "With active workspace access and matching hostId, clicking Search messages opens source-scoped search tab and invokes onClose.",
+          "transientFault": "Workspace access transiently revokes or pane host mismatches -> Entry shows inline role='alert' and does not call openTab.",
+          "recovered": "Workspace access/host recovers -> clicking Search messages clears inline alert, acquires active Owner, opens tab, and calls onClose."
+        },
+        "recoverabilityInvariant": "A transient access or host check error clears on next click and never retains a disposed Owner.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-native-navigation.tsx::Entry::Button::onClick@2": {
+      "guard": "Pane is visible, sessionId is a valid source session, and metadata.codex is truthy.",
+      "trigger": "User clicks Related tasks <Button> via onClick in Entry (src/client/source-native-navigation.tsx:137).",
+      "postcondition": "Acquires navigation Owner, opens SOURCE_NATIVE_NAVIGATION_KIND tab in mode='tasks', and invokes entry.onClose().",
+      "negativeInvariant": "When threadNavigation is false or pane is hidden, Entry returns null and does not expose Related tasks.",
+      "adversarialScenarios": [
+        "Hidden pane or non-codex session hides all Entry buttons."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ctx.hhpiSessions.captureWorkspaceAccess(sessionId) is active and pane.hostId === options.hostId",
+        "roundTripSequence": {
+          "healthy": "With active access and matching hostId, clicking Related tasks opens SOURCE_NATIVE_NAVIGATION_KIND in mode='tasks' and closes popup.",
+          "transientFault": "Workspace access transiently aborts or hostId mismatches -> Entry catches failure, displays role='alert', and performs no openTab call.",
+          "recovered": "Access/host recovers -> clicking Related tasks clears alert, acquires active Owner, opens tasks tab, and invokes onClose."
+        },
+        "recoverabilityInvariant": "Transient access aborts dispose stale Owners cleanly so Related tasks opens a fresh live Owner once access recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-native-navigation.tsx::ActiveBody::Button::onClick@0": {
+      "guard": "ActiveBody is mounted with an active, account-verified Owner (active === true).",
+      "trigger": "User clicks Message search <Button> via onClick in ActiveBody (src/client/source-native-navigation.tsx:163).",
+      "postcondition": "Sets mode to 'search', updates aria-pressed='true' on Message search, reveals NativeSourceSearchPanel, and hides RemoteNativeHistoryPanel.",
+      "negativeInvariant": "When access is revoked (active === false), ActiveBody unmounts the nav controls and renders the account-changed alert.",
+      "adversarialScenarios": [
+        "Switching back to Message search retains previously entered search query."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Message search tab button synchronously calls setMode('search') to toggle the hidden attribute between already-mounted panels; access revocation terminally unmounts ActiveBody until reopened from Entry."
+      }
+    },
+    "web:src/client/source-native-navigation.tsx::ActiveBody::Button::onClick@1": {
+      "guard": "ActiveBody is mounted with an active, account-verified Owner (active === true).",
+      "trigger": "User clicks Related tasks <Button> via onClick in ActiveBody (src/client/source-native-navigation.tsx:164).",
+      "postcondition": "Sets mode to 'tasks', sets aria-pressed='true' on Related tasks, hides search panel, and activates RemoteNativeHistoryPanel for the thread.",
+      "negativeInvariant": "When access is revoked or navigation record belongs to another account/session, ActiveBody cannot switch to tasks and dispatches zero nativeCall RPCs.",
+      "adversarialScenarios": [
+        "Opening in search mode and toggling to Related tasks updates aria-pressed and loads related thread hierarchy.",
+        "Revoking access while in tasks mode immediately hides panel and displays alert."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Related tasks tab button synchronously calls setMode('tasks') to toggle local panel visibility; it holds no async RPC, busy flag, or retryable error state of its own."
+      }
+    },
+    "web:src/client/source-share-navigation.tsx::ResumeShare::button::onClick@0": {
+      "guard": "Share link resolution failed (state.error !== null && !state.dismissed) and Retry <button> is enabled (!(state.busy)).",
+      "trigger": "User clicks Retry <button> via onClick in ResumeShare (src/client/source-share-navigation.tsx:51).",
+      "postcondition": "Re-runs resumeSourceShare against the retained URL parameters; on success navigates to the target, strips hhpiShare query params via history.replaceState, and clears the alert.",
+      "negativeInvariant": "When (state.busy) is true, Retry <button> is disabled; if identity is aborted or account/origin mismatches, resolution fails closed and retains URL parameters without navigating.",
+      "adversarialScenarios": [
+        "Invalid share record / rejected appShareResolve keeps hhpiShare in URL and allows Retry once service recovers."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "appShareResolve resolves a matching share record and createAppTargetNavigation(controller) opens target without snapshot race",
+        "roundTripSequence": {
+          "healthy": "When appShareResolve and navigation succeed on mount, hhpiShare params are stripped via history.replaceState with no alert.",
+          "transientFault": "appShareResolve transiently rejects (or user changed pages mid-flight) -> hhpiShare params stay in URL, state.busy resets to false, and alert + Retry button mount.",
+          "recovered": "appShareResolve and navigation recover -> clicking Retry re-runs open(), navigates to target, strips hhpiShare query params, and unmounts the alert."
+        },
+        "recoverabilityInvariant": "Transient share-resolve or navigation failures preserve hhpiShare URL params and reset state.busy so Retry completes resolution once services recover.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-share-navigation.tsx::ResumeShare::button::onClick@1": {
+      "guard": "Share link failure alert is visible (state.error !== null && !state.dismissed).",
+      "trigger": "User clicks Dismiss <button> via onClick in ResumeShare (src/client/source-share-navigation.tsx:52).",
+      "postcondition": "Sets state.dismissed=true and unmounts the recovery aside without modifying location.href or triggering navigation.",
+      "negativeInvariant": "Dismissing the share error never calls controller.openSession, never strips URL params, and never triggers an extra appShareResolve request.",
+      "adversarialScenarios": [
+        "Malformed/wrong-account share URL shows alert; clicking Dismiss hides alert while preserving URL and calling zero navigation."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "ResumeShare Dismiss only updates local React state dismissed=true to hide the recovery aside without modifying location.href, calling appShareResolve, or mutating controller state."
+      }
+    },
+    "web:src/client/source-transcript.tsx::ReasoningPages::button::onClick@0": {
+      "guard": "Long reasoning body (> 50,000 chars) is paginated and current page is greater than 0 (!(page === 0)).",
+      "trigger": "User clicks Previous section <button> via onClick in ReasoningPages (src/client/source-transcript.tsx:37).",
+      "postcondition": "Decrements selected page via startTransition, renders the preceding 16,384-char UTF-16-surrogate-safe slice, and updates the page/pages indicator.",
+      "negativeInvariant": "When (page === 0) is true, Previous section <button> is disabled and clicking cannot underflow to a negative page index.",
+      "adversarialScenarios": [
+        "Page 0 disables Previous section; advancing to page 2 and clicking Previous returns to page 1 with surrogate pair intact."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "ReasoningPages Previous section executes synchronous in-memory string slicing via startTransition(() => setSelected(page - 1)) over the already-loaded text prop with no async or storage dependencies."
+      }
+    },
+    "web:src/client/source-transcript.tsx::ReasoningPages::button::onClick@1": {
+      "guard": "Long reasoning body is paginated and current page is below last page (!(page === pages - 1)).",
+      "trigger": "User clicks Next section <button> via onClick in ReasoningPages (src/client/source-transcript.tsx:39).",
+      "postcondition": "Increments selected page via startTransition, renders the next slice without splitting UTF-16 surrogate pairs, and enables Previous section.",
+      "negativeInvariant": "When (page === pages - 1) is true, Next section <button> is disabled and clicking cannot overflow past the final page.",
+      "adversarialScenarios": [
+        "Stepping to the final page disables Next section."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "ReasoningPages Next section performs synchronous in-memory index increment via startTransition(() => setSelected(page + 1)) over the already-loaded text prop with zero RPC or transient fault paths."
+      }
+    },
+    "web:src/client/source-transcript.tsx::NativeQuestionHistoryActions::button::onClick@0": {
+      "guard": "Assistant message matches one or more pending source questions in session metadata.",
+      "trigger": "User clicks Answer question <button> via onClick in NativeQuestionHistoryActions (src/client/source-transcript.tsx:57).",
+      "postcondition": "Invokes ctx.get('userQuestionPanels')?.reveal(sessionId, callId) to bring the matching question panel into focus.",
+      "negativeInvariant": "When no matching pending questions exist, NativeQuestionHistoryActions renders null; when userQuestionPanels service is absent, clicking is a safe no-op without throwing.",
+      "adversarialScenarios": [
+        "Clicking Answer question when userQuestionPanels is unregistered does not throw."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Answer question synchronously calls optional-chained ctx.get('userQuestionPanels')?.reveal(sessionId, callId) to focus a local panel with no async RPC, persistence, or fault latch."
+      }
+    },
+    "web:src/client/source-voice/composer.tsx::Dialog::button::onClick@0": {
+      "guard": "Local dictation dialog is open (open === true).",
+      "trigger": "User clicks Close dictation <button> via onClick in Dialog (src/client/source-voice/composer.tsx:25).",
+      "postcondition": "Calls close(), interrupting any active dictation session (retaining partial words safely) and closing the modal dialog.",
+      "negativeInvariant": "Closing the dialog never auto-submits the composer draft and preserves any uninserted transcript.",
+      "adversarialScenarios": [
+        "Closing dialog while listening interrupts recognition and preserves partial transcript."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Close dictation synchronously calls dictation.interrupt() and setOpen(false) to close the modal dialog without any async RPC or retryable failure latch."
+      }
+    },
+    "web:src/client/source-voice/composer.tsx::VoiceComposer::button::onClick@0": {
+      "guard": "VoiceComposer trigger button is enabled (!(unavailable), where unavailable = !supported && !navigator.mediaDevices?.getUserMedia && !pending.length).",
+      "trigger": "User clicks Local dictation trigger <button> via onClick in VoiceComposer (src/client/source-voice/composer.tsx:152).",
+      "postcondition": "Sets open=true and displays the local dictation modal dialog with status and controls.",
+      "negativeInvariant": "When (unavailable) is true (unsupported browser without mediaDevices and no pending transcript), trigger <button> is disabled with unavailable title and clicking does not open the dialog.",
+      "adversarialScenarios": [
+        "Unsupported browser disables trigger button and prevents dialog from opening.",
+        "Supported desktop browser opens dialog on trigger click without auto-starting microphone."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "supportsDictation() || !!navigator.mediaDevices?.getUserMedia || pending.length > 0 keeps unavailable===false",
+        "roundTripSequence": {
+          "healthy": "With local speech support available, Local dictation trigger button is enabled and opens the dictation dialog.",
+          "transientFault": "SpeechRecognition and mediaDevices are transiently absent with zero pending transcripts -> unavailable becomes true and trigger disables.",
+          "recovered": "SpeechRecognition support or a retained pending dictation copy becomes available -> unavailable becomes false, trigger re-enables, and clicking opens the dialog."
+        },
+        "recoverabilityInvariant": "The trigger button's unavailable flag recomputes on render without latching permanently disabled when browser capability or pending recovery copies appear.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-voice/composer.tsx::VoiceComposer::button::onClick@1": {
+      "guard": "Dictation is active and currently listening (!(dictation.status !== 'listening')).",
+      "trigger": "User clicks Stop and insert <button> via onClick in VoiceComposer (src/client/source-voice/composer.tsx:160).",
+      "postcondition": "Calls dictation.stop(), transitions to processing, inserts final transcript into the captured composer span, persists draft, and never auto-submits.",
+      "negativeInvariant": "When (dictation.status !== 'listening') is true (connecting/processing), Stop and insert <button> is disabled and clicking does not call stop.",
+      "adversarialScenarios": [
+        "While connecting, Stop and insert is disabled."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "dictation.stop() settles final transcript and captured.actions.insertText inserts it under valid voice binding",
+        "roundTripSequence": {
+          "healthy": "While listening, clicking Stop and insert finalizes recognition and inserts text directly into the composer draft.",
+          "transientFault": "captured.actions.insertText transiently returns false (composer changed/unready) on stop -> transcript is retained in pending Uninserted transcript instead of lost and voice lock releases.",
+          "recovered": "Composer becomes editable again -> user inserts the retained transcript (or starts a new dictation and stops cleanly) without data loss or stuck processing status."
+        },
+        "recoverabilityInvariant": "A transient insertion failure during Stop and insert preserves the recognized words in pending recovery state and always releases the active dictation run and voice lock.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-voice/composer.tsx::VoiceComposer::button::onClick@2": {
+      "guard": "Dictation is currently active (connecting, listening, or processing).",
+      "trigger": "User clicks Cancel dictation <button> via onClick in VoiceComposer (src/client/source-voice/composer.tsx:161).",
+      "postcondition": "Cancels active recognition, releases the workspace voice lock, removes any pending copies, resets preservationFailed guard, and leaves composer draft untouched.",
+      "negativeInvariant": "If localStorage removal fails during discard, catches the error, surfaces retention notice, and never corrupts the composer draft.",
+      "adversarialScenarios": [
+        "Cancelling active dictation leaves draft unchanged and releases microphone ownership."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "dictation.cancel() releases ui.voice ownership and localStorage forget() clears stored copies without throwing",
+        "roundTripSequence": {
+          "healthy": "During active dictation, clicking Cancel dictation stops recognition, releases ui.voice lock, and returns to idle.",
+          "transientFault": "localStorage throws transiently when forget() runs during discard -> recognition still cancels and voice lock releases while retention failure notice displays.",
+          "recovered": "localStorage recovers -> Start dictation is usable again (or subsequent discard clears stored copies cleanly)."
+        },
+        "recoverabilityInvariant": "A localStorage error during active Cancel dictation never blocks cancelling speech recognition or releasing workspace voice ownership.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-voice/composer.tsx::VoiceComposer::button::onClick@3": {
+      "guard": "Dictation is inactive and control is enabled (!(!!pending.length || !supported || busyElsewhere || signal?.aborted)).",
+      "trigger": "User clicks Start dictation <button> via onClick in VoiceComposer (src/client/source-voice/composer.tsx:162).",
+      "postcondition": "Claims workspace voice ownership, captures composer insertion span, and starts on-device speech recognition.",
+      "negativeInvariant": "When (!!pending.length || !supported || busyElsewhere || signal?.aborted) is true, Start dictation <button> is disabled and clicking neither claims voice lock nor starts recognition; if recognition fails (not-allowed / no-speech), releases voice lock, displays error status, and allows retry.",
+      "adversarialScenarios": [
+        "Permission denied (not-allowed) displays error status, releases lock, and permits immediate retry on Start dictation.",
+        "Pending uninserted transcript disables Start dictation until inserted or discarded."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ui.voice lock is unclaimed (!busyElsewhere), pending is empty, and SpeechRecognition starts without not-allowed/network error",
+        "roundTripSequence": {
+          "healthy": "Start dictation claims ui.voice ownership and enters listening state.",
+          "transientFault": "Another pane claims ui.voice (busyElsewhere=true -> Start disabled) or SpeechRecognition emits not-allowed/network error -> voice lock releases and error status displays.",
+          "recovered": "Sibling pane releases ui.voice (or mic permission/network recovers) -> Start dictation re-enables and starts a fresh listening session cleanly."
+        },
+        "recoverabilityInvariant": "Transient voice-lock contention or recognition errors always release ui.voice ownership and return Start dictation to an enabled retryable state.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-voice/composer.tsx::VoiceComposer::button::onClick@4": {
+      "guard": "Uninserted retained transcripts exist (pending.length > 0).",
+      "trigger": "User clicks Insert into this draft <button> via onClick in VoiceComposer (src/client/source-voice/composer.tsx:166).",
+      "postcondition": "Inserts all pending transcript text into the current composer span, persists draft, forgets retained copies, resets preservationFailed close-guard, and displays confirmation notice.",
+      "negativeInvariant": "If insertText returns false or binding verification fails, pending transcripts remain retained in UI and storage without data loss.",
+      "adversarialScenarios": [
+        "After localStorage quota failure on keep(), inserting the retained transcript clears pending and releases the pane close guard (bug fix verified)."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "assertVoiceBinding passes, latest.current.inputActions.insertText returns true, and forget() clears pending storage",
+        "roundTripSequence": {
+          "healthy": "Clicking Insert into this draft appends retained transcript, clears pending region, resets close guard, and re-enables Start dictation.",
+          "transientFault": "insertText transiently returns false (or assertVoiceBinding throws while composer unready) -> pending transcript stays retained in UI without loss.",
+          "recovered": "Composer becomes editable again -> clicking Insert into this draft succeeds, persists draft, clears pending, and releases preservationFailed close guard."
+        },
+        "recoverabilityInvariant": "Transient insertion or prior localStorage quota failures never lose retained transcripts or permanently block the pane close guard once insertion succeeds.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/source-voice/composer.tsx::VoiceComposer::button::onClick@5": {
+      "guard": "Uninserted retained transcripts exist (pending.length > 0).",
+      "trigger": "User clicks Cancel dictation <button> in the uninserted transcript section via onClick in VoiceComposer (src/client/source-voice/composer.tsx:167).",
+      "postcondition": "Discards retained transcript copies from state and localStorage, resets preservationFailed close-guard, and re-enables Start dictation.",
+      "negativeInvariant": "If localStorage write fails while forgetting, keeps original copy and displays explicit failure notice; never inserts discarded text into draft.",
+      "adversarialScenarios": [
+        "Discarding an in-memory-only transcript after storage failure releases the pane close guard (bug fix verified).",
+        "Storage failure during discard surfaces retention error notice."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "writeComposerRecoveries(localStorage, key, next) completes without throwing",
+        "roundTripSequence": {
+          "healthy": "Clicking Cancel dictation removes pending copies, resets close guard, and re-enables Start dictation.",
+          "transientFault": "localStorage transiently throws QuotaExceededError during forget() -> original copy stays intact in pending and retention failure notice displays.",
+          "recovered": "localStorage recovers -> clicking Cancel dictation succeeds, clears pending copies, releases close guard, and re-enables Start dictation."
+        },
+        "recoverabilityInvariant": "A transient storage failure during pending transcript discard never corrupts state or blocks retry once storage recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/surface/session-view.tsx::Failure::button::onClick@0": {
+      "guard": "Session view entered error phase (reference.ready rejected, viewport admission failed, or ViewBoundary caught a render error) and a retry callback (retryAdmission or retryOpen) is provided.",
+      "trigger": "User clicks Retry <button> via onClick in Failure (src/client/surface/session-view.tsx:554).",
+      "postcondition": "Invokes the supplied retry handler (retryAdmission or retryOpen) to re-attempt opening or admitting the session view.",
+      "negativeInvariant": "When no retry callback is supplied on a terminal failure, the Retry <button> is not rendered so no inert button appears.",
+      "adversarialScenarios": [
+        "Rejected reference.ready renders Failure alert with Retry calling retryOpen.",
+        "Terminal error without retryOpen omits the Retry button.",
+        "Child render throw is caught by ViewBoundary, calls onError, and exposes Retry."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "retryOpen remounts a resolving SessionReference.ready (or retryAdmission re-runs prepareInitialViewport until ok=true)",
+        "roundTripSequence": {
+          "healthy": "SessionReference.ready resolves and initial viewport admits -> session view reveals in phase='ready' with no Failure overlay.",
+          "transientFault": "reference.ready rejects (or initial viewport admission fails) -> phase becomes 'error' and Failure renders role='alert' with Retry button.",
+          "recovered": "Upstream session opens cleanly -> clicking Retry invokes retryOpen (or retryAdmission), clears error overlay, and reveals session view in phase='ready'."
+        },
+        "recoverabilityInvariant": "Transient session-open or viewport-admission errors never permanently trap SessionOccurrence in error phase once Retry triggers a healthy attempt.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/surface/shared-resource-pane.tsx::SharedResourcePane::button::onClick@0": {
+      "guard": "Shared resource load failed and error state is non-null.",
+      "trigger": "User clicks Retry <button> via onClick in SharedResourcePane (src/client/surface/shared-resource-pane.tsx:104).",
+      "postcondition": "Increments revision state, clears error banner, re-runs file/artifact load effect, and renders the loaded document preview.",
+      "negativeInvariant": "While preview loads cleanly without error, the alert and Retry button are not rendered; aborted loads on unmount never update state.",
+      "adversarialScenarios": [
+        "Transient workspaceFiles/sourceFiles read failure renders role=alert + Retry; clicking Retry after recovery loads and renders the document.",
+        "Unmounting pane during in-flight Retry aborts signal and revokes any object URL."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "sourceFiles / workspaceFiles read succeeds for the requested session document address",
+        "roundTripSequence": {
+          "healthy": "Opening a Markdown or source file renders preview directly on the shared Host runtime.",
+          "transientFault": "Transient file read failure sets error state and renders role=alert with Retry button.",
+          "recovered": "Upstream file read recovers -> clicking Retry increments revision, clears error, and renders document content."
+        },
+        "recoverabilityInvariant": "Incrementing revision re-triggers the load effect cleanly without retaining stale error state.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/surface/shared-resource-pane.tsx::SharedResourcePane::button::onClick@1": {
+      "guard": "Document preview is loaded for a Markdown or HTML file ((markdown || html) && !editor).",
+      "trigger": "User clicks Source / Preview toggle <button> via onClick in SharedResourcePane (src/client/surface/shared-resource-pane.tsx:141).",
+      "postcondition": "Toggles raw boolean state and aria-pressed attribute, switching between rendered Markdown/sandboxed HTML preview and numbered raw source lines.",
+      "negativeInvariant": "Not rendered for plain code/binary files or while inline SourceFileEdit is active.",
+      "adversarialScenarios": [
+        "Clicking Source switches aria-pressed false -> true and displays raw lines; clicking Preview restores rendered Markdown.",
+        "Navigating to a specific line number initializes raw=true automatically."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Pure synchronous React local boolean toggle (setRaw(!raw)) switching between rendered Markdown/HTML and raw text lines with zero network I/O, promise caching, or irreversible error latch."
+      }
+    },
+    "web:src/client/surface/shared-resource-pane.tsx::SharedResourcePane::button::onClick@2": {
+      "guard": "Loaded source file has path, loaded.metadata.writable === true, and loaded.context.services.mutations is present.",
+      "trigger": "User clicks Edit / Preview <button> via onClick in SharedResourcePane (src/client/surface/shared-resource-pane.tsx:142).",
+      "postcondition": "When not editing, instantiates SourceFileEdit(loaded.context, path); when editing and mayClose() is true, disposes editor and increments revision to reload saved preview.",
+      "negativeInvariant": "When editor has unsaved dirty changes (!mayClose()), clicking Preview refuses to discard unsaved edits; hidden for read-only files or artifacts.",
+      "adversarialScenarios": [
+        "Read-only files omit the Edit button.",
+        "Unsaved dirty editor blocks switching back to Preview until saved or discarded."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "editor.busy !== \"save\" and (!editor.dirty || editor.retained) permits exiting edit mode and reloading preview",
+        "roundTripSequence": {
+          "healthy": "Clicking Edit mounts SourceFileEdit; clicking Preview on clean/saved editor returns to rendered preview and refreshes content.",
+          "transientFault": "Dirty unsaved buffer causes mayClose() to return false, preserving edits in place.",
+          "recovered": "Saving or reverting edits restores mayClose()===true so clicking Preview exits editor and reloads latest file."
+        },
+        "recoverabilityInvariant": "Exiting edit mode increments revision so preview always reflects newly saved disk content.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/turn-timeline-scrubber.tsx::TurnList::button::onClick@0": {
+      "guard": "Timeline popover is open and turn item matches the current filter query.",
+      "trigger": "User clicks a turn item <button> via onClick in TurnList (src/client/turn-timeline-scrubber.tsx:27).",
+      "postcondition": "Calls choose(item) to loadThrough(item.anchorSeq), reveal the anchor in the mounted chat, close the popover, and restore focus to the toggle button.",
+      "negativeInvariant": "If loadThrough rejects or target message node is missing, sets error=true alert and keeps popover open; if sourceEpoch changed mid-flight, aborts silently without revealing stale nodes.",
+      "adversarialScenarios": [
+        "Seek failure displays role=\"alert\" error while preserving popover for retry.",
+        "Epoch change during loadThrough aborts reveal cleanly."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "session.loadThrough(item.anchorSeq, signal) resolves and messageNodeTarget/control.reveal locate the turn anchor",
+        "roundTripSequence": {
+          "healthy": "Clicking a turn item loads through anchorSeq, reveals the message node, closes popover, and focuses toggle button.",
+          "transientFault": "session.loadThrough transiently rejects (or target anchor is missing) -> role='alert' seek error displays and popover stays open for retry.",
+          "recovered": "loadThrough and anchor resolution recover -> clicking the turn item clears error, reveals the turn node, and closes popover cleanly."
+        },
+        "recoverabilityInvariant": "A transient seek failure never closes or locks TurnList; retrying clears error via setError(false) and completes navigation cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/turn-timeline-scrubber.tsx::TurnTimelineScrubber::nav::onKeyDown@0": {
+      "guard": "Timeline navigation <nav> receives a keydown event while popover is open (event.key === 'Escape' && open).",
+      "trigger": "User presses Escape on <nav> via onKeyDown in TurnTimelineScrubber (src/client/turn-timeline-scrubber.tsx:169).",
+      "postcondition": "Stops event propagation, closes the timeline popover (setOpen(false)), and returns keyboard focus to the toggle button.",
+      "negativeInvariant": "Non-Escape keys do not close the popover; pressing Escape while closed does not stopPropagation or steal focus.",
+      "adversarialScenarios": [
+        "Escape when open closes popover, calls stopPropagation, and focuses toggle button.",
+        "Non-Escape key keeps popover open; Escape when closed bubbles normally."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Timeline nav Escape key handler synchronously stops propagation, sets local open=false, and returns DOM focus to toggle.current without touching any async API or fault latch."
+      }
+    },
+    "web:src/client/turn-timeline-scrubber.tsx::TurnTimelineScrubber::button::onClick@0": {
+      "guard": "Session has at least 2 turns (turns.length >= 2).",
+      "trigger": "User clicks the timeline toggle <button> via onClick in TurnTimelineScrubber (src/client/turn-timeline-scrubber.tsx:175).",
+      "postcondition": "Toggles popover open state, resets search query to '', resets preview to current turn, and clears prior seek error.",
+      "negativeInvariant": "When turns.length < 2, TurnTimelineScrubber returns null and renders no toggle button.",
+      "adversarialScenarios": [
+        "Re-opening popover after a seek failure clears the stale error alert and filter query."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Timeline toggle button synchronously flips local popover visibility and resets local query, preview, and error state with zero network, storage, or async dependencies."
+      }
+    },
+    "web:src/client/turn-timeline-scrubber.tsx::TurnTimelineScrubber::input::onChange@0": {
+      "guard": "Timeline popover is open and range slider is mounted (min=0, max=turns.length-1).",
+      "trigger": "User drags or changes the range <input> via onChange in TurnTimelineScrubber (src/client/turn-timeline-scrubber.tsx:184).",
+      "postcondition": "Records scrubIndex.current and previews the corresponding turn immediately (<=12 turns) or on animation frame (>12 turns) without triggering loadThrough until pointerup/keyup.",
+      "negativeInvariant": "Scrubbing alone issues zero loadThrough/returnToLive calls; if turns shrinks mid-scrub making scrubIndex out of bounds, releasing pointerup/keyup ignores the stale index instead of falling back to returnToLive (bug fix verified).",
+      "adversarialScenarios": [
+        "Boundary jumps to index 0 (first turn) and turns.length-1 (last turn) seek the exact boundary anchorSeq.",
+        "Shrinking turns list during scrub before pointerUp does not erroneously call returnToLive."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "session.loadThrough(target.anchorSeq, signal) and control.reveal succeed when releasing a scrubbed range slider index",
+        "roundTripSequence": {
+          "healthy": "Scrubbing the range slider and releasing via pointerUp/keyUp seeks to the selected turn anchor and closes popover.",
+          "transientFault": "session.loadThrough transiently rejects on slider release -> role='alert' seek error displays while popover and range slider remain interactive.",
+          "recovered": "session.loadThrough recovers -> scrubbing the range slider and releasing clears error, reveals the target turn, and closes popover."
+        },
+        "recoverabilityInvariant": "Transient loadThrough failures on slider seek release never lock scrubIndex.current or disable subsequent range slider scrubs.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/turn-timeline-scrubber.tsx::TurnTimelineScrubber::input::onChange@1": {
+      "guard": "Timeline popover is open and session has more than 12 turns (turns.length > 12).",
+      "trigger": "User types into the filter turns search <input> via onChange in TurnTimelineScrubber (src/client/turn-timeline-scrubber.tsx:198).",
+      "postcondition": "Updates query state to filter TurnList by exact 1-based ordinal or case-insensitive title substring.",
+      "negativeInvariant": "When turns.length <= 12, the search <input> is omitted; non-matching query renders an empty list without throwing or losing total turn count.",
+      "adversarialScenarios": [
+        "Query with no matches yields 0 list buttons without breaking boundary range slider."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Filter turns search Input synchronously updates local React query state to filter the in-memory turns array inside TurnList without issuing any RPC or persistence call."
+      }
+    },
+    "web:src/client/turn-timeline-scrubber.tsx::TurnTimelineScrubber::button::onClick@1": {
+      "guard": "Timeline popover is open, loaded entries contain artifacts, and artifact's turn exists in turnByNumber.",
+      "trigger": "User clicks an artifact shortcut <button> via onClick in TurnTimelineScrubber (src/client/turn-timeline-scrubber.tsx:203).",
+      "postcondition": "Calls choose(target) to seek directly to the turn that produced that artifact.",
+      "negativeInvariant": "Artifacts whose turn number is absent from turnByNumber are omitted and cannot invoke choose(undefined).",
+      "adversarialScenarios": [
+        "Artifact jump failure sets seek error alert without closing popover."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "session.loadThrough(target.anchorSeq, signal) resolves and mounted chat reveals the artifact's turn anchor",
+        "roundTripSequence": {
+          "healthy": "Clicking an artifact shortcut seeks to the turn that created the artifact, reveals it, and closes popover.",
+          "transientFault": "session.loadThrough transiently rejects -> seek error alert displays and popover stays open with artifact shortcuts still enabled.",
+          "recovered": "session.loadThrough recovers -> clicking the artifact shortcut clears error, reveals the artifact turn, and closes popover."
+        },
+        "recoverabilityInvariant": "Transient loadThrough failures during artifact shortcut jumps never discard artifact shortcuts or block retry.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    },
+    "web:src/client/turn-timeline-scrubber.tsx::TurnTimelineScrubber::button::onClick@2": {
+      "guard": "Timeline popover is open.",
+      "trigger": "User clicks Jump to latest <button> via onClick in TurnTimelineScrubber (src/client/turn-timeline-scrubber.tsx:209).",
+      "postcondition": "Calls choose() with no argument, invoking session.returnToLive(signal), scrolling mounted chat toLatest, closing popover, and returning focus to toggle.",
+      "negativeInvariant": "If returnToLive rejects, surfaces role=\"alert\" error and keeps popover open.",
+      "adversarialScenarios": [
+        "returnToLive rejection displays seek error alert."
+      ],
+      "testFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "session.returnToLive(signal) and mountedChat.toLatest(signal) resolve without error",
+        "roundTripSequence": {
+          "healthy": "Clicking Jump to latest calls returnToLive and toLatest, closes popover, and returns focus to toggle button.",
+          "transientFault": "session.returnToLive or control.toLatest transiently rejects -> role='alert' seek error renders and popover remains open.",
+          "recovered": "returnToLive and toLatest recover -> clicking Jump to latest clears error, scrolls to latest turn, and closes popover."
+        },
+        "recoverabilityInvariant": "A transient returnToLive or toLatest rejection never wedges pending AbortController or blocks subsequent Jump to latest attempts.",
+        "reproTestFile": "tests/experience/utg-web-shard-5-surfaces.test.tsx"
+      }
+    }
+  }
+}

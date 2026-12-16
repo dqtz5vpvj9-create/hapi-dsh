@@ -165,3 +165,23 @@ test('a late response to an abandoned creation cannot open the replacement reque
   assert.equal(await old, null)
   assert.equal(b.getSnapshot().record?.request.operationId, 'new')
 })
+
+test('worktree choice travels with the original request and is never silently dropped on recovery', async t => {
+  const access = { storage: new BrowserStorage(), scope: 'worktree-create' }
+  const requests: SourceCreateRequest[] = []
+  const api = { ...readApi(), async create(request: SourceCreateRequest) {
+    requests.push(request)
+    if (requests.length === 1) throw new Error('reply lost')
+    return ok(accepted(request))
+  } }
+  const first = new RemoteCreationController(api, access)
+  assert.equal((await first.start(source, '/repo', false, true))?.phase, 'confirming')
+  first.dispose()
+  const second = new RemoteCreationController(api, access)
+  t.after(() => second.dispose())
+  await second.ready()
+  assert.equal(await second.start(source, '/repo'), null)
+  assert.equal((await second.recover())?.phase, 'accepted')
+  assert.equal(requests[0]?.worktree, true)
+  assert.deepEqual(requests, [requests[0], requests[0]])
+})

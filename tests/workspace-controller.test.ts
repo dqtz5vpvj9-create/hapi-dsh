@@ -722,7 +722,7 @@ test('a pane plugin can veto close and replacement without blocking movement, an
     controller.store.closePane(paneId)
     assert.equal(calls, 1)
     assert.equal(controller.store.focusedPane().id, paneId)
-    controller.openSession('b')
+    controller.openSession('b', undefined, undefined, false, 'replace')
     assert.equal(calls, 2)
     assert.deepEqual(controller.store.focusedPane().resource, { kind: 'chat', sessionId: 'a' })
     release(); controller.store.closePane(paneId)
@@ -747,9 +747,7 @@ test('finite aliases restore the exact paired Host and preserve unrelated saved 
     try {
         await turn()
         assert.deepEqual(requests, [{ kind: 'hapi-session', hubId: 'old-hub', sessionId: 'old-source' }])
-        assert.deepEqual(controller.store.focusedPane().resource, { kind: 'chat', sessionId: sessionResourceId('paired', 'original-native'), draftOrigin: {
-            sessionId: original.sessionId, sourceSessionId: original.sourceSessionId, sourceHubId: original.sourceHubId,
-        } })
+        assert.deepEqual(controller.store.focusedPane().resource, { kind: 'chat', sessionId: sessionResourceId('paired', 'original-native') })
         assert.equal(controller.getSnapshot().leases.get('saved-chat')?.hostId, 'paired')
         assert.equal(local.refs.length, 0, 'same-named local sessions cannot receive the paired source reference')
         assert.ok(foreign.refs.some(reference => reference.sessionId === 'original-native'))
@@ -1141,7 +1139,7 @@ test('retrying a failed initial read reloads the server before saving pending ed
     controller.dispose(); source.disposeMain()
 })
 
-test('remote layout removal respects dirty pane guards and accepting the server does not echo it', async () => {
+test('remote layout removal respects dirty pane guards automatically without exposing conflict banners or echoing server', async () => {
     const server = sharedLayoutFixture(), source = fixture()
     const base = structuredClone(server.state())
     base.windows[0]!.root = { type: 'pane', id: 'guarded-pane', resource: { kind: 'chat', sessionId: 'editing' } }
@@ -1151,15 +1149,13 @@ test('remote layout removal respects dirty pane guards and accepting the server 
     const release = controller.registerPaneCloseGuard('guarded-pane', () => false)
     await turn()
     assert.equal(controller.store.getSnapshot().windows[0]!.root.id, 'guarded-pane')
-    assert.ok(controller.getSnapshot().conflict)
-    assert.equal(controller.getSnapshot().notice, null, 'recovery controls live in the menu, not a recurring top banner')
-    controller.resolveConflict('server')
-    assert.equal(controller.store.getSnapshot().windows[0]!.root.id, 'guarded-pane')
-    release(); controller.resolveConflict('server'); await turn()
-    assert.equal(sharedWorkspaceSignature(controller.store.getSnapshot()), sharedWorkspaceSignature(server.state()))
     assert.equal(controller.getSnapshot().conflict, null)
+    assert.equal(controller.getSnapshot().notice, null)
     assert.equal(controller.getSnapshot().hasLayoutRecovery, true)
     assert.equal(server.writes.length, 0)
+    release()
+    controller.restoreLayoutRecovery()
+    assert.equal(sharedWorkspaceSignature(controller.store.getSnapshot()), sharedWorkspaceSignature(server.state()))
     controller.dispose(); source.disposeMain()
 })
 
@@ -1175,7 +1171,7 @@ test('the official initial session selection is not replayed as a new local wind
     controller.dispose(); source.disposeMain()
 })
 
-test('accepting a conflicting server layout backs up the layout being replaced, even with an older backup', async () => {
+test('an unmergeable server layout on boot auto-converges without conflict prompts and backs up the displaced local layout', async () => {
     const server = sharedLayoutFixture(), source = fixture()
     const base = structuredClone(server.state()), local = structuredClone(base), oldBackup = structuredClone(base)
     local.windows[0]!.name = 'Current local edit'; oldBackup.windows[0]!.name = 'Much older backup'
@@ -1184,10 +1180,10 @@ test('accepting a conflicting server layout backs up the layout being replaced, 
     remote.activeWindowId = remote.windows[0]!.id
     const controller = new WorkspaceController({ ...source.options, persistence: { load: async () => remote, save: async () => {} } })
     await turn()
-    assert.ok(controller.getSnapshot().conflict)
-    controller.resolveConflict('server')
-    assert.equal(JSON.parse(source.memory.get('workspace-test')!).layoutRecovery.windows[0].name, 'Current local edit')
     assert.equal(controller.getSnapshot().conflict, null)
+    assert.equal(controller.getSnapshot().notice, null)
+    assert.equal(sharedWorkspaceSignature(controller.store.getSnapshot()), sharedWorkspaceSignature(remote))
+    assert.equal(JSON.parse(source.memory.get('workspace-test')!).layoutRecovery.windows[0].name, 'Current local edit')
     controller.dispose(); source.disposeMain()
 })
 
@@ -1564,4 +1560,105 @@ test('a rejected workspace directory leaves creation editable before native sess
         await controller.createSession('local', '/correct', 'second', () => true, () => { ++dispatched })
         assert.equal(dispatched, 1)
     } finally { controller.dispose(); f.disposeMain() }
+})
+
+test('Project files reuses its official sidebar address in the active window', () => {
+    const source = fixture(); source.add('project')
+    const controller = new WorkspaceController(source.options)
+    try {
+        controller.openSession('project')
+        controller.openTab('files', { beside: 'horizontal' })
+        const files = controller.store.focusedPane().id
+        controller.updateView(files, { type: 'tab', kind: 'files', address: 'sidebar://files' })
+        for (let index = 0; index < 7; index++) controller.openTab('files', { beside: 'horizontal' })
+        assert.equal(controller.store.focusedPane().id, files)
+        assert.equal(panes(controller.store.active().root).length, 2)
+    } finally { controller.dispose() }
+})
+
+test('mark all read acknowledges every matching catalog revision before source synchronization', () => {
+    const controller = new WorkspaceController(fixture().options)
+    try {
+        const rows = Array.from({ length: 94 }, (_, i) => ({ id: String(i), updatedAt: Date.now() + 100 }))
+        controller.sidebar.setSourceUnread(rows.map(row => ({ ...row, unread: true })))
+        controller.sidebar.markAllSeen(rows)
+        assert.ok(rows.every(row => !controller.sidebar.isUnread(row.id, row.updatedAt)))
+        assert.ok(controller.sidebar.isUnread(rows[0]!.id, rows[0]!.updatedAt + 1))
+    } finally { controller.dispose() }
+})
+
+test('bulk read starts only three syncs until source owners settle their requests', async () => {
+    const controller = new WorkspaceController(fixture().options)
+    const started: string[] = []
+    const remove = controller.sidebar.installReadActions({ canMarkSeen: () => true,
+        markSeen(id) { started.push(id); controller.sidebar.setReadStatus(id, 'pending') } })
+    try {
+        const rows = Array.from({ length: 10 }, (_, i) => ({ id: String(i), updatedAt: 100 }))
+        controller.sidebar.markAllSeen(rows)
+        controller.sidebar.requestAllSeen(rows)
+        await Promise.resolve()
+        assert.deepEqual(started, ['0', '1', '2'])
+        controller.sidebar.setReadStatus('0', 'error')
+        controller.sidebar.setReadStatus('1', 'ready')
+        await Promise.resolve()
+        assert.deepEqual(started, ['0', '1', '2', '3', '4'])
+        assert.equal(controller.sidebar.getSnapshot().readStatus['0'], 'error')
+    } finally { remove(); controller.dispose() }
+})
+
+test('the fourth horizontal column opens in a window tab and leaves independent views intact', () => {
+    const source = fixture(); source.add('session')
+    const controller = new WorkspaceController(source.options)
+    try {
+        controller.openSession('session')
+        for (const kind of ['one', 'two', 'three']) controller.openTab(kind, { beside: 'horizontal' })
+        const layout = controller.store.getSnapshot()
+        assert.equal(layout.windows.length, 2)
+        assert.equal(panes(layout.windows[0]!.root).length, 3)
+        assert.equal(panes(controller.store.active().root).length, 1)
+    } finally { controller.dispose() }
+})
+
+test('selecting a retained conversation focuses its reader without issuing a latest-history request', async () => {
+    const source = fixture(); source.add('long'); source.add('other')
+    const controller = new WorkspaceController(source.options)
+    try {
+        controller.openSession('long')
+        await turn()
+        const first = controller.store.focusedPane().id, intent = controller.readingIntent(first)
+        controller.openSession('other', 'horizontal')
+        controller.openSession('long', undefined, undefined, true)
+        assert.equal(controller.store.focusedPane().id, first)
+        assert.equal(controller.readingIntent(first), intent)
+    } finally { controller.dispose() }
+})
+
+test('host discovery populates machines list, local DSH location gets machineId=local, and delete never silently archives', async () => {
+    const source = fixture(); source.add('dsh-local', 'Local chat')
+    const controller = new WorkspaceController(source.options)
+    try {
+        controller.setHostDiscovery([
+            { id: 'win-1', label: 'Win Desktop', online: true },
+            { id: 'mac-1', label: 'Mac Studio', online: false },
+        ])
+        assert.deepEqual(
+            controller.getSnapshot().machines.map(m => ({ id: m.id, label: m.label, online: m.online })),
+            [
+                { id: 'local', label: 'DSH', online: true },
+                { id: 'win-1', label: 'Win Desktop', online: true },
+                { id: 'mac-1', label: 'Mac Studio', online: false },
+            ],
+        )
+
+        const localRow = controller.getSnapshot().catalog.byId['dsh-local']!
+        assert.deepEqual(sessionLocation(localRow), { engine: 'dsh', machineId: 'local', machineName: 'DSH' })
+        assert.deepEqual(filterSessions([localRow], '', '', 'local').map(r => r.id), ['dsh-local'])
+        assert.deepEqual(filterSessions([localRow], '', '', 'DSH').map(r => r.id), ['dsh-local'])
+
+        controller.openSession('dsh-local')
+        const actionsBefore = source.actions.length
+        await assert.rejects(() => controller.sessionAction('dsh-local', 'delete'), /not supported/i)
+        assert.equal(source.actions.length, actionsBefore, 'delete without deleteSession must not silently archive')
+        assert.equal(controller.store.focusedPane().resource.kind, 'chat')
+    } finally { controller.dispose(); source.disposeMain() }
 })

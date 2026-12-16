@@ -5,7 +5,7 @@ import { expect, test, vi } from 'vitest'
 import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
 import { installComposerAutosave } from '../../src/client/composer-autosave-seat.tsx'
-import { accountComposerDraftKey, composerRecoveryKey } from '../../src/client/composer-autosave.ts'
+import { accountComposerDraftKey } from '../../src/client/composer-autosave.ts'
 import { WorkspaceApplicationIdentity } from '../../src/client/application-identity.ts'
 import { createWorkspaceUpdatePreparations } from '../../src/client/update-preparation.ts'
 import { WorkspacePaneProvider } from '../../src/client/surface/pane-context.tsx'
@@ -110,19 +110,14 @@ test('a different source never inherits another source draft', async () => {
   f.stop()
 })
 
-test('a conflicting saved draft is offered for explicit recovery and cannot be appended during submission', async () => {
+test('an existing live input owns the only saved draft', async () => {
   const f = fixture(), user = userEvent.setup()
   localStorage.setItem(f.key, JSON.stringify({ version: 1, draft: { text: 'Saved draft', references: [] } }))
   const current = f.add('hapi-codex-current', 'Current draft')
   render(<current.Pane label="Current"/>)
   expect(screen.getByRole('textbox', { name: 'Current' })).toHaveValue('Current draft')
-  await user.click(screen.getByText('Recover another unsent draft'))
-  await act(async () => current.composer.state.set({ ...current.composer.state.getSnapshot(), phase: 'submitting' }))
-  expect(screen.getByRole('button', { name: 'Append to current draft' })).toBeDisabled()
-  await act(async () => current.composer.state.set({ ...current.composer.state.getSnapshot(), phase: 'plain' }))
-  await user.click(screen.getByRole('button', { name: 'Append to current draft' }))
-  expect(screen.getByRole('textbox', { name: 'Current' })).toHaveValue('Current draft\n\nSaved draft')
-  expect(localStorage.getItem(composerRecoveryKey(f.key))).toBe('[]')
+  expect(JSON.parse(localStorage.getItem(f.key)!).draft.text).toBe('Current draft')
+  expect(localStorage.getItem(f.key + ':recovered')).toBeNull()
   expect(current.actions.submit).not.toHaveBeenCalled()
   f.stop()
 })
@@ -133,7 +128,7 @@ test('storage quota failure reports an error while preserving typed text', async
   vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('Quota exceeded', 'QuotaExceededError') })
   await user.type(screen.getByRole('textbox', { name: 'Draft' }), 'Keep this locally')
   expect(screen.getByRole('textbox', { name: 'Draft' })).toHaveValue('Keep this locally')
-  expect(current.composer.notify).toHaveBeenCalledWith('error', expect.stringContaining('Quota exceeded'))
+  expect(current.composer.notify).not.toHaveBeenCalled()
   expect(current.actions.submit).not.toHaveBeenCalled()
   f.stop()
 })

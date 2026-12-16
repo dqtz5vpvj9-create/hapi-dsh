@@ -47,6 +47,7 @@ test('the reference button discards a captured insertion when the same rendered 
     const focus = vi.fn(), forInput = vi.fn(() => ({ focus })), ctx = { conversation: { input: { for: forInput } } } as unknown as Context
     const view = render(<div data-composer-card=""><CompactComposerTools ctx={ctx} props={first.props} zh={false}/></div>)
     fireEvent.pointerDown(screen.getByRole('button', { name: 'Reference a file' }))
+    expect(first.captureInsertion).toHaveBeenCalledTimes(1)
     view.rerender(<div data-composer-card=""><CompactComposerTools ctx={ctx} props={next.props} zh={false}/></div>)
     fireEvent.click(screen.getByRole('button', { name: 'Reference a file' }))
     expect(first.insertText).not.toHaveBeenCalled(); expect(next.insertText).toHaveBeenCalledWith('@', { start: 9, end: 9, draftRev: 0 })

@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { setImmediate } from 'node:timers/promises'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { newTestSession } from './rc2-session.ts'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionBinding } from '@deepseek-ai/dsh-api-session-controller/client'
 import { RemoteSourceHistory } from '../src/client/remote-history.ts'
@@ -15,7 +16,7 @@ test('a read position uses only the accepted Pane version and its original epoch
     const identity = { machineId: 'reading-machine', sourceId: 'native', engine: 'codex', nativeId: 'reading-thread' }
     const source: SourceSession = { ...identity, id: sourceSessionId(identity), title: 'Fixture', cwd: '/synthetic', updatedAt: 1999999999999,
         status: 'idle', activeTurnId: null, capabilities: { send: false, steer: false, cancel: false, approve: false, files: false }, pendingRequests: [] }
-    const native = Session.create(SessionId(source.id)), body = native.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'real original body' }] }), { surfaceOp: 'append' })
+    const native = newTestSession(SessionId(source.id)), body = native.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'real original body' }] }), { surfaceOp: 'append' })
     const entries = [{ type: 'event' as const, event: body }], changed = Promise.withResolvers<SourceChanges>()
     let epoch = 'old-source', version = 1
     const owner = new RemoteSourceHistory(source.id, {

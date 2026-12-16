@@ -4,7 +4,7 @@ import test from 'node:test'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import type { ClientModuleLoaderTarget } from '@deepseek-ai/dsh-client-modules/client'
-import { createGraphModules, graphStyleQueries, graphAssetResolver } from '../src/client/graph-document.ts'
+import { createGraphHeadFacade, createGraphModules, graphStyleQueries, graphAssetResolver } from '../src/client/graph-document.ts'
 
 const require = createRequire(import.meta.url)
 const bundle = readFileSync(require.resolve('@deepseek-ai/dsh-client-ui-conversation/client'), 'utf8')
@@ -88,4 +88,41 @@ test('the unchanged official loader inventories only the styles of its own graph
     assert.deepEqual(modules.loadCache.get(plugin)!.styles, [`${plugin}/UserText.module.css`])
     assert.equal(f.primary.length, 1)
     assert.equal(f.remote.length, 1)
+})
+
+test('byte-identical primary CSS is routed to detached shadowStyles while unique remote CSS mounts live', () => {
+    const primaryStyles: Array<{ tagName: string; textContent: string; attrs: Record<string, string> }> = []
+    const liveSurface: Array<{ tagName: string; textContent: string; attrs: Record<string, string> }> = []
+    const detached: Array<{ tagName: string; textContent: string; attrs: Record<string, string> }> = []
+    const makeStyle = (css: string, id: string) => ({
+        tagName: 'STYLE',
+        textContent: css,
+        attrs: { 'data-plugin-css': id },
+    })
+    primaryStyles.push(makeStyle('.same { color: red; }', 'pkg/a.css'))
+    const doc = {
+        head: {
+            get childElementCount() { return primaryStyles.length },
+            querySelectorAll: () => primaryStyles,
+        },
+        createDocumentFragment: () => ({
+            appendChild: <T,>(node: T) => { detached.push(node as never); return node },
+            querySelector: (sel: string) => detached.find(n => sel.includes(n.attrs['data-plugin-css']!)) ?? null,
+            querySelectorAll: () => detached,
+        }),
+        querySelector: () => null,
+        querySelectorAll: () => [],
+    } as unknown as Document
+    const surface = {
+        appendChild: <T,>(node: T) => { liveSurface.push(node as never); return node },
+        querySelector: (sel: string) => liveSurface.find(n => sel.includes(n.attrs['data-plugin-css']!)) ?? null,
+        querySelectorAll: () => liveSurface,
+    } as unknown as HTMLElement
+    const { head, shadowStyles } = createGraphHeadFacade(doc, surface)
+    const queries = graphStyleQueries(doc, surface, shadowStyles)
+    head.appendChild(makeStyle('.same { color: red; }', 'pkg/a.css') as unknown as Node)
+    head.appendChild(makeStyle('.remote-only { color: blue; }', 'pkg/b.css') as unknown as Node)
+    assert.equal(liveSurface.length, 1, 'only unique remote CSS mounts into live DOM')
+    assert.equal(detached.length, 1, 'byte-identical CSS stays detached')
+    assert.equal(queries.querySelectorAll('style[data-plugin-css]').length, 2, 'graph inventory still sees both styles')
 })

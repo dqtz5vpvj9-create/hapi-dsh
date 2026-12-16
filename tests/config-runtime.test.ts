@@ -76,24 +76,24 @@ test('the installed bundle retains official Client roots and isolates their Host
     const unchanged = structuredClone(original);
     const patch = parseDocument(await readFile(new URL('../config/cordis.patch.yml', import.meta.url), 'utf8'), { logLevel: 'silent' }).toJS() as Parameters<typeof applyEntryPatches>[1];
     const warnings: string[] = [];
-    const combined = applyEntryPatches(original, patch, message => warnings.push(message));
+    const combined = applyEntryPatches(original, patch, message => warnings.push(message)).data;
     assert.deepEqual(warnings, []);
     assert.doesNotThrow(() => assertProfileProviders(stringify(combined)));
     assert.deepEqual(original, unchanged);
     assert.deepEqual(combined.find(row => row.id === 'webserver'), { ...webserver,
         config: { ...webserver.config as object, compressionLevel: 5 } });
-    const mistakenRename = applyEntryPatches(original, [{ id: 'workspace-files', name: 'hapi-dsh/workspace-files' }], () => {});
+    const mistakenRename = applyEntryPatches(original, [{ id: 'workspace-files', name: 'hapi-dsh/workspace-files' }], () => {}).data;
     assert.throws(() => assertProfileProviders(stringify(mistakenRename)), /did not activate/);
     assert.throws(() => assertProfileProviders(validDump.replace('sessionController: true', 'sessionController: false')), /did not activate/);
-    const disabled = applyEntryPatches(combined, [{ id: 'session-controller', disabled: true }], () => {});
+    const disabled = applyEntryPatches(combined, [{ id: 'session-controller', disabled: true }], () => {}).data;
     assert.throws(() => assertProfileProviders(stringify(disabled)), /did not activate/);
-    const subagentDisabled = applyEntryPatches(combined, [{ id: 'subagent', disabled: true }], () => {});
+    const subagentDisabled = applyEntryPatches(combined, [{ id: 'subagent', disabled: true }], () => {}).data;
     assert.throws(() => assertProfileProviders(stringify(subagentDisabled)), /subagent provider/);
-    const subagentNotIsolated = applyEntryPatches(combined, [{ id: 'subagent', isolate: { subagents: false } }], () => {});
+    const subagentNotIsolated = applyEntryPatches(combined, [{ id: 'subagent', isolate: { subagents: false } }], () => {}).data;
     assert.throws(() => assertProfileProviders(stringify(subagentNotIsolated)), /subagent provider/);
-    const fileReferencesDisabled = applyEntryPatches(combined, [{ id: 'file-reference-local', disabled: true }], () => {});
+    const fileReferencesDisabled = applyEntryPatches(combined, [{ id: 'file-reference-local', disabled: true }], () => {}).data;
     assert.throws(() => assertProfileProviders(stringify(fileReferencesDisabled)), /file-reference-local provider/);
-    const fileReferencesUnisolated = applyEntryPatches(combined, [{ id: 'file-reference-local', isolate: { fileReferences: false } }], () => {});
+    const fileReferencesUnisolated = applyEntryPatches(combined, [{ id: 'file-reference-local', isolate: { fileReferences: false } }], () => {}).data;
     assert.throws(() => assertProfileProviders(stringify(fileReferencesUnisolated)), /file-reference-local provider/);
 });
 

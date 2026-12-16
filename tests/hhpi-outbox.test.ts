@@ -189,12 +189,12 @@ test('per-session FIFO blocks a second message until the first acknowledgement, 
   assert.equal(view.getSnapshot().length, 2, 'both echoes wait for their actual native user messages')
 })
 
-test('quota failure rejects admission; account changes and explicit revocation cannot replay another account queue', async t => {
+test('quota failure commits to the scoped ledger; account changes and explicit revocation cannot replay another account queue', async t => {
   const storage = new BrowserStorage(), writes: SourceOperation[] = []
   const outbox = new RemoteOutbox(async request => { writes.push(request); return accepted(request) }); t.after(() => outbox.dispose())
   outbox.setStorage({ storage, scope: 'owner-a' }); storage.failWrites = true
-  assert.throws(() => outbox.enqueue(operation('not-saved')), /draft has been kept/)
-  assert.equal(outbox.view(metadata.id).getSnapshot().length, 0)
+  assert.equal((await outbox.enqueue(operation('ledger-only'))).volatile, undefined)
+  assert.equal(outbox.view(metadata.id).getSnapshot().length, 1)
   storage.failWrites = false; outbox.enqueue(operation('owner-a-message'))
   outbox.setStorage({ storage, scope: 'owner-b' }); outbox.acceptCatalog([metadata])
   assert.equal(outbox.view(metadata.id).getSnapshot().length, 0); assert.equal(writes.length, 0)
@@ -280,13 +280,23 @@ test('public source Session accepts locally while offline, preserves quota-faile
     operate: async (request: SourceOperation) => { writes.push(request); called.resolve(); return { ok: true, value: await receipt.promise } } } as unknown as HhpiRemoteApi
   const original = { list: { getSnapshot: () => ({ ids: [], byId: {}, projectionsBySession: {}, phase: 'ready' }), subscribe: () => () => {} },
     refresh: async () => {}, windowCommit: {}, retainInfo: () => ({ getSnapshot: () => ({ referenceCount: 0, retainedBy: {} }), subscribe: () => () => {} }) } as unknown as ISessions
-  const sessions = new Sessions(ctx, original, api, { storage, scope: 'account-host' })
+  let denyLedger = true
+  const sessions = new Sessions(ctx, original, api, { storage, scope: 'account-host' }, access => {
+    const ledger = new RemoteOperationLedger(access)
+    return { unmirrored: () => ledger.unmirrored(), read: id => ledger.read(id), transition: (id, update, mirror) =>
+      denyLedger ? Promise.reject(new Error('Synthetic IndexedDB write failure')) : ledger.transition(id, update, mirror) }
+  })
   t.after(async () => { sessions.dispose(); await ctx.fiber.dispose() })
   await sessions.refresh()
   const reference = sessions.retain(metadata.id as SessionId, { source: 'hapiWorkspace' }); await reference.ready
   const face = reference.binding.session as RemoteSourceSession, retired: string[] = []
   storage.failWrites = true
-  assert.throws(() => face.beginSubmission({ mode: 'queue', text: 'Keep the draft', attachments: [] }), /draft has been kept/)
+  let acceptedDraft = false
+  const text = face.beginSubmission({ mode: 'queue', text: 'Quota fallback', attachments: [], onAccept: () => { acceptedDraft = true } })
+  assert.equal(acceptedDraft, false)
+  const refused = await face.prompt([{ type: 'text', text: 'Quota fallback' }], 'queue', undefined, text.requestId)
+  assert.equal(refused.ok, false)
+  assert.equal(acceptedDraft, false, 'offline composer must retain its draft if neither store commits')
   assert.equal(face.getSnapshot().pendingSubmissions.length, 0)
   const failedImages: string[] = []
   face.update({ ...current, capabilities: { ...current.capabilities, images: true } })
@@ -299,7 +309,7 @@ test('public source Session accepts locally while offline, preserves quota-faile
   const imageResult = await face.prompt([{ type: 'image', ...largeImage() }, { type: 'text', text: 'Keep this image draft' }], 'queue', undefined, failedImage.requestId)
   assert.equal(imageResult.ok, false); assert.equal(face.getSnapshot().pendingSubmissions.length, 0, 'failed image admission must remove its unsent transcript echo')
   assert.deepEqual(failedImages, ['failed']); assert.equal(writes.length, 0)
-  storage.failWrites = false
+  denyLedger = false; storage.failWrites = false
   const pending = face.beginSubmission({ mode: 'queue', text: 'Saved text', attachments: [], onRetire: value => { retired.push(value.reason) } })
   assert.ok([...Array(storage.length).keys()].some(index => storage.key(index)?.startsWith('hhpi:outbox:')), 'beginSubmission has synchronously persisted the clicked text')
   const paneLifetime = new AbortController()
@@ -393,8 +403,26 @@ test('actual browser quota can reclaim only already handed-off receipts before a
   }
   outbox.enqueue(operation('new-local-work'))
   assert.equal(outbox.get('saved-by-owner'), undefined); assert.equal(outbox.get('new-local-work')?.state, 'queued')
-  assert.throws(() => outbox.enqueue(operation('must-keep-draft')), /draft has been kept/)
+  const fallback = await outbox.enqueue(operation('must-keep-draft'))
+  assert.equal(fallback.state, 'queued')
+  assert.equal(fallback.volatile, undefined, 'quota exhaustion uses the durable ledger')
   assert.equal(outbox.get('new-local-work')?.state, 'queued', 'a quota retry never removes unhanded local work')
+  assert.equal(storage.length, 1, 'durable local work stays in storage')
+})
+
+test('volatile fallback refuses a second message while the session already has an in-flight send so drafts cannot be lost on reload', { timeout: 3000 }, async t => {
+  const firstReply = Promise.withResolvers<SourceReceipt>()
+  const outbox = new RemoteOutbox(() => firstReply.promise)
+  t.after(() => outbox.dispose())
+  outbox.acceptCatalog([metadata])
+  const first = outbox.enqueue(operation('volatile-1', 'First message'))
+  assert.equal(first.volatile, true)
+  outbox.start('volatile-1')
+  assert.throws(() => outbox.enqueue(operation('volatile-2', 'Second message while first in flight')), /Your draft has been kept/)
+  firstReply.resolve({ ...accepted(operation('volatile-1', 'First message')), ownerAdmission: { localId: 'volatile-1', state: 'queued' } })
+  await when(outbox.view(metadata.id), () => outbox.get('volatile-1')?.state === 'owner-accepted')
+  const after = outbox.enqueue(operation('volatile-2', 'Second message after first settled'))
+  assert.equal(after.volatile, true)
 })
 
 test('a handed-off long text remains inspectable without blocking new active submissions', { timeout: 3000 }, async t => {
@@ -499,50 +527,129 @@ test('a stale context cannot abandon an intent already claimed by another contex
   assert.equal(storage.length, 1, 'an in-flight intent retains its durable identity')
 })
 
-test('reloaded transcript user turns retire only previously accepted file-backed sends', { timeout: 3000 }, async t => {
-  const session = { ...metadata, engine: 'antigravity' as const, id: 'hhpi:machine:source:antigravity:thread' }
-  const outbox = new RemoteOutbox(async value => accepted(value))
-  t.after(() => outbox.dispose())
-  outbox.setStorage({ storage: new BrowserStorage(), scope: 'anonymous-history' })
-  outbox.acceptCatalog([session])
-  const request = { ...operation('anonymous'), sessionId: session.id }
-  outbox.enqueue(request); outbox.start(request.operationId)
-  const view = outbox.view(session.id)
-  await when(view, () => outbox.get(request.operationId)?.state === 'accepted')
-  const entry = history('unused')[0]!
-  if (entry.event.type !== 'user/message') throw new Error('expected user message fixture')
-  entry.event.data.source = { kind: 'user' }
-  outbox.observe(session.id, [entry])
-  assert.equal(view.getSnapshot().length, 1, 'older pages cannot acknowledge a new send')
-  outbox.observe(session.id, [{ ...entry, event: { ...entry.event, time: Date.now() } }])
-  assert.equal(view.getSnapshot().length, 0)
+test('concurrent anonymous native CLI user messages (same or different text) never falsely claim Web sends while exact source.rpcId retires immediately', { timeout: 5000 }, async t => {
+  for (const engine of ['antigravity', 'claude', 'codex'] as const) {
+    const session: SourceSession = { ...metadata, engine, id: `hhpi:machine:source:${engine}:thread`,
+      ...(engine === 'codex' ? { codex: { model: 'gpt-5', reasoningEffort: null, parentThreadId: null, agentNickname: null } } : { codex: undefined }) }
+    const sendGate = Promise.withResolvers<SourceReceipt>()
+    let mode: 'in-flight' | 'indeterminate' | 'owner-accepted' | 'accepted' = 'in-flight'
+    const outbox = new RemoteOutbox(async request => {
+      if (mode === 'in-flight') return sendGate.promise
+      if (mode === 'indeterminate') return indeterminate(request)
+      if (mode === 'owner-accepted') return { ...accepted(request), ownerAdmission: { localId: request.operationId, state: 'queued' } }
+      return accepted(request)
+    })
+    t.after(() => outbox.dispose())
+    outbox.setStorage({ storage: new BrowserStorage(), scope: `no-anonymous-claim-${engine}` })
+    outbox.acceptCatalog([session])
+    outbox.observe(session, [], 'epoch-1', 0)
+
+    const baseUser = history('unused')[0]!.event
+    if (baseUser.type !== 'user/message') throw new Error('expected user message fixture')
+    const anonymousTurn = (seq: number, text: string): SourceEntry => ({
+      type: 'event',
+      event: { ...baseUser, seq: seq as typeof baseUser.seq, time: Date.now() + seq,
+        data: { ...baseUser.data, id: `cli-msg-${seq}`, source: { kind: 'user' }, content: [{ type: 'text', text }] } },
+    })
+    const rpcTurn = (seq: number, rpcId: string, text: string): SourceEntry => ({
+      type: 'event',
+      event: { ...baseUser, seq: seq as typeof baseUser.seq, time: Date.now() + seq,
+        data: { ...baseUser.data, id: `rpc-msg-${seq}`, source: { kind: 'user', rpcId }, content: [{ type: 'text', text }] } },
+    })
+
+    // 1. In-flight Web send A + concurrent anonymous CLI user message B (same text & different text)
+    const sendInFlight = { ...operation('send-inflight', 'continue'), sessionId: session.id }
+    outbox.enqueue(sendInFlight); outbox.start(sendInFlight.operationId)
+    await when(outbox.view(session.id), () => outbox.get(sendInFlight.operationId)?.state === 'sending')
+    outbox.observe(session, [anonymousTurn(1, 'different cli text'), anonymousTurn(2, 'continue')], 'epoch-1', 2)
+    assert.equal(outbox.get(sendInFlight.operationId)?.state, 'sending', `${engine}: anonymous CLI messages must not claim in-flight send`)
+    sendGate.resolve(accepted(sendInFlight))
+    await when(outbox.view(session.id), () => outbox.get(sendInFlight.operationId)?.state === 'accepted')
+    // Anonymous CLI user messages arriving AFTER A is accepted still must not claim A!
+    outbox.observe(session, [anonymousTurn(3, 'continue'), anonymousTurn(4, 'another cli prompt')], 'epoch-1', 4)
+    assert.equal(outbox.get(sendInFlight.operationId)?.state, 'accepted', `${engine}: anonymous CLI messages must not claim accepted send`)
+    // Exact source.rpcId === A retires A immediately
+    outbox.observe(session, [rpcTurn(5, sendInFlight.operationId, 'continue')], 'epoch-1', 5)
+    assert.equal(outbox.get(sendInFlight.operationId), undefined, `${engine}: exact source.rpcId must retire immediately`)
+
+    // 2. Confirming (indeterminate) Web send + concurrent anonymous CLI user message with identical text
+    mode = 'indeterminate'
+    const sendConfirming = { ...operation('send-confirming', 'exact same text'), sessionId: session.id }
+    outbox.enqueue(sendConfirming); outbox.start(sendConfirming.operationId)
+    await when(outbox.view(session.id), () => outbox.get(sendConfirming.operationId)?.state === 'confirming')
+    outbox.observe(session, [anonymousTurn(6, 'exact same text'), anonymousTurn(7, 'other text')], 'epoch-1', 7)
+    assert.equal(outbox.get(sendConfirming.operationId)?.state, 'confirming', `${engine}: anonymous CLI message with identical text must not retire confirming send`)
+    outbox.observe(session, [rpcTurn(8, sendConfirming.operationId, 'exact same text')], 'epoch-1', 8)
+    assert.equal(outbox.get(sendConfirming.operationId), undefined)
+
+    // 3. Owner-accepted (queued) Web send + concurrent anonymous CLI user message & active turn completion
+    mode = 'owner-accepted'
+    const sendQueued = { ...operation('send-queued', 'queued prompt'), sessionId: session.id }
+    outbox.enqueue(sendQueued); outbox.start(sendQueued.operationId)
+    await when(outbox.view(session.id), () => outbox.get(sendQueued.operationId)?.state === 'owner-accepted')
+    outbox.observe(session, [
+      anonymousTurn(9, 'queued prompt'),
+      { type: 'event', event: { type: 'turn/end', seq: 10 as typeof baseUser.seq, time: Date.now() + 10, data: { turn: 1 } } } as unknown as SourceEntry,
+    ], 'epoch-1', 10)
+    assert.equal(outbox.get(sendQueued.operationId)?.state, 'owner-accepted', `${engine}: concurrent CLI turn must not claim queued owner-accepted send`)
+    outbox.observe(session, [rpcTurn(11, sendQueued.operationId, 'queued prompt')], 'epoch-1', 11)
+    assert.equal(outbox.get(sendQueued.operationId), undefined)
+  }
 })
 
+test('accepted external CLI sends without source.rpcId do not leave stuck optimistic bubbles once deterministic receipt or post-send turn output advances history', { timeout: 5000 }, async t => {
+  const session: SourceSession = { ...metadata, engine: 'antigravity', id: 'hhpi:machine:source:antigravity:thread' }
+  const storage = new BrowserStorage(), ctx = new Context()
+  let entries: SourceEntry[] = []
+  let nextReceipt: (request: SourceOperation) => SourceReceipt = request => accepted(request)
+  const api = {
+    catalog: async () => ({ ok: true, value: { protocol: 1, storageScope: 'ext-cli', legacyHapi: false, sources: [], sessions: [session] } }),
+    read: async () => ({ ok: true, value: { session, epoch: 'ext-epoch', version: entries.length + 1, entries,
+      before: entries[0]?.event.seq ?? null, after: entries.at(-1)?.event.seq ?? null, hasBefore: false, hasAfter: false, context: [] } }),
+    operate: async (request: SourceOperation) => ({ ok: true, value: nextReceipt(request) }),
+  } as unknown as HhpiRemoteApi
+  const original = { list: { getSnapshot: () => ({ ids: [], byId: {}, projectionsBySession: {}, phase: 'ready' }), subscribe: () => () => {} },
+    refresh: async () => {}, windowCommit: {}, retainInfo: () => ({ getSnapshot: () => ({ referenceCount: 0, retainedBy: {} }), subscribe: () => () => {} }) } as unknown as ISessions
+  const sessions = new Sessions(ctx, original, api, { storage, scope: 'ext-cli' })
+  t.after(async () => { sessions.dispose(); await ctx.fiber.dispose() })
+  await sessions.refresh()
+  const ref = sessions.retain(session.id as SessionId, { source: 'hapiWorkspace' })
+  await ref.ready
+  const face = ref.binding.session as RemoteSourceSession
 
-test('an anonymous user turn arriving before the receipt retires a single send across clock skew', { timeout: 3000 }, async t => {
-  const started = Promise.withResolvers<void>(), finish = Promise.withResolvers<void>()
-  const session = { ...metadata, id: 'hhpi:machine:source:antigravity:thread', engine: 'antigravity' }
-  const outbox = new RemoteOutbox(async value => { started.resolve(); await finish.promise; return accepted(value) })
-  t.after(() => outbox.dispose())
-  outbox.setStorage({ storage: new BrowserStorage(), scope: 'skewed-history' })
-  outbox.acceptCatalog([session])
-  outbox.observe(session.id, [], 'disk-epoch', 0)
-  const first = { ...operation('first', 'continue'), sessionId: session.id }, second = { ...first, operationId: 'second' }
-  outbox.enqueue(first); outbox.start(first.operationId)
-  outbox.enqueue(second); outbox.start(second.operationId)
-  await started.promise
-  const source = history('unused')[0]!.event
-  if (source.type !== 'user/message') throw new Error('expected user message fixture')
-  const entry: SourceEntry = { type: 'event', event: { ...source, data: { ...source.data, source: { kind: 'user' }, content: [{ type: 'text', text: 'continue' }] } } }
-  outbox.observe(session.id, [entry], 'disk-epoch')
-  assert.equal(outbox.get(first.operationId)?.state, 'sending')
-  finish.resolve()
-  await when(outbox.view(session.id), () => outbox.get(second.operationId)?.state === 'accepted')
-  assert.equal(outbox.get(first.operationId), undefined)
-  outbox.observe(session.id, [entry], 'disk-epoch')
-  assert.equal(outbox.get(second.operationId)?.state, 'accepted', 'replaying the first turn cannot retire a second identical send')
-  outbox.discard(second.operationId)
-  await when(outbox.view(session.id), () => !outbox.get(second.operationId))
+  const baseUser = history('unused')[0]!.event
+  if (baseUser.type !== 'user/message') throw new Error('expected user message fixture')
+
+  // Case A: Deterministic receipt.observed coordinates retire optimistic bubble even if CLI event has no source.rpcId
+  nextReceipt = request => ({ ...accepted(request), observed: { epoch: 'ext-epoch', seq: 2 } })
+  entries = [{ type: 'event', event: { ...baseUser, seq: 2 as typeof baseUser.seq, time: Date.now(),
+    data: { ...baseUser.data, source: { kind: 'user' }, content: [{ type: 'text', text: 'CLI transformed prompt' }] } } }]
+  const first = face.beginSubmission({ mode: 'queue', text: 'first prompt', attachments: [] })
+  assert.equal((await face.prompt([{ type: 'text', text: 'first prompt' }], 'queue', undefined, first.requestId)).ok, true)
+  await when(face.deliveries, () => face.deliveries.getSnapshot().length === 0)
+  assert.deepEqual(face.getSnapshot().pendingSubmissions, [], 'deterministic receipt.observed retires pendingSubmissions bubble')
+
+  // Case B: Anonymous user message + turn/end WITHOUT source.rpcId or receipt.observed must NOT heuristically retire a Web send;
+  // it retires only once exact source.rpcId (or deterministic receipt.observed) arrives.
+  nextReceipt = request => accepted(request)
+  const second = face.beginSubmission({ mode: 'queue', text: 'second prompt', attachments: [] })
+  entries = [
+    ...entries,
+    { type: 'event', event: { ...baseUser, seq: 3 as typeof baseUser.seq, time: Date.now() + 10,
+      data: { ...baseUser.data, source: { kind: 'user' }, content: [{ type: 'text', text: 'second prompt' }] } } },
+    { type: 'event', event: { type: 'turn/end', seq: 4 as typeof baseUser.seq, time: Date.now() + 20, data: { turn: 2 } } } as unknown as SourceEntry,
+  ]
+  assert.equal((await face.prompt([{ type: 'text', text: 'second prompt' }], 'queue', undefined, second.requestId)).ok, true)
+  assert.equal(face.deliveries.getSnapshot().length, 1, 'anonymous turn/end without source.rpcId or receipt.observed must not heuristically retire pending send')
+  entries = [
+    ...entries,
+    { type: 'event', event: { ...baseUser, seq: 5 as typeof baseUser.seq, time: Date.now() + 30,
+      data: { ...baseUser.data, source: { kind: 'user', rpcId: second.requestId }, content: [{ type: 'text', text: 'second prompt' }] } } },
+  ]
+  await sessions.refresh()
+  await when(face.deliveries, () => face.deliveries.getSnapshot().length === 0)
+  assert.deepEqual(face.getSnapshot().pendingSubmissions, [], 'exact source.rpcId retires optimistic bubble')
+  ref.release()
 })
 
 const indeterminate = (request: SourceOperation): SourceReceipt => ({ ...accepted(request), status: 'indeterminate',
@@ -565,23 +672,6 @@ test('a receipt in backoff leaves the same session free to dispatch a new messag
   await when(view, () => outbox.get('newer')?.state === 'accepted')
   assert.deepEqual(calls, ['older', 'newer']); assert.deepEqual(lookups, [])
   assert.equal(outbox.get('older')?.retryAt, deadline)
-})
-
-test('anonymous history retires a confirming send only on exact text', { timeout: 3000 }, async t => {
-  const session = { ...metadata, engine: 'claude' as const, id: 'hhpi:machine:source:claude:thread' }
-  const outbox = new RemoteOutbox(async request => indeterminate(request))
-  t.after(() => outbox.dispose())
-  outbox.setStorage({ storage: new BrowserStorage(), scope: 'confirming-history' }); outbox.acceptCatalog([session])
-  outbox.observe(session, [], 'transcript', 0)
-  const request = { ...operation('uncertain', 'continue'), sessionId: session.id }
-  outbox.enqueue(request); outbox.start(request.operationId)
-  await when(outbox.view(session.id), () => outbox.get(request.operationId)?.state === 'confirming')
-  const event = history('ignored')[0]!.event
-  if (event.type !== 'user/message') throw new Error('Expected a user message')
-  const observe = (seq: number, text: string) => outbox.observe(session, [{ type: 'event', event: { ...event, seq: seq as typeof event.seq,
-    data: { ...event.data, source: { kind: 'user' }, content: [{ type: 'text', text }] } } }], 'transcript')
-  observe(1, 'continue later'); assert.equal(outbox.get(request.operationId)?.state, 'confirming')
-  observe(2, 'continue'); assert.equal(outbox.get(request.operationId), undefined)
 })
 
 test('the fourth indeterminate attempt parks polling across reload until an explicit retry', { timeout: 3000 }, async t => {
@@ -609,7 +699,7 @@ test('the fourth indeterminate attempt parks polling across reload until an expl
 })
 
 for (const scenario of ['same epoch', 'changed epoch', 'legacy without baseline', 'Codex'] as const) {
-  test(`stale indeterminate retirement respects transcript evidence: ${scenario}`, { timeout: 3000 }, async t => {
+  test(`indeterminate delivery stays honest across unrelated transcript progress until exact operation evidence: ${scenario}`, { timeout: 3000 }, async t => {
     const session = scenario === 'Codex' ? metadata : { ...metadata, engine: 'claude', id: 'hhpi:machine:source:claude:thread' }
     const access = { storage: new BrowserStorage(), scope: 'old-confirmation' }
     const outbox = new RemoteOutbox(async request => indeterminate(request))
@@ -617,38 +707,33 @@ for (const scenario of ['same epoch', 'changed epoch', 'legacy without baseline'
     outbox.setStorage(access); outbox.acceptCatalog([session])
     if (scenario !== 'legacy without baseline') outbox.observe(session, [], 'original', 4)
     const request = { ...operation('old'), sessionId: session.id }
-    const { createdAt } = outbox.enqueue(request)
+    const { createdAt } = await outbox.enqueue(request)
     outbox.start('old')
     await when(outbox.view(session.id), () => outbox.get('old')?.receipt?.status === 'indeterminate')
     const retired: boolean[] = []
     outbox.onRetire((_id, observed) => retired.push(observed))
-    let now = createdAt + 15 * 60_000
+    let now = createdAt + 15 * 60_000 + 1
     t.mock.method(Date, 'now', () => now)
-    outbox.observe(session, [], 'original', 5)
-    assert.ok(outbox.get('old'), 'exactly fifteen minutes is still retained')
-    now++
     const event = history('another-message')[0]!
     const later = (ms: number): SourceEntry => ({ ...event, event: { ...event.event, time: createdAt + ms } })
     outbox.observe('another-session', [later(60_001)], 'original', 99)
-    outbox.observe(session, [later(60_001)], 'original', 4)
-    if (scenario === 'legacy without baseline') {
-      // A legacy row can use a newer timestamp even without a saved sequence.
-      assert.equal(outbox.get('old'), undefined)
-    } else {
-      assert.ok(outbox.get('old'), 'the matching epoch uses sequence progress, regardless of timestamps')
-      if (scenario === 'changed epoch') {
-        outbox.observe(session, [], 'replacement', 99)
-        outbox.observe(session, [later(60_000)], 'replacement', 99)
-        assert.ok(outbox.get('old'), 'a new epoch requires a timestamp more than a minute newer')
-        outbox.observe(session, [later(60_001)], 'replacement', 99)
-      } else outbox.observe(session, [later(60_001)], 'original', 5)
+    outbox.observe(session, [later(60_001)], scenario === 'changed epoch' ? 'replacement' : 'original', 99)
+    assert.equal(outbox.get('old')?.state, 'confirming', 'unrelated messages never falsely retire an indeterminate send as failed')
+    assert.deepEqual(retired, [])
+    assert.equal(access.storage.length, 1)
+
+    const exactEcho: SourceEntry = {
+      type: 'event',
+      event: { ...event.event, seq: 100, time: createdAt + 65_000, data: { ...event.event.data, source: { kind: 'user', rpcId: 'old' } } },
     }
-    assert.deepEqual(retired, scenario === 'Codex' ? [] : [false])
-    assert.equal(access.storage.length, scenario === 'Codex' ? 1 : 0)
+    outbox.observe(session, [exactEcho], scenario === 'changed epoch' ? 'replacement' : 'original', 100)
+    assert.equal(outbox.get('old'), undefined)
+    assert.deepEqual(retired, [true])
+    assert.equal(access.storage.length, 0)
   })
 }
 
-test('reopening a session clears a thirteen-hour-old parked message from storage on its first live tail', async t => {
+test('reopening a session preserves an indeterminate parked message across unrelated live tail until explicitly dismissed', async t => {
   const session = { ...metadata, id: 'hhpi:machine:source:claude:thread', engine: 'claude' }
   const storage = new BrowserStorage(), scope = 'restored-ghost', ctx = new Context()
   const saved = { ...operation('parked-from-morning'), sessionId: session.id }
@@ -670,8 +755,84 @@ test('reopening a session clears a thirteen-hour-old parked message from storage
   try {
     await ref.ready
     const face = ref.binding.session as RemoteSourceSession
-    assert.deepEqual(face.getSnapshot().pendingSubmissions, [])
+    assert.equal(face.deliveries.getSnapshot().length, 1)
+    assert.equal(face.deliveries.getSnapshot()[0]?.state, 'confirming')
+    assert.notEqual(storage.getItem(key), null)
+    await face.discardSubmission(saved.operationId)
     assert.deepEqual(face.deliveries.getSnapshot(), [])
     assert.equal(storage.getItem(key), null)
   } finally { ref.release() }
+})
+
+test('outbox enqueue reclaims optional reading caches on QuotaExceededError while keeping drafts intact', async t => {
+  const storage = new BrowserStorage()
+  const quotaChars = 4000
+  const usedChars = (): number => [...storage.values.entries()].reduce((sum, [k, v]) => sum + k.length + v.length, 0)
+  const rawSet = storage.setItem.bind(storage)
+  storage.setItem = (key, value) => {
+    const existing = storage.values.get(key)
+    const nextUsed = usedChars() - (existing ? key.length + existing.length : 0) + key.length + value.length
+    if (nextUsed > quotaChars) throw new DOMException('QuotaExceededError', 'QuotaExceededError')
+    rawSet(key, value)
+  }
+  storage.setItem('official-composer-draft', 'keep my draft text')
+  storage.setItem('hhpi:reading:v1:other-host:session-1', 'x'.repeat(2400))
+  storage.setItem('hhpi:reading:v1:other-host:session-2', 'y'.repeat(1200))
+  const outbox = new RemoteOutbox(async request => accepted(request))
+  t.after(() => outbox.dispose())
+  outbox.setStorage({ storage, scope: 'account-host' })
+  const delivery = await outbox.enqueue(operation('quota-reclaim-msg'))
+  assert.equal(delivery.state, 'queued')
+  assert.equal(storage.getItem('official-composer-draft'), 'keep my draft text', 'user drafts must never be evicted')
+  assert.equal(storage.getItem('hhpi:reading:v1:other-host:session-1'), null, 'largest optional reading cache body is evicted first')
+  assert.equal(storage.getItem('hhpi:reading:v1:other-host:session-2'), 'y'.repeat(1200), 'eviction stops as soon as space is freed')
+})
+
+for (const image of [false, true]) test(`offline ${image ? 'image' : 'text'} with no localStorage mirror survives reload and delivers once`, { timeout: 3000 }, async t => {
+  const storage = new BrowserStorage(), access = { storage, scope: 'offline-reload' }
+  storage.failWrites = true
+  const session = { ...metadata, capabilities: { ...metadata.capabilities, images: true } }
+  const request = { ...operation('no-mirror'), ...(image && { images: [{ mediaType: 'image/png' as const, data: 'YWJj' }] }) }
+  const first = new RemoteOutbox(async () => assert.fail('offline source dispatched'))
+  first.setStorage(access); first.acceptCatalog([{ ...session, status: 'offline' }])
+  const saved = await (image ? first.admit(request) : first.enqueue(request))
+  assert.equal(saved.volatile, undefined)
+  first.start(request.operationId); first.dispose()
+  assert.equal(storage.length, 0)
+  const writes: SourceOperation[] = []
+  const restored = new RemoteOutbox(async value => { writes.push(value); return accepted(value) })
+  t.after(() => restored.dispose())
+  restored.setStorage(access); restored.acceptCatalog([session])
+  await when(restored.view(session.id), () => restored.get(request.operationId)?.state === 'accepted')
+  assert.deepEqual(writes, [request])
+  assert.equal(storage.length, 0)
+})
+
+test('offline text refuses admission when both storage authorities fail', async t => {
+  const storage = new BrowserStorage(); storage.failWrites = true
+  const unavailable = () => ({ async read() { return undefined }, async transition(): Promise<never> { throw new DOMException('Full', 'QuotaExceededError') } })
+  const outbox = new RemoteOutbox(async () => assert.fail('unexpected dispatch'), undefined, undefined, unavailable)
+  t.after(() => outbox.dispose())
+  outbox.setStorage({ storage, scope: 'no-capacity' }); outbox.acceptCatalog([{ ...metadata, status: 'offline' }])
+  await assert.rejects(outbox.admit(operation('unaccepted')), { message: 'This message could not be saved while offline. Your draft has been kept.' })
+  assert.equal(outbox.get('unaccepted'), undefined)
+})
+
+test('reload reconciles a ledger-only in-flight operation by its original receipt', { timeout: 3000 }, async t => {
+  const storage = new BrowserStorage(), access = { storage, scope: 'ledger-only-inflight' }
+  storage.failWrites = true
+  const request = operation('uncertain-text'), entered = Promise.withResolvers<void>(), reply = Promise.withResolvers<SourceReceipt>()
+  const first = new RemoteOutbox(() => { entered.resolve(); return reply.promise })
+  first.setStorage(access); first.acceptCatalog([metadata])
+  await first.enqueue(request); first.start(request.operationId)
+  await entered.promise; first.dispose(); reply.resolve(accepted(request))
+  const lookups: string[] = []
+  const restored = new RemoteOutbox(async () => assert.fail('in-flight operation was sent twice'), async op => {
+    lookups.push(op.operationId); return accepted(op)
+  })
+  t.after(() => restored.dispose())
+  restored.setStorage(access); restored.acceptCatalog([metadata])
+  await when(restored.view(metadata.id), () => restored.get(request.operationId)?.state === 'accepted')
+  assert.deepEqual(lookups, [request.operationId])
+  assert.equal(storage.length, 0)
 })

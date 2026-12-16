@@ -11,10 +11,11 @@ import { sourceSessionId } from '../../src/remote/protocol.ts'
 import type { RemoteSourceSession } from '../../src/client/remote-sessions.ts'
 import { NativeActionOwner } from '../../src/client/remote-native-actions.ts'
 import { SourceDirectory } from '../../src/client/source-capabilities.ts'
-import { installRemoteNativeFork, nativeForkTurn, RemoteNativeForkAction } from '../../src/client/remote-native-fork.tsx'
+import { installRemoteNativeFork, nativeForkTurn, acpForkTurn, RemoteNativeForkAction } from '../../src/client/remote-native-fork.tsx'
 import { WorkspacePaneProvider } from '../../src/client/surface/pane-context.tsx'
 import type { WorkspacePaneNavigation } from '../../src/client/pane-navigation.ts'
 import { memoryOperations } from '../fixtures/operation-transactions.ts'
+vi.mock('@deepseek-ai/dsh-client-ui-primitives', async () => (await import('../fixtures/native-task-primitives.tsx')).nativeTaskPrimitives)
 
 function fixture() {
   const metadata = { id: sourceSessionId({ machineId: 'machine', sourceId: 'source', engine: 'codex', nativeId: 'original:thread' }),
@@ -65,7 +66,7 @@ test('an explicitly rejected message branch shows a local failure and keeps the 
   const f = fixture(), user = userEvent.setup()
   f.onWrite(async () => ({ status: 'rejected', message: 'Native source rejected the message boundary' }))
   render(<f.Action/>); await user.click(screen.getByRole('button', { name: 'Branch from this message' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent(/did not create this message branch/)
+  expect(await screen.findByRole('alert')).toHaveTextContent(/Could not create the fork/)
   expect(screen.getByRole('button', { name: 'Branch from this message' })).toBeEnabled()
   expect(f.opened).not.toHaveBeenCalled(); expect(f.calls).toHaveLength(1); expect(f.receipts).toHaveLength(0)
 })
@@ -101,4 +102,53 @@ test('the actual assistant-action installer requires its rendered Pane binding a
   expect(screen.queryByRole('button', { name: /message branch|from this message/ })).toBeNull(); expect(bind).not.toHaveBeenCalled()
   expect(nativeForkTurn('codex:another-thread:exact-turn:item', f.metadata.nativeId)).toBeUndefined()
   expect(nativeForkTurn('codex:%ZZ:turn:item', f.metadata.nativeId)).toBeUndefined()
+})
+
+test('ACP sessions enable per-message fork when thread/fork is writable and derive turn boundary from metadata/messageId', async () => {
+  const metadata = {
+    id: sourceSessionId({ machineId: 'machine', sourceId: 'agy-src', engine: 'antigravity', nativeId: 'acp-sess-1' }),
+    machineId: 'machine', sourceId: 'agy-src', engine: 'antigravity', nativeId: 'acp-sess-1',
+    title: 'ACP task', cwd: '/workspace', status: 'idle', updatedAt: 1, activeTurnId: null, pendingRequests: [],
+    capabilities: { send: true, steer: true, cancel: true, approve: true, files: true },
+    agent: { provider: 'antigravity', model: 'gemini-4' },
+  } as SourceSession
+  const calls: CodexCall[] = [], opened = vi.fn()
+  const owner = new NativeActionOwner({
+    async call(request) { calls.push(request); return { status: 'accepted', message: 'Forked', result: { thread: { id: 'acp-child-1' } } } },
+    async receipt() { return { status: 'accepted', message: 'Forked', result: { thread: { id: 'acp-child-1' } } } },
+  }, { createLedger: memoryOperations })
+  owner.setStorage({ storage: localStorage, scope: 'acp-fork-account' })
+  let forkMethod: 'write' | undefined = 'write'
+  const api: Pick<HhpiRemoteApi, 'nativeCapabilities' | 'nativeCall'> = {
+    async nativeCapabilities() {
+      return { ok: true, value: { protocolVersion: '0.165.0', runtime: 'acp', methods: forkMethod ? { 'thread/fork': forkMethod } : {}, unavailable: {} } }
+    },
+  }
+  const directory = new SourceDirectory(api, metadata.sourceId)
+  const session = {
+    sessionId: metadata.id,
+    metadata: { getSnapshot: () => metadata, subscribe: () => () => {} },
+    nativeActions: owner,
+    sourceDirectory: () => directory,
+    getSnapshot: () => ({ removed: false }),
+  } as unknown as RemoteSourceSession
+  onTestFinished(() => { owner.dispose(); directory.dispose() })
+
+  expect(acpForkTurn('acp-sess-1:2:1', 'acp-sess-1')).toBe('turn:2')
+  expect(acpForkTurn('acp-sess-1:step_9', 'acp-sess-1', 4)).toBe('turn:4')
+
+  const view = render(<RemoteNativeForkAction session={session} messageId="acp-sess-1:2:1" finished chinese={false} open={opened}/>)
+  const btn = await screen.findByRole('button', { name: 'Branch from this message' })
+  await userEvent.setup().click(btn)
+  await waitFor(() => expect(opened).toHaveBeenCalledWith(sourceSessionId({ ...metadata, nativeId: 'acp-child-1' })))
+  expect(calls).toHaveLength(1)
+  expect(calls[0]).toMatchObject({ sourceId: 'agy-src', method: 'thread/fork', params: { threadId: 'acp-sess-1', lastTurnId: 'turn:2', excludeTurns: true } })
+  view.unmount()
+
+  forkMethod = undefined
+  const noForkDir = new SourceDirectory(api, metadata.sourceId)
+  onTestFinished(() => noForkDir.dispose())
+  const noForkSession = { ...session, sourceDirectory: () => noForkDir } as unknown as RemoteSourceSession
+  render(<RemoteNativeForkAction session={noForkSession} messageId="acp-sess-1:2:1" finished chinese={false} open={opened}/>)
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Branch from this message' })).toBeNull())
 })

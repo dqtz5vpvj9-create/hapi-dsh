@@ -31,7 +31,7 @@ function store<T>(initial: T) {
 }
 function official(name: string, extension = true, rendering = true): { apply(ctx: Context): void; inject: string[]; [key: string]: unknown } {
   const metadata = require(`${name}/package.json`)
-  assert.equal(metadata.version, '0.2.2-rc.1')
+  assert.equal(metadata.version, '0.3.0-rc.2')
   if (extension) assert.ok(metadata.hhpiSourceExtension, `${name} must be an installed source build`)
   let registration: { factory(resolve: (id: string) => unknown): ReturnType<typeof official> } | undefined
   // Client factories retain their lexical Window. Give them the actual DOM
@@ -72,7 +72,7 @@ async function facadeClasses() {
       const mutations = {
         'short-client-page': ['const PAGE_EVENTS = 160', 'const PAGE_EVENTS = 20'],
         'evict-resident-history': ['entriesBySeq(extending ? [...this.state.entries, ...page.entries] : page.entries)', 'entriesBySeq(page.entries)'],
-        'reuse-stale-tail': ['if (!this.state.hasAfter && !this.error && this.seqs.length > 0 && this.stateEpoch === epoch)', 'if (!this.error && this.seqs.length > 0 && this.stateEpoch === epoch)'],
+        'reuse-stale-tail': ['fresh ||= this.state.hasAfter || this.error !== undefined', 'fresh ||= this.error !== undefined'],
       } as const
       const mutation = mutations[fault as keyof typeof mutations]
       assert.ok(mutation && contents.includes(mutation[0]), 'the selected fault must match the current production seam')
@@ -100,7 +100,7 @@ export async function fixture(t: TestContext, options: { preparedChatSource?: st
   Object.defineProperty(dom.window.document, 'fonts', { configurable: true,
     value: Object.assign(new dom.window.EventTarget(), { ready: Promise.resolve(), status: 'loaded', check: () => true }) })
   const restored: (() => void)[] = []
-  for (const key of ['window', 'document', 'navigator', 'Node', 'Element', 'HTMLElement', 'MutationObserver', 'localStorage', 'sessionStorage', 'getComputedStyle', 'DOMRect', 'Range']) {
+  for (const key of ['window', 'document', 'navigator', 'Node', 'Element', 'HTMLElement', 'MutationObserver', 'localStorage', 'sessionStorage', 'getComputedStyle', 'DOMRect', 'Range', 'AbortController', 'AbortSignal']) {
     const descriptor = Object.getOwnPropertyDescriptor(globalThis, key)
     Object.defineProperty(globalThis, key, { configurable: true, value: Reflect.get(dom.window, key) })
     restored.push(() => { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else Reflect.deleteProperty(globalThis, key) })
@@ -110,7 +110,7 @@ export async function fixture(t: TestContext, options: { preparedChatSource?: st
   if (options.seed) options.seed(index, sourceMetadata)
   else index.edit(sourceMetadata, () => { for (let i = 1; i <= 1440; ++i) index.put(`item-${i}`, message(i)) })
   const { RemoteSessions } = await facadeClasses()
-  const controllerRoot = resolve(require.resolve('@deepseek-ai/dsh-api-session-controller/package.json'), '..')
+  const controllerRoot = process.env.HHPI_DSH_SOURCE ? resolve(process.env.HHPI_DSH_SOURCE, 'packages/api/session-controller') : resolve(require.resolve('@deepseek-ai/dsh-api-session-controller/package.json'), '..')
   const { createWindowCommitFactory } = require(resolve(controllerRoot, 'lib/types/client/sessions/window-commit.js'))
   const initialList: SessionListState = { ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }
   const original = { list: store(initialList), windowCommit: createWindowCommitFactory(),
@@ -146,7 +146,7 @@ export async function fixture(t: TestContext, options: { preparedChatSource?: st
   const generation = store({} as never)
   ctx.reflect.provide('remote', { $on: () => () => {}, $stream: <Item>(options: import('@deepseek-ai/dsh-api-gateway/client').RemoteStreamOptions<Item>) => new RemoteStream({ generation }, options) } as unknown as Context['remote'])
   ctx.reflect.provide('remote.session', {} as never)
-  ctx.reflect.provide('remoteAccess', { source: () => store(true) } as unknown as Context['remoteAccess'])
+  ctx.reflect.provide('remoteAccess', { source: () => store(true), whenAccess: () => () => {} } as unknown as Context['remoteAccess'])
   const localeState = store({ revision: 0, active: 'en' })
   const locale = { ...localeState, register: () => () => {}, bind: () => (key: string) => key }
   ctx.reflect.provide('locale', locale as unknown as Context['locale'])
@@ -157,6 +157,8 @@ export async function fixture(t: TestContext, options: { preparedChatSource?: st
   ctx.reflect.provide('fileDrag', { actions: {} } as Context['fileDrag'])
   ctx.reflect.provide('sidebarRight', { openResource: () => {}, openTab: () => {} } as unknown as Context['sidebarRight'])
   if (rendering) await prepareOfficialBrowserLibrary()
+  ctx.reflect.provide('modules', {} as Context['modules'])
+  ctx.reflect.provide('uiResponsive', { compact: store(false) } as unknown as Context['uiResponsive'])
   await ctx.plugin(plugin('@deepseek-ai/dsh-client-ui-renderer'))
   if (rendering) {
     await ctx.plugin(plugin('@deepseek-ai/dsh-client-shortcuts', false))
@@ -164,7 +166,9 @@ export async function fixture(t: TestContext, options: { preparedChatSource?: st
   }
   ctx.slots.installLocale({ ...localeState, bind: () => (key: string) => key })
   await ctx.plugin(plugin('@deepseek-ai/dsh-client-ui-session'))
-  await ctx.plugin(plugin('@deepseek-ai/dsh-client-ui-conversation'))
+  ctx.reflect.provide('remote.sessionStatus', {} as never)
+  await ctx.plugin(plugin('@deepseek-ai/dsh-client-ui-session-status', false))
+  await ctx.plugin(plugin('@deepseek-ai/dsh-client-ui-conversation'), { maxConcurrentFileUploads: store(2) })
   await ctx.plugin(options.preparedChatSource ? await preparedChat(options.preparedChatSource) : plugin('@deepseek-ai/dsh-client-ui-chat'))
   const canonical = sessions.retain(sourceMetadata.id as SessionBinding['sessionId'], { source: 'hapiWorkspace' }); references.push(canonical)
   await canonical.ready

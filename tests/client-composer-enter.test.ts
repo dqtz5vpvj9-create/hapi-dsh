@@ -54,16 +54,23 @@ test('both Ctrl and Cmd submit once through the ordinary owner and never insert 
   }
 })
 
-test('composition confirmation remains browser-owned, including legacy 229 and the late closing Enter', () => {
+test('IME keys remain browser-owned and a late unmarked closing Enter cannot submit or insert a newline', () => {
   const f = fixture()
   for (const event of [key({ isComposing: true }), key({ keyCode: 229 })]) {
     assert.equal(f.behavior.handle(event, true), false); assert.equal(event.defaultPrevented, false)
   }
   f.behavior.compositionStart(); const composing = key({ ctrlKey: true })
   assert.equal(f.behavior.handle(composing, true), false)
-  f.behavior.compositionEnd(); f.advance(9)
-  assert.equal(f.behavior.handle(key(), true), false)
-  f.advance(1); assert.equal(f.behavior.handle(key(), true), true)
+  f.behavior.compositionEnd(); f.advance(39)
+  const closing = key()
+  assert.equal(f.behavior.handle(closing, true), true)
+  assert.equal(closing.stopped, true); assert.equal(closing.defaultPrevented, true)
+  assert.equal(f.arbitration(), 0)
+  f.advance(1)
+  const newline = key()
+  assert.equal(f.behavior.handle(newline, true), true)
+  assert.equal(newline.stopped, true); assert.equal(newline.defaultPrevented, false)
+  assert.equal(f.arbitration(), 1)
   assert.equal(f.sent(), 0)
 })
 
@@ -184,6 +191,9 @@ test('staged image uploads block Enter until the receipt is ready while inline i
   const owner = (uploads: object) => ({ attachments: [image], uploads }) as unknown as Parameters<typeof inspectComposerAttachments>[0]
   const ids = ['selected-image' as DraftAttachmentId]
   assert.equal(inspectComposerAttachments(owner({}), ids), 'ready')
+  assert.equal(inspectComposerAttachments(owner({}), ids, 'remote-path'), 'uploading')
+  assert.equal(inspectComposerAttachments(owner({ 'selected-image': { status: 'ready' } }), ids, 'remote-path'), 'uploading')
+  assert.equal(inspectComposerAttachments(owner({ 'selected-image': { status: 'ready', receiptId: 'source-receipt' } }), ids, 'remote-path'), 'ready')
   assert.equal(inspectComposerAttachments(owner({ 'selected-image': { status: 'uploading', loaded: 0 } }), ids), 'uploading')
   assert.equal(inspectComposerAttachments(owner({ 'selected-image': { status: 'error', message: 'refused' } }), ids), 'error')
   assert.equal(inspectComposerAttachments(owner({ 'selected-image': { status: 'ready', receiptId: 'source-receipt' } }), ids), 'ready')

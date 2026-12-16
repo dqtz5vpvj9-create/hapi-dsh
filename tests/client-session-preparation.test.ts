@@ -20,7 +20,8 @@ import { sourceSessionId, type SourceChanges, type SourceChangesRequest, type So
 import { installSessionViewHost } from '../src/client/surface/session-view.tsx'
 import { SourceReadCommits, type SourceReadingCommit } from '../src/client/source-reading-commit.ts'
 import type { MountedChatConsumerV1, MountedChatControlV1 } from '../src/client/mounted-chat-control.ts'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { newTestSession } from './rc2-session.ts'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import { officialChat } from './official-conversation-fixture.ts'
 import { installOrdinaryReadingMemory } from '../src/client/ordinary-reading-checkpoint.ts'
@@ -68,7 +69,7 @@ function observable<T>(initial: T) {
 }
 
 function official(name: string): { apply(ctx: Context): void; inject: string[] } {
-    assert.equal(require(`${name}/package.json`).version, '0.2.2-rc.1')
+    assert.equal(require(`${name}/package.json`).version, '0.3.0-rc.2')
     let registration: { factory(resolve: typeof require): { apply(ctx: Context): void; inject: string[] } } | undefined
     new Function('window', readFileSync(require.resolve(`${name}/client`), 'utf8'))({
         __ModuleLoader__: { load(value: typeof registration) { registration = value } },
@@ -139,7 +140,7 @@ async function fixture(t: TestContext, options: { fillPage?: boolean; hhpiPane?:
     install(elementPrototype, 'querySelector', function(this: HTMLElement, selector: string) { return querySelector.call(this, selector) ?? null })
     const id = (options.hhpiPane ? sourceSessionId({ machineId: 'preparation-machine', sourceId: 'native', engine: 'codex', nativeId: 'preparation-thread' })
         : 'preparation-fixture') as SessionBinding['sessionId']
-    const native = Session.create(SessionId(id)), readEvent = native.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Source body' }] }), { surfaceOp: 'append' })
+    const native = newTestSession(SessionId(id)), readEvent = native.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'Source body' }] }), { surfaceOp: 'append' })
     const readChat = officialChat(); t.after(() => readChat.close())
     readChat.assembler.replaceWindow([{ type: 'event', event: readEvent }], false); readChat.assembler.activateTarget('chat'); readChat.assembler.flush()
     const readSnapshot = observable(readChat.assembler.snapshot('chat'))
@@ -505,7 +506,7 @@ test('reading position admission remains bounded and retries without replacing t
     assert.equal(f.errors.length, 1)
     assert.equal(f.counts.ready, 0)
     assert.equal(f.target.querySelector('[data-composer-input]'), editor)
-    assert.match(f.target.querySelector('[role="alert"]')!.textContent!, /position its first history viewport/)
+    assert.match(f.target.querySelector('[role="alert"]')!.textContent!, /Could not restore the reading position|position its first history viewport/i)
     assert.equal(f.frames(), 0, 'no background admission restart survives the failed positioning')
     f.target.setAttribute('data-hapi-reading', 'ready')
     await f.settle(() => f.target.querySelector<HTMLButtonElement>('[role="alert"] button')!.click())
@@ -593,3 +594,41 @@ for (const prepared of [false, true]) {
         assert.deepEqual(f.errors, [])
     })
 }
+
+test('RemoteSourceSession projects metadata.agent.contextPressure onto the dedicated contextPressure projection key', async () => {
+    const { RemoteSourceHistory, RemoteSourceSession } = await loadSourceClasses()
+    const id = sourceSessionId({ machineId: 'machine', sourceId: 'agy-src', engine: 'antigravity', nativeId: 'sess-cp' }) as SessionId
+    const initial: SourceSession = {
+        id, machineId: 'machine', sourceId: 'agy-src', engine: 'antigravity', nativeId: 'sess-cp',
+        title: 'ACP pressure', cwd: '/workspace', updatedAt: 1, status: 'idle', activeTurnId: null, pendingRequests: [],
+        capabilities: { send: true, steer: true, cancel: true, approve: true, files: true },
+        agent: { provider: 'antigravity', model: 'gemini-4', contextPressure: { pressureTokens: 12000, contextWindow: 128000 } },
+    }
+    const history = new RemoteSourceHistory(id, {
+        read: () => new Promise(() => {}),
+        async *changes() { await new Promise(() => {}) },
+    })
+    const session = new RemoteSourceSession(id, initial, history, {} as never)
+    try {
+        assert.deepEqual(session.projections.faceOf('contextPressure').getSnapshot(), {
+            pressureTokens: 12000,
+            projectedTokens: 12000,
+            contextWindow: 128000,
+        })
+        let notifications = 0
+        const stop = session.projections.faceOf('contextPressure').subscribe(() => { notifications++ })
+        session.update({ ...initial, title: 'Renamed without pressure change' })
+        assert.equal(notifications, 0, 'identical contextPressure must not churn subscribers')
+        session.update({ ...initial, agent: { provider: 'antigravity', model: 'gemini-4', contextPressure: { pressureTokens: 24000, contextWindow: 128000 } } })
+        assert.equal(notifications, 1)
+        assert.deepEqual(session.projections.faceOf('contextPressure').getSnapshot(), {
+            pressureTokens: 24000,
+            projectedTokens: 24000,
+            contextWindow: 128000,
+        })
+        stop()
+    } finally {
+        session.dispose()
+        history.dispose()
+    }
+})

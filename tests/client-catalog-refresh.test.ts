@@ -63,12 +63,12 @@ test('cancelled catalog reads do not create an unavailable status', async () => 
 
 test('known Runner errors describe the user impact and unsupported attention reads stay silent', () => {
     for (const [reason, expected] of [
-        ['The paired source Runner is unavailable', '远端节点当前离线或连接已断开，请稍后重试。'],
-        ['Source reader failed: TARGET_UNAVAILABLE', '远端节点或会话暂时不可用，请点击重试。'],
-        ['hhpi/read failed: Codex rollout file missing (TARGET_UNAVAILABLE)', 'Codex rollout file missing (TARGET_UNAVAILABLE)'],
-        ['No registered source owns this session identity. (TARGET_UNAVAILABLE)', '当前节点未注册该会话所属的数据源，请等待原机器连接或从侧边栏重新打开。'],
-        ['The native transcript is unavailable', '无法读取会话历史，该会话可能尚未生成记录或远端已离线。'],
-        ['This source no longer permits sending', '当前会话暂时无法发送消息，已为你保留草稿。'],
+        ['The paired source Runner is unavailable', '所在机器当前离线或连接已断开，请稍后重试。'],
+        ['Source reader failed: TARGET_UNAVAILABLE', '所在机器或会话暂时不可用，请点击重试。'],
+        ['hhpi/read failed: Codex rollout file missing (TARGET_UNAVAILABLE)', '该 Codex 会话记录文件不存在或已被移除。'],
+        ['No registered source owns this session identity. (TARGET_UNAVAILABLE)', '当前机器未连接该会话所属的 Agent，请等待机器上线或重新选择会话。'],
+        ['The native transcript is unavailable', '当前会话记录暂不可用，请稍后重试。'],
+        ['This source no longer permits sending', '当前会话暂不支持发送此消息，草稿已保留。'],
         ['The saved-message queue is full', '待发送队列已满，已为你保留草稿。'],
     ] as const) assert.equal(noticeText(new Error('client api: hhpi/operate failed: ' + reason)), expected)
     assert.equal(classifyClientError(new Error('The original Runner attention service refused the read (404).')), 'cancel')

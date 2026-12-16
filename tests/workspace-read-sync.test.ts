@@ -158,16 +158,20 @@ test('durable read outbox recovery completes before optional source-head reads s
     } finally { gate.resolve(); await refreshing; await flush(); sync.dispose(); service.close() }
 })
 
-test('a stale seen CAS does not retry across another client manual-unread revision', async () => {
+test('one delayed seen report advances the watermark and retains another client’s manual unread', async () => {
     const view = fixture(), service = new ReadStateService({ path: ':memory:' }), context = { scope, authorizeSource() {} }, api = apiFor(service)
-    const sync = new SourceReadSync(view.controller, api, view.options)
+    let writes = 0
+    const sync = new SourceReadSync(view.controller, { ...api, appReadStateWrite: async (...args) => {
+        writes++; return api.appReadStateWrite(...args)
+    } }, view.options)
     try {
         await sync.refresh()
         await service.appReadStateWrite(context, { source: route, deviceId: 'other', operationId: 'newer-unread', expectedRevision: 0,
             intent: { kind: 'unread', at: 42 } })
         sync.commitReading('display', route, position(40), 40); await flush()
         const state = await service.appReadState(context, { source: route })
-        assert.equal(state?.revision, 1); assert.equal(state?.manualUnreadAt, 42)
+        assert.equal(writes, 1); assert.equal(state?.revision, 2); assert.equal(state?.manualUnreadAt, 42)
+        assert.deepEqual(state?.seen, { position: position(40), at: 40 })
         assert.equal(view.sidebar.isUnread('display', 40), true)
     } finally { sync.dispose(); service.close() }
 })
@@ -616,4 +620,104 @@ test('a half-open read has a thirty-second budget and retries without waiting fo
         stuck.resolve(ok([null])); await flush()
         assert.equal(view.sidebar.getSnapshot().seen.display, 11); assert.equal(view.errors.length, 0)
     } finally { stuck.resolve(ok([null])); sync.dispose(); service.close() }
+})
+
+test('a deleted local session inside a 200-item batch isolates logarithmically without a 200-RPC fanout storm', async () => {
+    const view = fixture(), service = new ReadStateService({ path: ':memory:' })
+    const routes = Array.from({ length: 200 }, (_, index) => sourceRoute('local', sourceSessionId({ ...identity, nativeId: `local-${index}` }), 'local'))
+    const deleted = routes[173]!
+    const rows = Object.fromEntries(routes.map(source => [source.sessionId, { id: source.sessionId, hostId: source.hostId, sourceSessionId: source.sessionId, updatedAt: 1 }]))
+    view.controller.getSnapshot = (() => ({ catalog: { byId: rows } })) as unknown as WorkspaceController['getSnapshot']
+    const api = apiFor(service, { scope, authorizeSource(source) {
+        if (source.sessionId === deleted.sessionId) throw new RemoteError('gateway/internal', 'The native conversation is unavailable.', {})
+    } })
+    let batchCalls = 0, singleCalls = 0
+    const states: SourceReadStatus[] = []
+    const sync = new SourceReadSync(view.controller, { ...api,
+        appReadStates: request => { batchCalls++; return api.appReadStates(request) },
+        appReadState: request => { singleCalls++; return api.appReadState(request) },
+    }, { ...view.options, routeForRow: row => sourceRoute(row.hostId, row.sourceSessionId, 'local') }, state => states.push(state))
+    try {
+        await sync.refresh()
+        assert.equal(singleCalls <= 4, true, `expected <=4 individual reads, got ${singleCalls}`)
+        assert.equal(batchCalls <= 14, true, `expected <=14 batch splits, got ${batchCalls}`)
+        assert.ok(['unavailable', 'ready'].includes(view.sidebar.getSnapshot().readStatus[deleted.sessionId] ?? ''), 'deleted row is isolated cleanly without erroring the batch')
+        assert.equal(states.at(-1), 'ready', 'missing deleted session leaves healthy batch ready')
+        const prevSingles = singleCalls
+        await sync.refresh()
+        assert.equal(singleCalls, prevSingles, 'subsequent refresh skips cooled-down deleted session with 0 individual reads')
+    } finally { sync.dispose(); service.close() }
+})
+
+test('terminal ACP_WORKSPACE_UNAVAILABLE head read failure cools down permanently across refreshes and reconnects until updatedAt changes', async () => {
+    const service = new ReadStateService({ path: ':memory:' }), view = fixture(), api = apiFor(service)
+    let headCalls = 0
+    let currentUpdatedAt = 50
+    const baseRow = view.controller.getSnapshot().catalog.byId.display!
+    view.controller.getSnapshot = (() => ({
+        catalog: { byId: { display: { ...baseRow, updatedAt: currentUpdatedAt } } },
+    })) as unknown as WorkspaceController['getSnapshot']
+
+    // Pre-populate a seen watermark older than updatedAt so resolveHeadBatch tries to resolve the head
+    await service.appReadStateWrite({ scope, authorizeSource() {} }, {
+        deviceId: 'other-device',
+        source: route,
+        operationId: 'op-seed-seen',
+        expectedRevision: 0,
+        intent: { kind: 'seen', position: position(10), at: 10 },
+    })
+
+    const sync = new SourceReadSync(view.controller, api, {
+        ...view.options,
+        headForRow: async () => {
+            headCalls++
+            throw Object.assign(new Error('The ACP session has no trusted workspace.'), {
+                code: 'hhpi/source:HISTORY_UNAVAILABLE',
+                details: {
+                    sourceCode: 'HISTORY_UNAVAILABLE',
+                    causeCode: 'ACP_WORKSPACE_UNAVAILABLE',
+                    causeMessage: 'The ACP session has no trusted workspace.',
+                },
+            })
+        },
+    })
+    try {
+        // First refresh tries headForRow once and hits terminal ACP_WORKSPACE_UNAVAILABLE
+        await sync.refresh(); await flush()
+        assert.equal(headCalls, 1)
+
+        // Repeated refreshes MUST NOT re-poll the terminal session
+        await sync.refresh(); await flush()
+        await sync.refresh(); await flush()
+        assert.equal(headCalls, 1, 'terminal ACP_WORKSPACE_UNAVAILABLE must not retry on subsequent refreshes')
+
+        // Reconnect MUST NOT clear terminal ACP_WORKSPACE_UNAVAILABLE cooldown
+        sync.reconnect(); await flush()
+        await sync.refresh(); await flush()
+        assert.equal(headCalls, 1, 'reconnect must keep terminal ACP_WORKSPACE_UNAVAILABLE cooled down')
+
+        // Manual markSeen transitions to unavailable without spamming another RPC
+        view.sidebar.requestMarkSeen('display'); await flush()
+        assert.equal(headCalls, 1)
+        assert.equal(view.sidebar.getSnapshot().readStatus.display, 'unavailable')
+
+        // Only when catalog updatedAt genuinely advances should it re-check once
+        currentUpdatedAt = 60
+        await sync.refresh(); await flush()
+        assert.equal(headCalls, 2)
+    } finally { sync.dispose(); service.close() }
+})
+
+test('a projected readable head skips source queries and uses source sequence for unread', async () => {
+    const f = fixture(), service = new ReadStateService({ path: ':memory:' })
+    Object.assign(f.row, { updatedAt: 100, projectionValues: { hhpiSource: { readableHead: { position: position(9), at: 80 } } } })
+    await service.appReadStateWrite({ scope, authorizeSource() {} }, { source: route, deviceId: 'other', operationId: 'seen9',
+        expectedRevision: 0, intent: { kind: 'seen', position: position(9), at: 80 } })
+    let calls = 0
+    const sync = new SourceReadSync(f.controller, apiFor(service), { ...f.options, headForRow: async () => { calls++; return null } })
+    try {
+        await sync.refresh(); await flush()
+        assert.equal(f.sidebar.isUnread('display', 100), false)
+        assert.equal(calls, 0)
+    } finally { sync.dispose(); service.close() }
 })

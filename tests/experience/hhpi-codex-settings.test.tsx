@@ -7,6 +7,7 @@ import { SourceControls, installComposerPicker, type InputProps } from '../../sr
 import { afterEach, expect, test, vi } from 'vitest'
 import { CodexSettingsController } from '../../src/client/remote-codex-controls.tsx'
 import { CodexActions } from '../../src/client/remote-codex-actions.tsx'
+import { SourcePlanActions, SourcePlanOperation } from '../../src/client/source-plan.tsx'
 import type { HhpiRemoteApi } from '../../src/hhpi-api.ts'
 import type { SourceSession } from '../../src/remote/protocol.ts'
 import type { CodexCall, CodexCallResult } from '../../src/remote/codex-access.ts'
@@ -74,7 +75,7 @@ test('registered native composer keeps one remote service across renders and ope
     locale: { getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {} },
     slots: {
       inject: (_name: string, install: () => () => void) => install(),
-      register: (_spec: unknown, entry: typeof Entry) => { Entry = entry; return () => {} },
+      register: (spec: {name: string}, entry: typeof Entry) => { if (spec.name === 'conversation.input.right') Entry = entry; return () => {} },
       entries: () => [], subscribe: () => () => {},
     },
   } as unknown as Context
@@ -189,6 +190,7 @@ test('model selection displays the source name, submits its original ID and retu
   render(<><textarea aria-label="Unsent draft" defaultValue="Keep this unsent paragraph"/><SettingsSeat controller={f.controller}/></>)
   const draft = screen.getByRole('textbox', { name: 'Unsent draft' }), user = userEvent.setup()
   await user.click(screen.getByRole('button', { name: 'GPT-6-Astra' }))
+  expect(screen.getByRole('dialog', { name: 'Choose model' })).toBeVisible()
   await user.click(screen.getByRole('radio', { name: 'GPT-6.1-Sol' }))
   expect(screen.getByRole('button', { name: 'GPT-6-Astra' })).toBeInTheDocument()
   f.observeModel('second'); f.write.resolve({ status: 'accepted', message: 'native acknowledgement' })
@@ -203,12 +205,13 @@ test('an accepted permission change confirms the action without inventing curren
   const f = fixture(); await f.controller.refresh()
   const user = userEvent.setup(), view = render(<SettingsSeat controller={f.controller}/>)
   await user.click(screen.getByRole('button', { name: /Session permissions/ }))
+  expect(screen.getByRole('dialog', { name: 'Permissions' })).toBeVisible()
   await user.click(screen.getByRole('radio', { name: 'Workspace access' }))
   expect(screen.getByRole('radio', { name: 'Workspace access' })).not.toBeChecked()
   expect(screen.queryByText(/Applied:/)).not.toBeInTheDocument()
   f.write.resolve({ status: 'accepted', message: 'source accepted', result: {} })
   expect(await screen.findByText('Applied: Permissions: Workspace access')).toBeVisible()
-  expect(screen.getByText('The source has not reported the current permissions.')).toBeVisible()
+  expect(screen.getByText('Current permission mode is not available yet.')).toBeVisible()
   expect(screen.getByRole('radio', { name: 'Workspace access' })).not.toBeChecked()
   expect(f.controller.getSnapshot().data?.permission).toBeNull()
   const operationId = f.controller.getSnapshot().applied?.operationId
@@ -232,8 +235,11 @@ test('approval policy has its own native field and only source metadata checks i
   const user = userEvent.setup(); render(<SettingsSeat controller={f.controller}/>)
   await user.click(screen.getByRole('button', { name: /Session permissions/ }))
   const approval = screen.getByRole('radiogroup', { name: 'Approval requests' })
+  expect(approval).toBeVisible()
   await user.click(within(approval).getByRole('radio', { name: 'Ask when needed' }))
   await waitFor(() => expect(f.controller.getSnapshot().pending?.change).toEqual({ kind: 'approvalPolicy', value: 'on-request' }))
+  expect(screen.getByRole('button', { name: 'Refresh status' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: /Check source result|检查源会话结果/ })).not.toBeInTheDocument()
   expect(await f.controller.apply({ kind: 'approvalPolicy', value: 'never' })).toBe(false)
   expect(within(approval).getByRole('radio', { name: 'Ask when needed' })).not.toBeChecked()
   f.write.resolve({ status: 'accepted', message: 'source accepted', result: {} })
@@ -243,7 +249,7 @@ test('approval policy has its own native field and only source metadata checks i
   f.controller.observe({ ...metadata, codex: { ...metadata.codex!, settings: { approvalPolicy: 'on-request', activePermissionProfile: { id: ':workspace' } } } })
   await waitFor(() => expect(within(approval).getByRole('radio', { name: 'Ask when needed' })).toBeChecked())
   expect(screen.getByRole('radio', { name: 'Workspace access' })).toBeChecked()
-  expect(screen.queryByText('The source has not reported the current approval policy.')).not.toBeInTheDocument()
+  expect(screen.queryByText('Current approval policy is not available yet.')).not.toBeInTheDocument()
 })
 
 test('rejected or uncertain settings never show applied and unadvertised policy values cannot write', async () => {
@@ -285,7 +291,7 @@ test('services subpage isolates outer actions, returns focus and preserves retai
     refresh={async () => {}} apply={async () => false}
     actionsContent={(onSubpageChange, actionsOpen) => <CodexActions ctx={ctx} session={session} metadata={source} zh onSubpageChange={onSubpageChange} actionsOpen={actionsOpen}/>}/>
   const view = render(ui())
-  await user.click(screen.getByRole('button', { name: '插话' }))
+  await user.click(screen.getByRole('button', { name: '插话发送' }))
   expect(forInput).toHaveBeenCalledWith(bindingCtx)
   expect(submit).toHaveBeenCalledExactlyOnceWith('steer', 'click')
   await user.click(screen.getByRole('button', { name: '更多输入控件' }))
@@ -294,9 +300,9 @@ test('services subpage isolates outer actions, returns focus and preserves retai
   expect(screen.getByRole('button', { name: '立即插话发送' })).toBeVisible()
   expect(screen.queryByRole('textbox', { name: '会话名称' })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: '切换为规划模式' })).toBeVisible()
-  await user.click(screen.getByRole('button', { name: '源连接与后台任务' }))
+  await user.click(screen.getByRole('button', { name: '连接与后台任务' }))
   expect(await screen.findByText('Repository service')).toBeVisible()
-  const panel = screen.getByRole('dialog', { name: '源连接与后台任务' })
+  const panel = screen.getByRole('dialog', { name: '连接与后台任务' })
   expect(within(panel).queryByRole('button', { name: '搜索当前会话' })).not.toBeInTheDocument()
   expect(within(panel).queryByRole('button', { name: '立即插话发送' })).not.toBeInTheDocument()
   expect(within(panel).queryByRole('textbox', { name: '暂存草稿' })).not.toBeInTheDocument()
@@ -304,12 +310,13 @@ test('services subpage isolates outer actions, returns focus and preserves retai
   expect(panel.querySelector('.hapi-composer-overflow-section')).toHaveAttribute('hidden')
   expect(within(panel).getByText('已连接 · 已配置令牌 · 1 项工具')).toHaveClass('hapi-service-status')
   await user.click(within(panel).getByRole('button', { name: '返回会话操作' }))
-  expect(screen.getByRole('button', { name: '源连接与后台任务' })).toHaveFocus()
+  expect(screen.getByRole('button', { name: '连接与后台任务' })).toHaveFocus()
   expect(screen.getByRole('textbox', { name: '暂存草稿' })).toBe(parked)
   expect(parked).toHaveValue('保留附件说明，未保存')
-  await user.click(screen.getByRole('button', { name: '源连接与后台任务' }))
-  await screen.findByText('Repository service')
+  await user.click(screen.getByRole('button', { name: '连接与后台任务' }))
+  expect(await screen.findByText('Repository service')).toBeVisible()
   await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog', { name: '连接与后台任务' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: '更多输入控件' }))
   expect(screen.getByRole('dialog', { name: '更多输入控件' })).toBeVisible()
   expect(screen.getByRole('button', { name: '搜索当前会话' })).toBeVisible()
@@ -317,15 +324,15 @@ test('services subpage isolates outer actions, returns focus and preserves retai
   expect(f.writes).toHaveLength(0)
   // The inline action follows the retained input and current native turn.
   input.draft = '  '; view.rerender(ui())
-  expect(screen.queryByRole('button', { name: '插话' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '插话发送' })).not.toBeInTheDocument()
   input.attachmentIds = ['image']; view.rerender(ui())
-  expect(screen.getByRole('button', { name: '插话' })).toBeVisible()
+  expect(screen.getByRole('button', { name: '插话发送' })).toBeVisible()
   source.activeTurnId = null; view.rerender(ui())
-  expect(screen.queryByRole('button', { name: '插话' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '插话发送' })).not.toBeInTheDocument()
   source.activeTurnId = 'active-turn'; source.connection = { state: 'offline', observedAt: 1 }; view.rerender(ui())
-  expect(screen.queryByRole('button', { name: '插话' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '插话发送' })).not.toBeInTheDocument()
   source.connection = { state: 'online', observedAt: 2 }; input.phase = 'submitting'; view.rerender(ui())
-  expect(screen.queryByRole('button', { name: '插话' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: '插话发送' })).not.toBeInTheDocument()
   expect(submit).toHaveBeenCalledTimes(1)
 })
 
@@ -335,4 +342,59 @@ test.each(['antigravity', 'claude', 'future-acp'])('%s model receipts belong to 
   expect(() => assertNativeActionTarget({ sessionId, request })).not.toThrow()
   expect(() => assertNativeActionTarget({ sessionId, request: { ...request, params: { threadId: 'original', sessionId: 'foreign' } } })).toThrow(/different source/)
   expect(() => assertNativeActionTarget({ sessionId, request: { ...request, sourceId: 'foreign' } })).toThrow(/different source/)
+})
+
+test('SourcePlanActions enables Continue planning on Codex and Antigravity, but disables it on Claude and Hermes', async () => {
+  const ctx = { get: () => undefined, locale: { getSnapshot: () => ({ active: 'en' }), subscribe: () => () => {} } } as unknown as Context
+  const runCase = async (engine: 'codex' | 'antigravity' | 'claude' | 'hermes', modes: Array<{ mode: string; id: string }>) => {
+    const meta: SourceSession = {
+      id: `hhpi:machine:source:${engine}:plan-sess`,
+      machineId: 'machine', sourceId: 'source', engine, nativeId: 'plan-sess',
+      title: 'Plan check', cwd: '/workspace', status: 'idle', updatedAt: 1, activeTurnId: null, pendingRequests: [],
+      capabilities: { send: true, steer: true, cancel: true, approve: true, files: true },
+      ...(engine === 'codex'
+        ? { codex: { model: 'gpt-5', reasoningEffort: 'medium', parentThreadId: null, agentNickname: null } }
+        : { agent: { provider: engine, model: `${engine}-model` } }),
+    }
+    const api = {
+      nativeCapabilities: async () => ({
+        ok: true,
+        value: { sourceId: 'source', methods: { 'turn/start': 'write', 'collaborationMode/list': 'read' }, unavailable: {} },
+      }),
+      nativeCall: async (req: CodexCall) => ({
+        ok: true,
+        value: { status: 'accepted', message: 'ok', result: req.method === 'collaborationMode/list' ? { data: modes, nextCursor: null } : {} },
+      }),
+    } as unknown as HhpiRemoteApi
+    const actions = new NativeActionOwner({
+      call: async () => ({ status: 'accepted', message: 'ok' }),
+      receipt: async () => ({ status: 'accepted', message: 'ok' }),
+    }, { createLedger: memoryOperations })
+    actions.setStorage({ storage: localStorage, scope: `plan-btn-${engine}-${crypto.randomUUID()}` })
+    const directory = new SourceDirectory(api, 'source')
+    const session = {
+      sessionId: meta.id,
+      metadata: { getSnapshot: () => meta, subscribe: () => () => {} },
+      nativeActions: actions,
+      sourceDirectory: () => directory,
+    } as unknown as import('../../src/client/remote-sessions.ts').RemoteSourceSession
+    cleanup.push(() => { actions.dispose(); directory.dispose() })
+    const view = render(<SourcePlanActions ctx={ctx} sessionId={meta.id as never} planId={`plan-${engine}`} text="Step 1" session={session}/>)
+    const implementBtn = screen.getByRole('button', { name: 'Implement plan' })
+    const continueBtn = screen.getByRole('button', { name: 'Continue planning' })
+    await waitFor(() => expect(implementBtn).toBeEnabled())
+    if (engine === 'codex' || engine === 'antigravity') {
+      await waitFor(() => expect(continueBtn).toBeEnabled())
+    } else {
+      await waitFor(() => expect(continueBtn).toBeDisabled())
+      const op = new SourcePlanOperation(session, `plan-direct-${engine}`)
+      await expect(op.submit(meta, 'Step 1', 'plan')).rejects.toThrow(/does not support plan mode/i)
+    }
+    view.unmount()
+  }
+
+  await runCase('codex', [{ mode: 'default', id: 'default' }, { mode: 'plan', id: 'plan' }])
+  await runCase('antigravity', [{ mode: 'default', id: 'default' }, { mode: 'plan', id: 'plan' }])
+  await runCase('claude', [{ mode: 'default', id: 'default' }])
+  await runCase('hermes', [{ mode: 'default', id: 'default' }])
 })

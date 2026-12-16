@@ -153,15 +153,19 @@ test('source revocation retires only that target and blocks its late response', 
     if (target === sessionId && writes === 1) { entered.resolve(); return gate.promise }
     return accepted
   }, async receipt() { return accepted } }); t.after(() => owner.dispose()); owner.setStorage(access)
+  const oldGrant = owner.captureAuthorization(sessionId)
   const pending = owner.submit(input()); await entered.promise
   await owner.submit(other); await owner.revokeSession(sessionId)
   const rejected = assert.rejects(pending, /was revoked/); gate.resolve(accepted); await rejected
   assert.equal(owner.view(sessionId).getSnapshot().length, 0)
   assert.equal(owner.get(other.sessionId, 'rename')?.phase, 'accepted')
   assert.equal(await new RemoteOperationLedger(access).read(nativeActionKey(sessionId, 'rename')), null)
-  await assert.rejects(owner.submit(input()), /was revoked/)
-  await assert.rejects(owner.submit({ ...input(), newAttempt: true }), /was revoked/, 'the revoked instance cannot regain source authority from a UI flag')
-  assert.equal(writes, 2)
+  assert.throws(oldGrant, /was revoked/)
+  owner.captureAuthorization(sessionId)()
+  const fresh = await owner.submit({ ...input('fresh title'), newAttempt: true })
+  assert.equal(fresh.phase, 'accepted')
+  assert.equal((await owner.recover(sessionId, 'rename'))?.request.operationId, fresh.request.operationId)
+  assert.equal(writes, 3)
 })
 
 

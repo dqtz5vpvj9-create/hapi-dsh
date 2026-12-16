@@ -4,13 +4,13 @@ import { identityMatches, runtimeIdentity, validRuntimeIdentity, RUNTIME_PROTOCO
 import { FEDERATION_PROTOCOL, encodeDataFrame, parseDataFrame, parseFrame } from '../src/runner/protocol.ts';
 
 function identity(overrides: Partial<RuntimeIdentityV1> = {}): RuntimeIdentityV1 {
-    return { upstreamVersion: '0.2.2-rc.1', capabilities: { historySource: 1, mountedChat: 1 }, protocol: RUNTIME_PROTOCOL, ...overrides };
+    return { upstreamVersion: '0.3.0-rc.2', capabilities: { historySource: 1, mountedChat: 1 }, protocol: RUNTIME_PROTOCOL, ...overrides };
 }
 
 test('runtime identity reports minimal protocol and version compatibility without bundle SHA256 lockouts', () => {
-    const value = runtimeIdentity({ dshVersion: '0.2.2-rc.1' });
+    const value = runtimeIdentity({ dshVersion: '0.3.0-rc.2' });
     assert.equal(value.protocol, 2);
-    assert.equal(value.upstreamVersion, '0.2.2-rc.1');
+    assert.equal(value.upstreamVersion, '0.3.0-rc.2');
     assert.deepEqual(value.capabilities, {});
     assert.equal(FEDERATION_PROTOCOL, RUNTIME_PROTOCOL, 'the federation frames and the identity share one protocol revision');
 });
@@ -37,7 +37,7 @@ test('identity parser accepts clean and legacy rolling-upgrade shapes while reje
 test('hello/welcome JSON frames and binary data frames round-trip without Base64 encoding', () => {
     const value = identity();
     const hello = parseFrame(JSON.stringify({ type: 'hello', protocol: 2, machineId: 'machine-a', name: 'Machine A',
-        dshVersion: '0.2.2-rc.1', generation: 'gen-1', identity: value }));
+        dshVersion: '0.3.0-rc.2', generation: 'gen-1', identity: value }));
     assert.equal(hello.type, 'hello');
     const welcome = parseFrame(JSON.stringify({ type: 'welcome', protocol: 2, identity: value }));
     assert.equal(welcome.type, 'welcome');
@@ -51,5 +51,5 @@ test('hello/welcome JSON frames and binary data frames round-trip without Base64
     assert.deepEqual(decoded.data, rawPayload);
     assert.throws(() => parseFrame(JSON.stringify({ type: 'data', id: 'chan-1', lane: 'response', ticket: 't-1', data: 'YWJj' })), /Invalid federation frame/);
     assert.throws(() => parseFrame(JSON.stringify({ type: 'hello', protocol: 1, machineId: 'machine-a', name: 'Machine A',
-        dshVersion: '0.2.2-rc.1', generation: 'gen-1', identity: value })), /Invalid federation frame/);
+        dshVersion: '0.3.0-rc.2', generation: 'gen-1', identity: value })), /Invalid federation frame/);
 });

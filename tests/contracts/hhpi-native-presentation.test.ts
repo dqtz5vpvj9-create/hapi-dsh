@@ -35,7 +35,7 @@ test('native process → response → process preserves groups, primary plans/im
   const f = await fixture(t), geometry = installDomGeometry(f.dom.window, { width: 800, height: 600 })
   const require = createRequire(import.meta.url)
   const installRegistryPlugin = async (name: string) => {
-    assert.equal(require(`${name}/package.json`).version, '0.2.2-rc.1')
+    assert.equal(require(`${name}/package.json`).version, '0.3.0-rc.2')
     let registration: { factory(resolve: typeof resolveOfficialBrowserDependency): { apply(ctx: Context): void; inject: string[] } } | undefined
     const target = f.dom.window as unknown as Window & { __ModuleLoader__?: { load(value: typeof registration): void } }
     target.__ModuleLoader__ = { load(value) { registration = value } }
@@ -150,7 +150,7 @@ test('native process → response → process preserves groups, primary plans/im
     await commit(() => history.acceptItem(source, 'native-turn', { id: 'historical-user-file', type: 'userMessage', clientId: operationId,
       content: [uploadedInput, { type: 'text', text: 'Historical file request' }] }, true),
       () => history.itemState('native-turn', 'historical-user-file')?.presentationContent?.some(block => block.type === 'file') ?? false)
-    const fileButton = container.querySelector<HTMLButtonElement>('[aria-label="Open source file 中文 原附件"]')
+    const fileButton = container.querySelector<HTMLButtonElement>('[aria-label="Open file 中文 原附件"]')
     assert.ok(fileButton, 'the admitted native receipt reaches the installed official user.file Slot')
     assert.equal(fileButton.querySelector('button,a'), null, 'the official card must not nest interactive elements inside the source action')
     assert.equal(fileButton.firstElementChild?.tagName, 'SPAN', 'the published official file card remains the original span')
@@ -176,7 +176,7 @@ test('native process → response → process preserves groups, primary plans/im
     const historicalImage = [...container.querySelectorAll<HTMLElement>('[data-chat-flow-kind="user"]')]
       .find(element => element.textContent?.includes('Historical image upload'))
     assert.ok(historicalImage?.querySelector('[data-align]'), 'historical native user images use the official gallery')
-    assert.equal(container.querySelector('[aria-label="Open source file history-upload.png"]'), null,
+    assert.equal(container.querySelector('[aria-label="Open file history-upload.png"]'), null,
       'the official gallery keeps its own open/download actions without an extra source-storage action')
     await commit(async () => {
       history.acceptItem(source, 'native-turn', { id: 'generated-image', type: 'imageGeneration', savedPath: '/synthetic/generated.png', status: 'completed' }, true)

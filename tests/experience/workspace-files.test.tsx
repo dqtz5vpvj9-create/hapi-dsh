@@ -63,6 +63,7 @@ test('rename inspects on submit before debounce and sends the source version onc
   fireEvent.click(await screen.findByRole('button', { name: 'tools' }))
   await waitFor(() => expect(screen.getByLabelText('name')).toBeEnabled())
   fireEvent.change(screen.getByLabelText('name'), { target: { value: 'renamed.txt' } })
+  expect(screen.getByLabelText('name')).toHaveValue('renamed.txt')
   fireEvent.click(screen.getByRole('button', { name: 'execute' }))
   await waitFor(() => expect(manage).toHaveBeenCalledTimes(1))
   expect(inspect).toHaveBeenCalledTimes(1)
@@ -87,8 +88,8 @@ test('delete can execute during background inspection and keeps the fresh versio
     fireEvent.change(screen.getByLabelText('operation'), { target: { value: 'delete' } })
     expect(screen.getByRole('button', { name: 'execute' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: 'execute' }))
-    fireEvent.click(screen.getByRole('button', { name: 'execute' }))
     expect(backgroundSignal.aborted).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'execute' }))
     await act(async () => { await Promise.resolve(); background.resolve(inspectedFile('/source/file.txt', 'stat:stale')); await Promise.resolve() })
   } finally { vi.useRealTimers() }
   await waitFor(() => expect(manage).toHaveBeenCalledTimes(1))
@@ -115,6 +116,7 @@ test('a late automatic inspection cannot replace the newly selected path', async
     await act(async () => { await Promise.resolve(); first.resolve(inspectedFile('/source/file.txt', 'stale-version')); await Promise.resolve() })
     expect(screen.queryByText(/new-version|stale-version/)).not.toBeInTheDocument()
     fireEvent.change(screen.getByLabelText('name'), { target: { value: 'renamed.txt' } })
+    expect(screen.getByLabelText('name')).toHaveValue('renamed.txt')
     fireEvent.click(screen.getByRole('button', { name: 'execute' }))
   } finally { vi.useRealTimers() }
   await waitFor(() => expect(manage).toHaveBeenCalledTimes(1))
@@ -171,9 +173,13 @@ test('typing during a pending source save keeps the newer visible draft and neve
   fixture(context); const user = userEvent.setup()
   await user.click(await screen.findByRole('button', { name: 'edit' }))
   const input = await screen.findByRole('textbox', { name: 'content' })
+  expect(input).toHaveValue('original')
   await user.clear(input); await user.type(input, 'submitted draft')
+  expect(input).toHaveValue('submitted draft')
   await user.click(screen.getByRole('button', { name: 'save' })); await entered.promise
   expect(screen.getByRole('button', { name: 'save' })).toBeDisabled()
+  fireEvent.keyDown(input, { key: 's', ctrlKey: true })
+  expect(save).toHaveBeenCalledOnce()
   await user.clear(input); await user.type(input, 'later unsaved draft')
   await act(async () => reply.resolve())
   expect(input).toHaveValue('later unsaved draft')
@@ -191,6 +197,7 @@ test('closing and reopening a retained dirty editor restores its text and select
   const editor = [...f.actions.edits.values()][0]!; await act(async () => editor.checkpoint())
   expect(f.actions.beforeClose()).toBe(true)
   await user.click(screen.getAllByRole('button', { name: 'close' }).at(-1)!)
+  expect(screen.queryByRole('textbox', { name: 'content' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'edit' }))
   const reopened = await screen.findByRole('textbox', { name: 'content' }) as HTMLTextAreaElement
   expect(reopened).toHaveValue('retained cursor draft'); expect(reopened.selectionStart).toBe(2); expect(reopened.selectionEnd).toBe(9)
@@ -247,7 +254,9 @@ test('a durable unknown file operation releases its view and reopening only insp
   expect(operation.getSnapshot().uncertain).toBe(true); expect(f.actions.beforeClose()).toBe(true)
   await act(async () => f.actions.prepareReload()); expect(f.actions.preparedForReload).toBe(true)
   await userEvent.click(screen.getByRole('button', { name: 'recover' }))
-  await userEvent.click(screen.getByRole('button', { name: 'inspect' }))
+  const inspectBtn = screen.getByRole('button', { name: 'inspect' })
+  expect(inspectBtn).toBeVisible()
+  await userEvent.click(inspectBtn)
   expect(receipt).toHaveBeenCalledOnce(); expect(receipt.mock.calls[0]?.[0]).toBe(id); expect(manage).toHaveBeenCalledOnce()
 })
 
@@ -270,13 +279,17 @@ test('two editor views keep their own dirty text and selections when their brows
   const context = fileContext(), journal = documentJournalFixture(), first = fixture(context, undefined, true, journal), user = userEvent.setup()
   await user.click(await within(first.container).findByRole('button', { name: 'edit' }))
   const inputA = await within(first.container).findByRole('textbox', { name: 'content' }) as HTMLTextAreaElement
+  expect(inputA).toHaveValue('original')
   await user.clear(inputA); await user.type(inputA, 'first view draft')
+  expect(inputA).toHaveValue('first view draft')
   inputA.setSelectionRange(1, 4, 'backward'); fireEvent.select(inputA)
   await act(async () => [...first.actions.edits.values()][0]!.checkpoint())
   const second = fixture(context, undefined, true, journal)
   await user.click(await within(second.container).findByRole('button', { name: 'edit' }))
   const inputB = await within(second.container).findByRole('textbox', { name: 'content' }) as HTMLTextAreaElement
+  expect(inputB).toHaveValue('first view draft')
   await user.clear(inputB); await user.type(inputB, 'second view draft')
+  expect(inputB).toHaveValue('second view draft')
   inputB.setSelectionRange(5, 8, 'forward'); fireEvent.select(inputB)
   await act(async () => [...second.actions.edits.values()][0]!.checkpoint())
   // The first editor cannot overwrite the second view's retained revision.

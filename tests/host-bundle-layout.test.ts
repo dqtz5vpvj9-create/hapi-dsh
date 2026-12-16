@@ -95,6 +95,15 @@ test('the fixture bundle has the layout fixed by the distribution spec', async (
         assert.equal(manifest.packageSetSha256(bundleManifest.payload.dshExt), bundleManifest.release.packageSetSha256)
         assert.equal(bundleManifest.fixture, true)
         const historical = structuredClone(bundleManifest)
+        historical.release.upstreamVersion = '0.2.2-rc.1'
+        historical.release.upstreamCommit = '66491b05e3f05ad35bcdd4f6cd7ed26041d9e3db'
+        historical.release.compositionVersion = '0.2.2-rc.1+archived'
+        historical.releaseId = manifest.computeReleaseId(historical)
+        assert.throws(() => manifest.validateBundleManifest(historical), /pinned/)
+        assert.equal(manifest.validateBundleManifest(historical, { storedRelease: true }).release.upstreamVersion, '0.2.2-rc.1')
+        historical.release.upstreamCommit = bundleManifest.release.upstreamCommit
+        historical.releaseId = manifest.computeReleaseId(historical)
+        assert.throws(() => manifest.validateBundleManifest(historical, { storedRelease: true }), /pinned/)
         historical.release.upstreamVersion = '0.2.1-rc.3'
         historical.release.upstreamCommit = '1f81c047fc48fa190a683e469daa699857e9afe8'
         historical.release.compositionVersion = '0.2.1-rc.3+archived'

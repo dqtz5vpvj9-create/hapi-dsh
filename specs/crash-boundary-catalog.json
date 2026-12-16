@@ -1,0 +1,638 @@
+{
+  "generatedAt": "2026-12-15T02:47:26.166Z",
+  "summary": {
+    "B1_durableWrites": 50,
+    "B1_unsafeNonAtomicWrites": 0,
+    "B2_errorBoundaries": 36,
+    "B3_retryLoops": 7,
+    "B5_recoverabilityAstSites": 135,
+    "B5_byPattern": {
+      "R2_IRREVERSIBLE_LATCH": 46,
+      "R1_STALE_CACHE_READ": 60,
+      "R4_STICKY_PROMISE_CACHE": 24,
+      "R3_CAPABILITY_PROJECTION": 5
+    }
+  },
+  "b1UnsafeWrites": [],
+  "b1Writes": [
+    {
+      "siteId": "B1:ds-harness-remote/packages/plugin/src/acp/acp-ledger-db.ts@0",
+      "file": "ds-harness-remote/packages/plugin/src/acp/acp-ledger-db.ts",
+      "line": 326,
+      "atomic": true,
+      "code": "writeFileSync(tmp, JSON.stringify(this.snapshot()), {mode: 0o600})"
+    },
+    {
+      "siteId": "B1:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@0",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts",
+      "line": 705,
+      "atomic": true,
+      "code": "await fs.writeFile(temp, payload, { mode: 0o600 })"
+    },
+    {
+      "siteId": "B1:ds-harness-remote/packages/plugin/src/acp/adapters/ecosystem-discovery.ts@0",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/ecosystem-discovery.ts",
+      "line": 1113,
+      "atomic": true,
+      "code": "await fs.writeFile(`${tTask.logPath}.terminated`, '').catch(() => {})"
+    },
+    {
+      "siteId": "B1:ds-harness-remote/packages/plugin/src/acp/session-executor.ts@0",
+      "file": "ds-harness-remote/packages/plugin/src/acp/session-executor.ts",
+      "line": 382,
+      "atomic": true,
+      "code": "fs.writeFileSync(tmpPath, buf);"
+    },
+    {
+      "siteId": "B1:ds-harness-remote/packages/plugin/src/acp/virtual-state-machine.ts@0",
+      "file": "ds-harness-remote/packages/plugin/src/acp/virtual-state-machine.ts",
+      "line": 182,
+      "atomic": true,
+      "code": "writeFileSync(tmpPath, JSON.stringify(events), 'utf8')"
+    },
+    {
+      "siteId": "B1:ds-harness-remote/packages/plugin/src/host-log-store.ts@0",
+      "file": "ds-harness-remote/packages/plugin/src/host-log-store.ts",
+      "line": 229,
+      "atomic": true,
+      "exception": "append-only rotating log file",
+      "code": "await writeFile(target, payload, { encoding: 'utf8', flag: 'a', mode: 0o600 })"
+    },
+    {
+      "siteId": "B1:ds-harness-remote/packages/plugin/src/host-log-store.ts@1",
+      "file": "ds-harness-remote/packages/plugin/src/host-log-store.ts",
+      "line": 235,
+      "atomic": true,
+      "exception": "append-only rotating log file",
+      "code": "await writeFile(target, '', { encoding: 'utf8', mode: 0o600 })"
+    },
+    {
+      "siteId": "B1:ds-harness-remote/packages/plugin/src/host-log-store.ts@2",
+      "file": "ds-harness-remote/packages/plugin/src/host-log-store.ts",
+      "line": 260,
+      "atomic": false,
+      "exception": "append-only rotating log file",
+      "code": "await writeFile(target, '', { encoding: 'utf8', mode: 0o600 })"
+    },
+    {
+      "siteId": "B1:ds-harness-remote/packages/plugin/src/identity-store.ts@0",
+      "file": "ds-harness-remote/packages/plugin/src/identity-store.ts",
+      "line": 815,
+      "atomic": true,
+      "exception": "exclusive O_CREAT|O_EXCL lock/claim files",
+      "code": "await writeFile(temporary, value, { encoding: 'utf8', mode, flag: 'wx' })"
+    },
+    {
+      "siteId": "B1:ds-harness-remote/packages/plugin/src/identity-store.ts@1",
+      "file": "ds-harness-remote/packages/plugin/src/identity-store.ts",
+      "line": 853,
+      "atomic": false,
+      "exception": "exclusive O_CREAT|O_EXCL lock/claim files",
+      "code": "await writeFile(lockPath, `${process.pid}"
+    },
+    {
+      "siteId": "B1:ds-harness-remote/packages/plugin/src/identity-store.ts@2",
+      "file": "ds-harness-remote/packages/plugin/src/identity-store.ts",
+      "line": 925,
+      "atomic": false,
+      "exception": "exclusive O_CREAT|O_EXCL lock/claim files",
+      "code": "await writeFile(claimPath, `${process.pid}\\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' })"
+    },
+    {
+      "siteId": "B1:ds-harness-remote/packages/plugin/src/server-credentials.ts@0",
+      "file": "ds-harness-remote/packages/plugin/src/server-credentials.ts",
+      "line": 195,
+      "atomic": true,
+      "code": "await writeFile(temporary, record, { mode: 0o600, flag: 'wx' })"
+    },
+    {
+      "siteId": "B1:ds-harness-remote/packages/plugin/src/server-credentials.ts@1",
+      "file": "ds-harness-remote/packages/plugin/src/server-credentials.ts",
+      "line": 238,
+      "atomic": true,
+      "code": "await writeFile(temporary, contents, { encoding: 'utf8', mode: 0o600, flag: 'wx' })"
+    },
+    {
+      "siteId": "B1:ds-harness-remote/packages/native-runtime/src/remote/operation-ledger.ts@0",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/operation-ledger.ts",
+      "line": 79,
+      "atomic": true,
+      "code": "await writeFile(temporary, `${JSON.stringify({ ...record, receipt: this.persistReceipt(record.receipt) })}\\n`, { mode: 0"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/cli/config.ts@0",
+      "file": "hapi-dsh/src/cli/config.ts",
+      "line": 236,
+      "atomic": true,
+      "code": "await handle.writeFile(serialized, 'utf8');"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/cli/runtime.ts@0",
+      "file": "hapi-dsh/src/cli/runtime.ts",
+      "line": 390,
+      "atomic": true,
+      "code": "await handle.writeFile(`${url}\\n`, 'utf8');"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/composer-autosave.ts@0",
+      "file": "hapi-dsh/src/client/composer-autosave.ts",
+      "line": 66,
+      "atomic": true,
+      "code": "const tx = db.transaction('drafts', mode)"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/composer-autosave.ts@1",
+      "file": "hapi-dsh/src/client/composer-autosave.ts",
+      "line": 169,
+      "atomic": true,
+      "code": "const tx = db.transaction('drafts', 'readwrite'), table = tx.objectStore('drafts')"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/composer-autosave.ts@2",
+      "file": "hapi-dsh/src/client/composer-autosave.ts",
+      "line": 224,
+      "atomic": true,
+      "code": "const tx = db.transaction('drafts', 'readwrite'), table = tx.objectStore('drafts')"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/document-selection.tsx@0",
+      "file": "hapi-dsh/src/client/document-selection.tsx",
+      "line": 65,
+      "atomic": true,
+      "code": "localStorage.setItem(key, text); setPending(text)"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/remote-operation-ledger.ts@0",
+      "file": "hapi-dsh/src/client/remote-operation-ledger.ts",
+      "line": 49,
+      "atomic": true,
+      "code": "const tx = db.transaction('operations', 'readonly')"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/remote-operation-ledger.ts@1",
+      "file": "hapi-dsh/src/client/remote-operation-ledger.ts",
+      "line": 63,
+      "atomic": true,
+      "code": "const tx = db.transaction('operations', 'readwrite')"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/remote-operation-ledger.ts@2",
+      "file": "hapi-dsh/src/client/remote-operation-ledger.ts",
+      "line": 82,
+      "atomic": true,
+      "code": "const transaction = db.transaction('operations', 'readonly')"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/remote-operation-ledger.ts@3",
+      "file": "hapi-dsh/src/client/remote-operation-ledger.ts",
+      "line": 111,
+      "atomic": true,
+      "code": "const transaction = db.transaction('operations', 'readwrite'), store = transaction.objectStore('operations')"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/share-transfer.ts@0",
+      "file": "hapi-dsh/src/client/share-transfer.ts",
+      "line": 103,
+      "atomic": true,
+      "code": "const tx = db.transaction(SHARE_STORE, 'readwrite'), store = tx.objectStore(SHARE_STORE), request = store.get(id); let r"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/share-transfer.ts@1",
+      "file": "hapi-dsh/src/client/share-transfer.ts",
+      "line": 117,
+      "atomic": true,
+      "code": "const tx = db.transaction(SHARE_STORE, mode), request = action(tx.objectStore(SHARE_STORE));"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/source-browser-recovery.tsx@0",
+      "file": "hapi-dsh/src/client/source-browser-recovery.tsx",
+      "line": 32,
+      "atomic": true,
+      "code": "const transaction = db.transaction(names, 'readonly')"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/source-notifications/runtime.ts@0",
+      "file": "hapi-dsh/src/client/source-notifications/runtime.ts",
+      "line": 87,
+      "atomic": true,
+      "code": "try { localStorage.setItem(deviceKey, this.deviceId); } catch { /* This instance retains its device identity when browse"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/source-notifications/runtime.ts@1",
+      "file": "hapi-dsh/src/client/source-notifications/runtime.ts",
+      "line": 329,
+      "atomic": true,
+      "code": "localStorage.setItem(REGISTERED, JSON.stringify({ scope: appScopeKey(settings.scope), publicKey: settings.vapidPublicKey"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/source-notifications/runtime.ts@2",
+      "file": "hapi-dsh/src/client/source-notifications/runtime.ts",
+      "line": 330,
+      "atomic": true,
+      "code": "localStorage.setItem(VAPID_KEY, settings.vapidPublicKey);"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/source-notifications/runtime.ts@3",
+      "file": "hapi-dsh/src/client/source-notifications/runtime.ts",
+      "line": 373,
+      "atomic": true,
+      "code": "try { if (value) localStorage.setItem(BADGE_KEY, 'true'); else localStorage.removeItem(BADGE_KEY); }"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/client/source-notifications/runtime.ts@4",
+      "file": "hapi-dsh/src/client/source-notifications/runtime.ts",
+      "line": 398,
+      "atomic": true,
+      "code": "dismissInstall(): void { this.patch({ installDismissed: true }); try { localStorage.setItem(INSTALL_DISMISSED, 'true'); "
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/hub/memory-profiler.ts@0",
+      "file": "hapi-dsh/src/hub/memory-profiler.ts",
+      "line": 497,
+      "atomic": true,
+      "code": "await writeFile(tmpFile, JSON.stringify({"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/hub/memory-profiler.ts@1",
+      "file": "hapi-dsh/src/hub/memory-profiler.ts",
+      "line": 629,
+      "atomic": true,
+      "code": "await writeFile(tmpFile, JSON.stringify({"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/hub/trace-ledger.ts@0",
+      "file": "hapi-dsh/src/hub/trace-ledger.ts",
+      "line": 22,
+      "atomic": true,
+      "code": "await writeFile(tmpMeta, JSON.stringify({ generation, rotatedAt: Date.now() }), { mode: 0o600 });"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/hub/trace-ledger.ts@1",
+      "file": "hapi-dsh/src/hub/trace-ledger.ts",
+      "line": 29,
+      "atomic": true,
+      "code": "await file.writeFile(lines, 'utf8');"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/hub/trace-ledger.ts@2",
+      "file": "hapi-dsh/src/hub/trace-ledger.ts",
+      "line": 64,
+      "atomic": true,
+      "code": "await writeFile(tmpPath, Buffer.from(shot.dataBase64, 'base64'), { mode: 0o600 });"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/hub/workspaces.ts@0",
+      "file": "hapi-dsh/src/hub/workspaces.ts",
+      "line": 58,
+      "atomic": true,
+      "code": "try { await file.writeFile(data, 'utf8'); await file.sync(); }"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/notifications/share-worker.ts@0",
+      "file": "hapi-dsh/src/notifications/share-worker.ts",
+      "line": 14,
+      "atomic": true,
+      "code": "const db = opening.result, tx = db.transaction(HAPI_SHARE_STORE, 'readwrite'), id = crypto.randomUUID();"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/shared/app-download.ts@0",
+      "file": "hapi-dsh/src/shared/app-download.ts",
+      "line": 194,
+      "atomic": true,
+      "code": "writeFileSync(tmpPath, fresh, { mode: 0o600, flag: 'wx' });"
+    },
+    {
+      "siteId": "B1:hapi-dsh/src/workspace/notification-vapid.ts@0",
+      "file": "hapi-dsh/src/workspace/notification-vapid.ts",
+      "line": 23,
+      "atomic": true,
+      "code": "try { await file.writeFile(JSON.stringify(generated)); await file.sync(); }"
+    },
+    {
+      "siteId": "B1:dsh-Go/packages/dsh_client/lib/src/companion_local_store.dart@0",
+      "file": "dsh-Go/packages/dsh_client/lib/src/companion_local_store.dart",
+      "line": 364,
+      "atomic": true,
+      "code": "await temporary.writeAsBytes(bytes, flush: true);"
+    },
+    {
+      "siteId": "B1:dsh-Go/app/lib/state/artifact_files.dart@0",
+      "file": "dsh-Go/app/lib/state/artifact_files.dart",
+      "line": 301,
+      "atomic": true,
+      "code": "await part.writeAsBytes(rendered.pdf, flush: true);"
+    },
+    {
+      "siteId": "B1:dsh-Go/app/lib/state/artifact_files.dart@1",
+      "file": "dsh-Go/app/lib/state/artifact_files.dart",
+      "line": 303,
+      "atomic": true,
+      "code": "marker.writeAsStringSync(stat.version);"
+    },
+    {
+      "siteId": "B1:dsh-Go/app/lib/state/artifact_files.dart@2",
+      "file": "dsh-Go/app/lib/state/artifact_files.dart",
+      "line": 522,
+      "atomic": true,
+      "code": "marker.writeAsStringSync(stat.version);"
+    },
+    {
+      "siteId": "B1:dsh-Go/app/lib/state/artifact_files.dart@3",
+      "file": "dsh-Go/app/lib/state/artifact_files.dart",
+      "line": 598,
+      "atomic": true,
+      "code": "await tmp.writeAsString(payload, flush: true);"
+    },
+    {
+      "siteId": "B1:dsh-Go/app/lib/state/hhpi_state.dart@0",
+      "file": "dsh-Go/app/lib/state/hhpi_state.dart",
+      "line": 73,
+      "atomic": true,
+      "code": "tmp.writeAsStringSync(jsonEncode(targetData));"
+    },
+    {
+      "siteId": "B1:dsh-Go/app/lib/state/image_snapshots.dart@0",
+      "file": "dsh-Go/app/lib/state/image_snapshots.dart",
+      "line": 345,
+      "atomic": true,
+      "code": "await staging.writeAsBytes(bytes, flush: true);"
+    },
+    {
+      "siteId": "B1:dsh-Go/app/lib/state/permission_default_repair.dart@0",
+      "file": "dsh-Go/app/lib/state/permission_default_repair.dart",
+      "line": 33,
+      "atomic": true,
+      "code": "final tmp = File('${file.path}.dsh-go-tmp')..writeAsStringSync(fixed, flush: true);"
+    },
+    {
+      "siteId": "B1:dsh-Go/app/lib/state/session_export.dart@0",
+      "file": "dsh-Go/app/lib/state/session_export.dart",
+      "line": 69,
+      "atomic": false,
+      "exception": "one-shot user-triggered export artifact in temp share dir",
+      "code": "await file.writeAsBytes(bytes, flush: true);"
+    }
+  ],
+  "b2ErrorBoundaries": [
+    {
+      "siteId": "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@0",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts",
+      "line": 814,
+      "code": "if ((error as NodeJS.ErrnoException).code) throw new RpcError('HISTORY_UNAVAILABLE', 'The native transcript could not be"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@1",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts",
+      "line": 847,
+      "code": "if ((error as NodeJS.ErrnoException).code) throw new RpcError('HISTORY_UNAVAILABLE', 'The native transcript could not be"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@2",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts",
+      "line": 1280,
+      "code": "if (error instanceof RpcError && error.code !== 'HISTORY_UNAVAILABLE') throw error"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@3",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts",
+      "line": 1414,
+      "code": "if (error instanceof RpcError && error.code !== 'HISTORY_UNAVAILABLE') throw error"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@4",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts",
+      "line": 1583,
+      "code": "if (error instanceof RpcError && error.code !== 'HISTORY_UNAVAILABLE') throw error"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@5",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts",
+      "line": 2261,
+      "code": "throw new RpcError('HISTORY_UNAVAILABLE', 'The native transcript summary could not be read.')"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@6",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts",
+      "line": 2558,
+      "code": "throw new RpcError('HISTORY_UNAVAILABLE', 'The native history directory could not be read.')"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@7",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts",
+      "line": 2611,
+      "code": "fatalError = error instanceof RpcError ? error : new RpcError('HISTORY_UNAVAILABLE', 'The native transcript summary coul"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@8",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts",
+      "line": 2865,
+      "code": "if (requestedWorkspace !== undefined) throw new RpcError('HISTORY_UNAVAILABLE', 'The native workspace history index is u"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts@9",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts",
+      "line": 2965,
+      "code": "throw new RpcError('HISTORY_UNAVAILABLE', 'The native transcript path could not be read.')"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/plugin/src/acp/adapters/transcript-surgery.ts@0",
+      "file": "ds-harness-remote/packages/plugin/src/acp/adapters/transcript-surgery.ts",
+      "line": 82,
+      "code": "if (entry?.isSymbolicLink()) throw new RpcError('HISTORY_UNAVAILABLE', 'Invalid native transcript directory.')"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/plugin/src/acp/antigravity-engine-host.ts@0",
+      "file": "ds-harness-remote/packages/plugin/src/acp/antigravity-engine-host.ts",
+      "line": 400,
+      "code": "if (error instanceof RpcError && error.code === 'HISTORY_UNAVAILABLE' && await isUninitializedAntigravityTranscript(conv"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts@0",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts",
+      "line": 140,
+      "code": "if (unavailablePortCodes.has(code)) throw new SourceError('TARGET_UNAVAILABLE', error.message, 'not-dispatched', { cause"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts@1",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts",
+      "line": 141,
+      "code": "const untyped = !code || code === 'INTERNAL' || code === 'HISTORY_UNAVAILABLE';"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts@2",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts",
+      "line": 1508,
+      "code": "if (message) throw new SourceError('TARGET_UNAVAILABLE', message, 'not-dispatched', { cause: error });"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts@0",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts",
+      "line": 620,
+      "code": "throw new SourceError('HISTORY_UNAVAILABLE', 'The native conversation is unavailable.', undefined, { cause: error });"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts@1",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts",
+      "line": 627,
+      "code": "if (owner.deleted) throw new SourceError('HISTORY_UNAVAILABLE', 'The native owner removed this thread.');"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts@2",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts",
+      "line": 901,
+      "code": "throw new SourceError('HISTORY_UNAVAILABLE', 'The native owner removed this thread.', undefined, { cause: error });"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts@3",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-adapter.ts",
+      "line": 2008,
+      "code": "return new SourceError('TARGET_UNAVAILABLE', 'The native source could not be checked. No operation was dispatched.', 'no"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-metadata.ts@0",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-metadata.ts",
+      "line": 157,
+      "code": "if (!this.config.historyMetadata && error instanceof Error) throw new SourceError('HISTORY_UNAVAILABLE', error.message, "
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-queue-steer.ts@0",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-queue-steer.ts",
+      "line": 70,
+      "code": "throw new SourceError('TARGET_UNAVAILABLE', 'The saved queued message cannot be read. Nothing was sent.');"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-rpc.ts@0",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-rpc.ts",
+      "line": 223,
+      "code": ": new SourceError(write && pending.dispatched ? 'OUTCOME_UNKNOWN' : 'TARGET_UNAVAILABLE', 'The native transport failed w"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-rpc.ts@1",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-rpc.ts",
+      "line": 237,
+      "code": "throw new SourceError('TARGET_UNAVAILABLE', 'The native connection is not available. Nothing was dispatched.', 'not-disp"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-rpc.ts@2",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-rpc.ts",
+      "line": 244,
+      "code": "throw new SourceError('TARGET_UNAVAILABLE', 'The native connection is not available. Nothing was dispatched.', 'not-disp"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/codex-rpc.ts@3",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-rpc.ts",
+      "line": 264,
+      "code": "pending.reject(new SourceError(pending.write && pending.dispatched ? 'OUTCOME_UNKNOWN' : 'TARGET_UNAVAILABLE', 'The nati"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/operation-ledger.ts@0",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/operation-ledger.ts",
+      "line": 59,
+      "code": "catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null; throw new SourceError('TARGET_UNAVA"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/operation-ledger.ts@1",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/operation-ledger.ts",
+      "line": 60,
+      "code": "if (!stored || typeof stored.fingerprint !== 'string' || !/^[0-9a-f]{64}$/.test(stored.fingerprint) || !valid(stored.rec"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/service.ts@0",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/service.ts",
+      "line": 47,
+      "code": "? new SourceError('INTERNAL_ERROR', sanitizedMessage, undefined, { cause: error })"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/service.ts@1",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/service.ts",
+      "line": 50,
+      "code": ": new SourceError('HISTORY_UNAVAILABLE', sanitizedMessage);"
+    },
+    {
+      "siteId": "B2:ds-harness-remote/packages/native-runtime/src/remote/service.ts@2",
+      "file": "ds-harness-remote/packages/native-runtime/src/remote/service.ts",
+      "line": 371,
+      "code": "if (!runtime) throw new SourceError('TARGET_UNAVAILABLE', 'The Remote Agent service is unavailable on this Host.');"
+    },
+    {
+      "siteId": "B2:hapi-dsh/src/client/mounted-chat-control.ts@0",
+      "file": "hapi-dsh/src/client/mounted-chat-control.ts",
+      "line": 311,
+      "code": "throw lastError ?? Object.assign(new Error(`Target \"${target.key}\" is unavailable.`), { code: 'TARGET_UNAVAILABLE' });"
+    },
+    {
+      "siteId": "B2:hapi-dsh/src/client/remote-history.ts@0",
+      "file": "hapi-dsh/src/client/remote-history.ts",
+      "line": 373,
+      "code": "if (lastFailure && sourceReadFailureCode(error) === 'TARGET_UNAVAILABLE') throw lastFailure"
+    },
+    {
+      "siteId": "B2:hapi-dsh/src/client/remote-history.ts@1",
+      "file": "hapi-dsh/src/client/remote-history.ts",
+      "line": 550,
+      "code": "if (!signal.aborted) throw new RemoteHistoryError('TARGET_UNAVAILABLE', 'The source subscription is reconnecting.')"
+    },
+    {
+      "siteId": "B2:dsh-Go/app/lib/state/engine_error_text.dart@0",
+      "file": "dsh-Go/app/lib/state/engine_error_text.dart",
+      "line": 24,
+      "code": "DshRemoteException(code: 'INTERNAL_ERROR') ||"
+    },
+    {
+      "siteId": "B2:dsh-Go/app/lib/state/engine_error_text.dart@1",
+      "file": "dsh-Go/app/lib/state/engine_error_text.dart",
+      "line": 25,
+      "code": "DshRemoteException(details: {'sourceCode': 'INTERNAL_ERROR'}) =>"
+    },
+    {
+      "siteId": "B2:dsh-Go/app/lib/state/engine_error_text.dart@2",
+      "file": "dsh-Go/app/lib/state/engine_error_text.dart",
+      "line": 29,
+      "code": "DshRemoteException(details: {'sourceCode': 'TARGET_UNAVAILABLE' || 'HISTORY_UNAVAILABLE'}) =>"
+    }
+  ],
+  "b3RetryLoops": [
+    {
+      "siteId": "B3:ds-harness-remote/packages/plugin/src/identity-store.ts@0",
+      "file": "ds-harness-remote/packages/plugin/src/identity-store.ts",
+      "line": 851,
+      "code": "for (;;) {"
+    },
+    {
+      "siteId": "B3:ds-harness-remote/packages/plugin/src/server-credentials.ts@0",
+      "file": "ds-harness-remote/packages/plugin/src/server-credentials.ts",
+      "line": 115,
+      "code": "for (;;) {"
+    },
+    {
+      "siteId": "B3:ds-harness-remote/packages/plugin/src/server-credentials.ts@1",
+      "file": "ds-harness-remote/packages/plugin/src/server-credentials.ts",
+      "line": 151,
+      "code": "for (;;) {"
+    },
+    {
+      "siteId": "B3:hapi-dsh/src/client/remote-history.ts@0",
+      "file": "hapi-dsh/src/client/remote-history.ts",
+      "line": 556,
+      "code": "for (;;) {"
+    },
+    {
+      "siteId": "B3:hapi-dsh/src/client/remote-reading-cache.ts@0",
+      "file": "hapi-dsh/src/client/remote-reading-cache.ts",
+      "line": 113,
+      "code": "for (;;) {"
+    },
+    {
+      "siteId": "B3:hapi-dsh/src/client/source-composer.tsx@0",
+      "file": "hapi-dsh/src/client/source-composer.tsx",
+      "line": 176,
+      "code": "for (;;) {"
+    },
+    {
+      "siteId": "B3:hapi-dsh/src/client/source-export-state.ts@0",
+      "file": "hapi-dsh/src/client/source-export-state.ts",
+      "line": 126,
+      "code": "for (;;) {"
+    }
+  ]
+}

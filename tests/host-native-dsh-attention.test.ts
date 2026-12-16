@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { Context } from '@deepseek-ai/cordis';
-import SessionStore, { SessionId, type Session, type SessionEvent } from '@deepseek-ai/dsh-session';
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { SessionId, type Session, type SessionEvent } from '@deepseek-ai/dsh-session';
 import { createAssistantMessage, createToolResultMessage, createUserMessage, ToolCallId } from '@deepseek-ai/dsh-llm';
 import { ApprovalRequestId } from '@deepseek-ai/dsh-user-approval/types';
 import type { LlmAttemptId } from '@deepseek-ai/dsh-llm';

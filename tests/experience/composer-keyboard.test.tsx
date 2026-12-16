@@ -101,7 +101,7 @@ test('Chinese composition confirmation never becomes a send and normal shortcut 
   fireEvent.compositionEnd(editor)
   fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true })
   expect(current.actions.submit).not.toHaveBeenCalled()
-  await act(() => vi.advanceTimersByTimeAsync(11))
+  await act(() => vi.advanceTimersByTimeAsync(41))
   fireEvent.keyDown(editor, { key: 'Enter', ctrlKey: true })
   expect(current.actions.submit).toHaveBeenCalledTimes(1)
 })

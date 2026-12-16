@@ -7,7 +7,9 @@ import type { SourceSession } from '../src/remote/protocol.ts'
 import type { CodexCall, CodexCallResult } from '../src/remote/codex-access.ts'
 import { NativeActionOwner } from '../src/client/remote-native-actions.ts'
 import { SourceDirectory } from '../src/client/source-capabilities.ts'
-import { CODEX_SKILL_REFERENCE, CODEX_PLUGIN_REFERENCE, submitRemoteStructuredInput, type NativeComposerInput } from '../src/client/remote-structured-input.ts'
+import { CODEX_SKILL_REFERENCE, CODEX_PLUGIN_REFERENCE, pluginReferences, submitRemoteStructuredInput, type NativeComposerInput } from '../src/client/remote-structured-input.ts'
+import { RemoteNativeQueue, type SourceQueueSnapshot } from '../src/client/remote-native-queue.ts'
+import type { RemoteSourceSession } from '../src/client/remote-sessions.ts'
 import { BrowserStorage } from './fixtures/browser-storage.ts'
 
 const metadata = { id: 'hhpi:machine:source:codex:thread', machineId: 'machine', sourceId: 'source', nativeId: 'thread', cwd: '/workspace', engine: 'codex', status: 'running',
@@ -129,4 +131,220 @@ test('settled composer history makes room at the index limit while expired ident
   assert.equal(f.storage.length, 256)
   await assert.rejects(submit(0), /revoked/)
   assert.equal(f.calls.length, 257)
+})
+
+test('ACP (antigravity) sessions accept skill references and submit via structured input for both queue and steer', async t => {
+  const acpMeta = {
+    id: 'hhpi:machine:source:antigravity:session-1',
+    machineId: 'machine',
+    sourceId: 'source',
+    nativeId: 'session-1',
+    cwd: '/workspace',
+    engine: 'antigravity',
+    status: 'running',
+    activeTurnId: null,
+    agent: { model: 'gemini-4' },
+  } as unknown as SourceSession
+  const f = fixture(t)
+  const parts: SessionPromptContentPart[] = [
+    { type: 'reference', source: CODEX_SKILL_REFERENCE, ref: '/skills/review/SKILL.md', label: 'Review' },
+    { type: 'text', text: 'test skill from web' },
+  ]
+  await submitRemoteStructuredInput(f.owner, acpMeta, parts, 'queue', 'acp-skill-queue', async () => [])
+  await submitRemoteStructuredInput(f.owner, acpMeta, parts, 'steer', 'acp-skill-steer', async () => [])
+  assert.deepEqual(f.calls, [
+    {
+      sourceId: 'source',
+      operationId: 'acp-skill-queue',
+      method: 'thread/queue/add',
+      params: {
+        threadId: 'session-1',
+        clientUserMessageId: 'acp-skill-queue',
+        input: [
+          { type: 'skill', name: 'review', path: '/skills/review/SKILL.md' },
+          { type: 'text', text: 'test skill from web', text_elements: [] },
+        ],
+      },
+    },
+    {
+      sourceId: 'source',
+      operationId: 'acp-skill-steer',
+      method: 'turn/steer',
+      params: {
+        threadId: 'session-1',
+        clientUserMessageId: 'acp-skill-steer',
+        expectedTurnId: 'session-1',
+        input: [
+          { type: 'skill', name: 'review', path: '/skills/review/SKILL.md' },
+          { type: 'text', text: 'test skill from web', text_elements: [] },
+        ],
+      },
+    },
+  ])
+})
+
+test('pluginReferences decodes ACP flat data[] plugins, dedupes against marketplaces, and submits ACP skill + plugin + file receipt', async t => {
+  const decoded = pluginReferences({
+    marketplaces: [{ name: 'team', plugins: [{ name: 'mail', installed: true, enabled: true, availability: 'AVAILABLE' }] }],
+    data: [
+      { id: 'mail', name: 'mail', path: '/plugins/mail', enabled: true, description: 'Duplicate by name' },
+      { id: 'superpowers', name: 'superpowers', path: '/home/.gemini/plugins/superpowers', enabled: true, description: 'ACP plugin' },
+      { id: 'disabled-one', name: 'disabled-one', path: '/plugins/disabled', enabled: false },
+    ],
+  })
+  assert.deepEqual(decoded.map(row => ({ name: row.name, ref: row.ref, description: row.description })), [
+    { name: 'mail', ref: 'plugin://mail@team', description: '' },
+    { name: 'superpowers', ref: '/home/.gemini/plugins/superpowers', description: 'ACP plugin' },
+  ])
+  const acpOnly = pluginReferences({
+    marketplaces: [],
+    data: [{ id: 'agy-plugin', name: 'agy-plugin', path: '/plugins/agy', enabled: true, description: 'Flat ACP plugin' }],
+  })
+  assert.equal(acpOnly.length, 1)
+  assert.equal(acpOnly[0]?.ref, '/plugins/agy')
+
+  const calls: CodexCall[] = []
+  const api = {
+    async nativeCapabilities() {
+      return { ok: true, value: { methods: { 'skills/list': 'read', 'plugin/installed': 'read', 'thread/queue/add': 'write' }, unavailable: {} } }
+    },
+    async nativeCall(request: CodexCall) {
+      return {
+        ok: true,
+        value: {
+          status: 'accepted',
+          result: request.method === 'skills/list'
+            ? { data: [{ cwd: '/workspace', skills: [{ name: 'review', path: '/skills/review/SKILL.md', enabled: true }] }] }
+            : { marketplaces: [], data: [{ id: 'agy-plugin', name: 'agy-plugin', path: '/plugins/agy', enabled: true }] },
+        },
+      }
+    },
+  } as unknown as HhpiRemoteApi
+  const directory = new SourceDirectory(api, 'source')
+  const actions = new NativeActionOwner({
+    async call(request) { calls.push(request); return { status: 'accepted', message: 'ok' } },
+    async receipt() { return { status: 'accepted', message: 'ok' } },
+  })
+  actions.setStorage({ storage: new BrowserStorage(), scope: 'acp-flat-plugin' })
+  t.after(() => { actions.dispose(); directory.dispose() })
+  const acpMeta = {
+    id: 'hhpi:machine:source:antigravity:session-2',
+    machineId: 'machine', sourceId: 'source', nativeId: 'session-2', cwd: '/workspace', engine: 'antigravity',
+    status: 'running', activeTurnId: null, agent: { provider: 'antigravity', model: 'gemini-4' },
+  } as unknown as SourceSession
+  const parts: SessionPromptContentPart[] = [
+    { type: 'reference', source: CODEX_SKILL_REFERENCE, ref: '/skills/review/SKILL.md', label: 'review' },
+    { type: 'reference', source: CODEX_PLUGIN_REFERENCE, ref: '/plugins/agy', label: 'agy-plugin' },
+    { type: 'file', receiptId: '00000000-0000-4000-8000-000000000099' as never },
+  ]
+  const resolvedReceipts: string[] = []
+  await submitRemoteStructuredInput({ nativeActions: actions, sourceDirectory: () => directory }, acpMeta, parts, 'queue', 'acp-combo-1', async receipts => {
+    resolvedReceipts.push(...receipts)
+    return [{ type: 'text', text: '[Attachment: notes.txt]', text_elements: [] }]
+  })
+  assert.deepEqual(resolvedReceipts, ['00000000-0000-4000-8000-000000000099'])
+  assert.deepEqual(calls[0]?.params?.input, [
+    { type: 'skill', name: 'review', path: '/skills/review/SKILL.md' },
+    { type: 'mention', name: 'agy-plugin', path: '/plugins/agy' },
+    { type: 'text', text: '[Attachment: notes.txt]', text_elements: [] },
+  ])
+})
+
+test('RemoteNativeQueue edit preserves structured file and text-encoded uploaded document attachments', async t => {
+  const acpMeta = {
+    id: 'hhpi:machine:source:antigravity:session-q',
+    machineId: 'machine', sourceId: 'source', nativeId: 'session-q', cwd: '/workspace', engine: 'antigravity',
+    status: 'running', activeTurnId: null, pendingRequests: [],
+    capabilities: { send: true, steer: true, cancel: true, approve: true, files: true },
+    agent: { provider: 'antigravity', model: 'gemini-4' },
+  } as unknown as SourceSession
+  let queueRows = [{
+    id: 'queue:doc-1',
+    clientUserMessageId: 'client-doc-1',
+    input: [
+      { type: 'text', text: 'Summarize original draft', text_elements: [] },
+      { type: 'file', path: '/uploads/spec.pdf', name: 'spec.pdf' },
+      { type: 'text', text: 'Attached file "notes.txt": "/uploads/notes.txt"', text_elements: [] },
+    ],
+  }]
+  const writeCalls: CodexCall[] = []
+  const api = {
+    async nativeCapabilities() {
+      return {
+        ok: true,
+        value: {
+          methods: { 'thread/queue/list': 'read', 'thread/queue/update': 'write', 'thread/queue/delete': 'write' },
+          unavailable: {},
+        },
+      }
+    },
+    async nativeCall(request: CodexCall) {
+      if (request.method === 'thread/queue/list') {
+        return { ok: true, value: { status: 'accepted', result: { data: queueRows, nextCursor: null } } }
+      }
+      return { ok: true, value: { status: 'accepted', result: {} } }
+    },
+  } as unknown as HhpiRemoteApi
+  const directory = new SourceDirectory(api, 'source')
+  const actions = new NativeActionOwner({
+    async call(request) {
+      writeCalls.push(request)
+      if (request.method === 'thread/queue/update' && Array.isArray(request.params?.input)) {
+        queueRows = [{ ...queueRows[0]!, input: request.params.input as typeof queueRows[0]['input'] }]
+      }
+      return { status: 'accepted', message: 'updated' }
+    },
+    async receipt() { return { status: 'accepted', message: 'updated' } },
+  })
+  actions.setStorage({ storage: new BrowserStorage(), scope: 'queue-doc-edit' })
+  let published: SourceQueueSnapshot | undefined
+  const session = {
+    sessionId: acpMeta.id,
+    metadata: { getSnapshot: () => acpMeta, subscribe: () => () => {} },
+    nativeActions: actions,
+    sourceDirectory: () => directory,
+    getSnapshot: () => ({ pendingSubmissions: [] }),
+    deliveries: { getSnapshot: () => [] },
+    updateQueuedSubmissionText: () => {},
+    retireQueuedSubmission: () => {},
+  } as unknown as RemoteSourceSession
+  const queue = new RemoteNativeQueue(session, api, snapshot => { published = snapshot })
+  t.after(() => { queue.dispose(); actions.dispose(); directory.dispose() })
+
+  await queue.refresh()
+  assert.equal(published?.actions['queue:doc-1']?.editText, 'Summarize original draft')
+  const renderedText = published?.inbox['next-turn'][0]?.content.map(part => part.type === 'text' ? part.text : '').join('') ?? ''
+  assert.match(renderedText, /\[spec\.pdf\]/)
+
+  await queue.update('queue:doc-1' as never, { kind: 'edit', content: [{ type: 'text', text: 'Updated prompt only' }] })
+  assert.equal(writeCalls.length, 1)
+  assert.deepEqual(writeCalls[0]?.params?.input, [
+    { type: 'text', text: 'Updated prompt only', text_elements: [] },
+    { type: 'file', path: '/uploads/spec.pdf', name: 'spec.pdf' },
+    { type: 'text', text: 'Attached file "notes.txt": "/uploads/notes.txt"', text_elements: [] },
+  ])
+})
+
+test('a lost action in the same account does not prevent a new composer submission or authorize replay', async t => {
+  const f = fixture(t)
+  const { nativeActionStoragePrefix } = await import('../src/client/remote-storage.ts')
+  const { nativeActionKey } = await import('../src/client/remote-operation-contracts.ts')
+  const pointer = (sessionId: string, intent: string) => {
+    const key = nativeActionStoragePrefix('structured') + encodeURIComponent(nativeActionKey(sessionId, intent))
+    f.storage.setItem(key, JSON.stringify({ version: 1, sessionId, intent }))
+    return key
+  }
+  const other = pointer('hhpi:machine:source:codex:another', 'composer:expired')
+  const lost = pointer(metadata.id, 'composer:lost')
+  const malformed = nativeActionStoragePrefix('structured') + 'unrelated'
+  f.storage.setItem(malformed, '{')
+  const send = (id: string) => submitRemoteStructuredInput(f.owner, metadata, [{ type: 'text', text: 'synthetic' }], 'queue', id, async () => [])
+  await send('fresh')
+  assert.equal(f.storage.getItem(other), null)
+  assert.equal(f.storage.getItem(lost), null)
+  assert.equal(f.storage.getItem(malformed), '{')
+  await assert.rejects(send('lost'), /revoked/)
+  await send('fresh')
+  assert.deepEqual(f.calls.map(x => x.operationId), ['fresh'])
+  assert.equal(f.receipts.length, 0)
 })

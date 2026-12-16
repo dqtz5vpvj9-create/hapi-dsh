@@ -10,7 +10,7 @@ import type { SourceComposerBridge } from '../src/client/source-composer.tsx'
 import type { ShareReceiver, ShareInboxSnapshot } from '../src/client/share-inbox-state.ts'
 import type { ShareRecord } from '../src/client/share-transfer.ts'
 
-test('the mounted share receiver waits for handoff and read-only blocks, and dismisses inserted notices locally', async () => {
+test('the mounted share receiver waits for read-only blocks, and dismisses inserted notices locally', async () => {
     // Node does not load the browser's independent composer settings UI bundle.
     const hooks = registerHooks({ resolve(name, context, next) {
         return name === './composer-enter/index.tsx' && context.parentURL?.endsWith('/share-receiver.tsx')
@@ -25,7 +25,7 @@ test('the mounted share receiver waits for handoff and read-only blocks, and dis
     const root = createRoot(dom.window.document.querySelector('main')!)
     const address = { kind: 'local-dsh' as const, hostId: 'local', sessionId: 'target' }, account = { scope: 'account' }
     const pane = { paneId: 'pane', hostId: address.hostId, state: createSnapshotStore({ visible: true, focused: true }) }
-    const handoff = createSnapshotStore(true), blocks = createSnapshotStore<string | undefined>('read only')
+    const blocks = createSnapshotStore<string | undefined>('read only')
     const state = createSnapshotStore({ draft: 'shared', draftRev: 1, phase: 'plain', attachmentIds: [] })
     const binding = { ctx: { state } }
     const record: ShareRecord = { id: 'first', createdAt: 1, text: 'shared', url: '', title: '', files: [],
@@ -43,17 +43,14 @@ test('the mounted share receiver waits for handoff and read-only blocks, and dis
     sessions: { binding: () => binding }, conversation: { input: { for: () => binding.ctx }, blocks: { storeFor: () => blocks } },
     locale: { subscribe: () => () => {}, getSnapshot: () => ({ active: 'en' }) },
     hapiWorkspaceUi: { application: { getSnapshot: () => account, subscribe: () => () => {} },
-        handoffs: { subscribe: handoff.subscribe, blocksSource(value: { hubId: string; sessionId: string }) {
-            assert.deepEqual(value, { hubId: JSON.stringify(['account', 'local']), sessionId: address.sessionId }); return handoff.getSnapshot()
-        } }, shareInbox: { ...inbox, wake: () => { wakes++ }, register(_target: unknown, value: ShareReceiver) { receiver = value; return () => {} } } } }
+shareInbox: { ...inbox, wake: () => { wakes++ }, register(_target: unknown, value: ShareReceiver) { receiver = value; return () => {} } } } }
     const stop = installShareReceiver(ctx as unknown as Context, {} as SourceComposerBridge)
     try {
         const props = { sessionId: address.sessionId, inputActions: {}, useInput: () => useSyncExternalStore(state.subscribe, state.getSnapshot) }
         await act(async () => { root.render(createElement(Receiver, props as unknown as Props)) })
         assert.equal(receiver.ready(), false)
         const before = wakes
-        blocks.set(undefined); assert.equal(receiver.ready(), false)
-        handoff.set(false); assert.equal(receiver.ready(), true); assert.ok(wakes >= before + 2)
+        blocks.set(undefined); assert.equal(receiver.ready(), true); assert.ok(wakes > before)
         const dismiss = () => dom.window.document.querySelector<HTMLButtonElement>('[aria-label="Dismiss notice"]')
         assert.ok(dismiss()); await act(async () => dismiss()!.click()); assert.equal(dismiss(), null)
         await act(async () => inbox.set({ ...inbox.getSnapshot(), record: { ...record, id: 'next' } }))

@@ -16,11 +16,14 @@ import { fileContext } from '../source-file-context-fixture.ts'
 import type { WorkspaceResource } from '../../src/workbench-types.ts'
 import type { WorkspaceDocument } from '../../src/workspace/service-types.ts'
 import type { PropsRuntime } from '@deepseek-ai/dsh-client-ui-slots'
-import { installDraftHandoffReceiver } from '../../src/client/draft-handoff-receiver.tsx'
-import { WorkspaceDraftHandoffs } from '../../src/client/draft-handoff.ts'
+import { installShareReceiver } from '../../src/client/share-receiver.tsx'
+import { WorkspaceShareInbox } from '../../src/client/share-inbox-state.ts'
 import type { SourceComposerBridge } from '../../src/client/source-composer.tsx'
 import type { InputState } from '@deepseek-ai/dsh-client-ui-conversation/client'
 
+vi.mock('../../src/client/composer-enter/index.tsx', () => ({ installComposerEnter: () => () => {} }))
+vi.mock('../../src/client/composer-autosave-seat.tsx', () => ({ installComposerAutosave: () => () => {} }))
+vi.mock('../../src/client/composer-attachment-recovery.tsx', () => ({ installComposerAttachmentRecovery: () => () => {} }))
 const markdown = vi.hoisted(() => ({ openFile: undefined as undefined | ((path: string, options?: { line?: number }) => void) }))
 vi.mock('@deepseek-ai/dsh-client-ui-primitives', () => ({
     Button: ({ variant: _variant, size: _size, ...props }: ComponentProps<'button'> & { variant?: string; size?: string }) => <button {...props}/>,
@@ -65,7 +68,10 @@ test('an uploaded file card opens only its exact Host/session receipt after an e
     const f = fixture(), file = { attachmentId: 'opaque-attachment' as never, name: '中文 空格', bytes: 3 }
     render(<SourceChatFileCard ctx={f.ctx} client={f.client} sessionId={f.sessionId} file={file}><span>Official file card</span></SourceChatFileCard>)
     expect(screen.getByText('Official file card')).toBeVisible(); expect(f.resolve).not.toHaveBeenCalled()
-    await userEvent.click(screen.getByRole('button', { name: 'Open source file 中文 空格' }))
+    const chip = screen.getByRole('button', { name: 'Open file 中文 空格' })
+    expect(chip).toHaveAttribute('title', file.name)
+    expect(chip).toHaveStyle({ minWidth: '72px', maxWidth: '240px' })
+    await userEvent.click(chip)
     expect(f.resolve).toHaveBeenCalledOnce(); expect(f.navigate).toHaveBeenCalledOnce()
     const resource = parseWorkspaceDocumentAddress(f.navigate.mock.calls[0]![1] as string)
     expect(resource).toEqual({ target: f.resource.target, document: { kind: 'artifact', id: 'attachment:opaque-attachment/%E4%B8%AD%E6%96%87%20%E7%A9%BA%E6%A0%BC' } })
@@ -75,11 +81,11 @@ test('an uploaded file card opens only its exact Host/session receipt after an e
 test('an unavailable source file card retains a visible retry and a closed card ignores a late source reply', async () => {
     const f = fixture(); f.resolve.mockRejectedValueOnce(new Error('Source service is not registered; original reference kept'))
     const view = render(<SourceChatFileCard ctx={f.ctx} client={f.client} sessionId={f.sessionId} file={{ attachmentId: 'opaque' as never, name: 'original', bytes: 1 }}><span>Official card</span></SourceChatFileCard>)
-    await userEvent.click(screen.getByRole('button', { name: 'Open source file original' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Open file original' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('not registered')
-    expect(screen.getByRole('button', { name: 'Open source file original' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Open file original' })).toBeEnabled()
     const reply = Promise.withResolvers<typeof f.context>(); f.resolve.mockImplementationOnce(() => reply.promise)
-    await userEvent.click(screen.getByRole('button', { name: 'Open source file original' })); view.unmount()
+    await userEvent.click(screen.getByRole('button', { name: 'Open file original' })); view.unmount()
     await act(async () => reply.resolve(f.context)); expect(f.navigate).not.toHaveBeenCalled()
 })
 
@@ -99,7 +105,7 @@ test.each(['ordinary DSH', 'source without a Files client'] as const)('%s preser
     expect(screen.getAllByTestId('official-gallery')).toHaveLength(1)
     expect(renderSlot).toHaveBeenCalledExactlyOnceWith('conversation.chat.message.images', { images: [{ attachment: image }] })
     expect(renderFactorySlot).not.toHaveBeenCalled()
-    expect(screen.queryByRole('button', { name: /Open source file/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Open file/ })).not.toBeInTheDocument()
     expect(f.resolve).not.toHaveBeenCalled()
 })
 
@@ -152,15 +158,15 @@ test('source Markdown loads relative Unicode images and opens relative links thr
 function quoteFixture(savedSelection?: string) {
     const f = fixture(); if (savedSelection) localStorage.setItem(documentSelectionKey(f.context.owner), savedSelection);
     const listeners = new Set<() => void>(), navigation = vi.fn(), application = { scope: 'application-account', signal: new AbortController().signal };
-    const handoffs = new WorkspaceDraftHandoffs('selection-test', { async read() { return null }, async write() { throw new Error('Text append does not write a successor transaction') } });
-    onTestFinished(() => handoffs.dispose());
+    const shareInbox = new WorkspaceShareInbox(undefined, undefined, { origin: 'https://example.test', accountId: 'account' })
+    onTestFinished(() => shareInbox.dispose())
     let visible = { focused: false, visible: true }, hidden = { focused: false, visible: false };
     const paneState = (read: () => typeof visible) => ({ getSnapshot: read, subscribe(listener: () => void) { listeners.add(listener); return () => { listeners.delete(listener) } } });
-    const chatPane = { paneId: 'original-chat', hostId: f.resource.target.hostId, state: paneState(() => visible), retainForDraftTransfer: () => () => {}, revealConversation: vi.fn() };
+    const chatPane = { paneId: 'original-chat', hostId: f.resource.target.hostId, state: paneState(() => visible), revealConversation: vi.fn() };
     const filePane = { ...chatPane, paneId: 'file-pane', state: paneState(() => hidden), focusConversation() {
         navigation(); visible = { visible: true, focused: true }; for (const notify of listeners) notify(); return chatPane.paneId;
     } };
-    const ui = { handoffs, application: { getSnapshot: () => application, subscribe: () => () => {} } };
+    const ui = { shareInbox, application: { getSnapshot: () => application, subscribe: () => () => {} } };
     function composer(pane: typeof chatPane, text: string) {
         const subscribers = new Set<() => void>(), attachment = new File(['original bytes'], 'original.txt');
         let state = { draft: text, draftRev: 2, phase: 'plain', occurrences: [], claim: null, attachmentIds: ['original-attachment'] } as unknown as InputState;
@@ -176,11 +182,11 @@ function quoteFixture(savedSelection?: string) {
         let Receiver!: (props: PropsRuntime<'conversation.input.dock'>) => ReactNode;
         const owner = { ...f.ctx, get: (name: string) => name === 'hapiWorkspacePane' ? pane : undefined,
             hapiWorkspaceUi: ui, sessions: { binding: () => binding },
-            conversation: { input: { for: () => facade }, blocks: { storeFor: () => ({ getSnapshot: () => undefined }) } },
+            conversation: { input: { for: () => facade }, blocks: { storeFor: () => ({ getSnapshot: () => undefined, subscribe: () => () => {} }) } },
             slots: { inject(_name: string, install: () => () => void) { return install() }, register(_options: unknown, component: typeof Receiver) { Receiver = component; return () => {} } },
         } as unknown as Context;
         Object.assign(owner, { inject(_services: string[], apply: (owner: Context) => () => void) { const dispose = apply(owner); return { dispose } } });
-        const stop = installDraftHandoffReceiver(owner, bridge); onTestFinished(stop);
+        const stop = installShareReceiver(owner, bridge); onTestFinished(stop);
         const props = { sessionId: f.sessionId, get sessionBinding() { return binding }, inputActions,
             useInput(select: (state: InputState) => unknown) { return select(useSyncExternalStore(store.subscribe, store.getSnapshot)) },
         } as unknown as PropsRuntime<'conversation.input.dock'>;
@@ -246,3 +252,28 @@ test('source-account revocation while accepting a quote retains its original sco
     expect(localStorage.getItem(documentSelectionKey(f.context.owner))).toContain('source quote');
     expect(localStorage.getItem(documentSelectionKey({ ...f.context.owner, scope: 'another-account' }))).toBeNull();
 });
+
+test('local Markdown destinations preserve angle brackets, balanced parentheses, line ranges and CJK paths', async () => {
+    const { normalizeMarkdownFileLinks, sourceDocumentPath } = await import('../../src/client/source-document-path.ts')
+    expect(normalizeMarkdownFileLinks('[read](<file:///Users/a/报告 (1).md#L10-L20>)')).toBe('[read](</Users/a/报告 (1).md#L10-L20>)')
+    expect(normalizeMarkdownFileLinks('[doc](file:///a/foo(1).md)')).toBe('[doc](/a/foo(1).md)')
+    expect(normalizeMarkdownFileLinks('[doc]: <file:///a/foo (1).md>')).toBe('[doc]: </a/foo (1).md>')
+    expect(sourceDocumentPath('..\\资料\\My%20Doc%20(1).md#L10-L20', '/workspace/docs/current.md')).toBe('/workspace/资料/My Doc (1).md')
+})
+
+test('opening long reasoning keeps the Markdown parse bounded and reaches the original tail', async () => {
+    const f = fixture(), reasoning = 'x'.repeat(52_000) + 'original tail'
+    let Row!: ComponentType<Record<string, unknown>>
+    const Official = ({ renderSlot }: { renderSlot(name: string, owner: object): ReactNode }) =>
+        renderSlot('conversation.chat.reasoning.body', { text: reasoning, rawText: reasoning, running: false })
+    Object.assign(f.ctx, { slots: { inject: (_slot: string, install: () => () => void) => install(),
+        entries: () => [{ component: Official, options: { key: 'assistant-step' } }], subscribe: () => () => {},
+        register: (options: { key?: string }, component: typeof Row) => { if (options.key === 'assistant-step') Row = component; return () => {} },
+    } })
+    onTestFinished(installSourceTranscript(f.ctx))
+    const renderSlot = vi.fn((_name: string, { text }: { text: string }) => <article>{text}</article>)
+    render(<Row sessionId={f.sessionId} node={{ key: 'long', data: { status: 'settled', blocks: [] } }} renderSlot={renderSlot}/>)
+    for (let i = 0; i < 3; i++) await userEvent.click(screen.getByRole('button', { name: 'Next section' }))
+    expect(screen.getByRole('article')).toHaveTextContent('original tail')
+    expect(renderSlot.mock.calls.every(([, owner]) => owner.text.length <= 16_385)).toBe(true)
+})

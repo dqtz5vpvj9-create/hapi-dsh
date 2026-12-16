@@ -57,11 +57,11 @@ test('optional read status stays silent and session errors explain the next step
     assert.equal(classifyClientError(new Error('The original Runner attention service refused the read (404)')), 'cancel')
     assert.equal(classifyClientError(new Error('The original Runner attention service refused the read (403)')), 'auth')
     for (const [message, expected] of [
-        ['The paired source Runner is unavailable', '远端节点当前离线或连接已断开，请稍后重试。'],
-        ['original remote Host is unavailable', '远程节点当前离线，请检查机器连接状态。'],
+        ['The paired source Runner is unavailable', '所在机器当前离线或连接已断开，请稍后重试。'],
+        ['original remote Host is unavailable', '所在机器当前离线或连接已断开，请稍后重试。'],
         ['HISTORY_INCOMPLETE', '会话记录仍在写入中，请稍候刷新。'],
         ['not completed this record', '会话记录仍在写入中，请稍候刷新。'],
         ['HISTORY_UNAVAILABLE', '当前会话记录暂不可用，请稍后重试。'],
-        ['TARGET_UNAVAILABLE', '当前会话记录暂不可用，请稍后重试。'],
+        ['TARGET_UNAVAILABLE', '所在机器或会话暂时不可用，请点击重试。'],
     ] as const) assert.equal(noticeText(new Error(message)), expected)
 })

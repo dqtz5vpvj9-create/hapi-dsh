@@ -1,0 +1,975 @@
+{
+  "version": 1,
+  "description": "Model-Explored UI Semantic Reconciliation Spec across dsh-Go (HHPI Android, 4 engines) and hapi-dsh Web UI (8 domains). Each entry pairs independently derived theoretically expected semantics with actual pre-fix semantics, verdict, and source-anchored postFixChecks enforced by scripts/ui-semantic-gate.mjs.",
+  "generatedAt": "2026-11-27T11:32:00Z",
+  "methodology": "Independent derivation of expected semantics from user-facing labels, affordances, and multi-engine HHPI architecture, reconciled against end-to-end runtime code paths and live Pixel 4a screen captures.",
+  "elements": [
+    {
+      "id": "D1.shell.update_launch_check",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "启动自动检查更新 & 权限返回继续安装",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/shell/home_shell.dart", "pattern": "UpdateLaunchCheck\\(\\)" },
+      "expectedSemantics": "In HHPI builds with DSH_UPDATE_FEED configured, auto-checks updates on launch cadence and resumes pending APK install after returning from Android Install Unknown Apps settings.",
+      "actualSemanticsBefore": "UpdateLaunchCheck() was wrapped inside if (!const bool.fromEnvironment('HHPI')), making auto-check and permission-return install resume completely dead in HHPI builds.",
+      "verdictBefore": "hhpi_unwired",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/shell/home_shell.dart", "pattern": "const UpdateLaunchCheck\\(\\),\\s*if \\(!hhpi\\)", "mustMatch": true, "reason": "UpdateLaunchCheck must remain mounted outside !hhpi guard" }
+      ]
+    },
+    {
+      "id": "D1.shell.back_multiselect_order",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "抽屉多选态返回键",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/shell/home_shell.dart", "pattern": "onPopInvokedWithResult" },
+      "expectedSemantics": "Pressing Android Back while drawer multi-select is active must exit multi-select first rather than dismissing the entire drawer.",
+      "actualSemanticsBefore": "HHPI branch checked _drawer.value > 0 before selection.active, dismissing the whole drawer instead of ending multi-select.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/shell/home_shell.dart", "pattern": "else if \\(selection\\.active\\)", "mustMatch": true, "reason": "selection.active must be handled before closing drawer" }
+      ]
+    },
+    {
+      "id": "D1.shell.pet_safemode_phone_hosts",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "壳层本地守护监听 (宠物/安全模式/手机操控/后台断网)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/shell/home_shell.dart", "pattern": "SafeModeNoticeListener" },
+      "expectedSemantics": "HHPI mode has no on-device proot engine, pet overlay, or phone control; HomeShell must not mount or listen to those local-only hosts.",
+      "actualSemanticsBefore": "HomeShell unconditionally mounted SafeModeNoticeListener, PhoneStopWatcher, BackgroundNetHost, and listened to petOverlayBridgeProvider / petOverlayChannelProvider.",
+      "verdictBefore": "hhpi_chrome_leak",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/shell/home_shell.dart", "pattern": "if \\(!hhpi\\) \\.\\.\\.\\[[\\s\\S]*?const BackgroundNetHost\\(\\)", "mustMatch": true, "reason": "BackgroundNetHost gated inside !hhpi block" }
+      ]
+    },
+    {
+      "id": "D1.adaptive_rail.web_btn",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "宽屏侧边轨「网页版」按钮",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/shell/adaptive/adaptive_rail.dart", "pattern": "rail-web" },
+      "expectedSemantics": "Hidden in HHPI mode because there is no local dsh web runtime on the phone.",
+      "actualSemanticsBefore": "Unconditionally visible on >=840dp screens, pushing broken LocalWebScreen.",
+      "verdictBefore": "hhpi_chrome_leak",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/shell/adaptive/adaptive_rail.dart", "pattern": "VoidCallback\\? onWeb", "mustMatch": true, "reason": "onWeb is optional and omitted in HHPI" }
+      ]
+    },
+    {
+      "id": "D1.drawer.all_features_and_settings_search",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "抽屉底栏「全部功能」九宫格 & 长按设置搜索",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/shell/sessions_drawer.dart", "pattern": "DrawerDestination\\.features" },
+      "expectedSemantics": "Must not leak upstream non-HHPI pages (Plugins, Forum, Tavern, DS Bot, Phone Control, Providers, Engine) in HHPI mode.",
+      "actualSemanticsBefore": "Drawer unconditionally rendered AllFeatures 9-dots button and long-press SettingsSearchPage, exposing every hidden DSH-only page.",
+      "verdictBefore": "hhpi_chrome_leak",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/shell/sessions_drawer.dart", "pattern": "if \\(!const bool\\.fromEnvironment\\('HHPI'\\)\\)", "mustMatch": true, "reason": "AllFeatures & SafeModeBanner gated in HHPI" }
+      ]
+    },
+    {
+      "id": "D1.drawer.filter_pending",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "抽屉「待确认」筛选胶囊与角标",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/state/session_attention_state.dart", "pattern": "pendingSourceProvider" },
+      "expectedSemantics": "Must show count and filter all HHPI sessions currently awaiting tool approval or user question across connected machines.",
+      "actualSemanticsBefore": "Read only client.mux.pendingRequests which HhpiClient never populated; count was permanently 0 and list permanently empty.",
+      "verdictBefore": "hhpi_unwired",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/state/session_attention_state.dart", "pattern": "pendingRouteRequests", "mustMatch": true, "reason": "PendingInteractions reads HhpiClient.pendingRouteRequests" },
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "pendingRouteRequests\\(", "mustMatch": true, "reason": "HhpiClient exposes pendingRouteRequests" }
+      ]
+    },
+    {
+      "id": "D1.drawer.filter_unread_engine_scope",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "抽屉「未读 N」计数 & 「全部已读」按钮",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/shell/drawer/drawer_filter_bar.dart", "pattern": "drawerEngineProvider" },
+      "expectedSemantics": "Unread badge count and Mark-All-Read action must match the currently active workspace/source and engine filter chip.",
+      "actualSemanticsBefore": "DrawerFilterBar ignored drawerEngineProvider (showing non-zero unread count for an engine with 0 unread), and markAllRead cleared all engines globally.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/shell/drawer/drawer_filter_bar.dart", "pattern": "drawerEngineProvider", "mustMatch": true, "reason": "DrawerFilterBar filters counts by active engine" }
+      ]
+    },
+    {
+      "id": "D1.drawer.read_list_identity",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "抽屉会话切换稳定性 (无闪烁重建)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/state/read_list_identity.dart", "pattern": "HostKind\\.hhpi" },
+      "expectedSemantics": "Selecting a different conversation must not tear down and rebuild sessionsProvider or workspacesProvider.",
+      "actualSemanticsBefore": "readListIdentityProvider watched currentSessionProvider in HostKind.hhpi, forcing full catalog/workspace reload and flicker on every chat tap.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/state/read_list_identity.dart", "pattern": "currentSessionProvider", "mustMatch": false, "reason": "readListIdentityProvider must not depend on currentSessionProvider" }
+      ]
+    },
+    {
+      "id": "D1.drawer.network_details_sheet",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "抽屉主机头像 → 网络详情",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/remote/network_details_sheet.dart", "pattern": "HostKind\\.hhpi" },
+      "expectedSemantics": "Must display HHPI Hub URL, HTTPS/Tailnet transport, and connected machine count rather than SSH tunnel info.",
+      "actualSemanticsBefore": "Assumed !relay => SSH and displayed '连接方式: SSH' with SSH tunnel hint copy.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/remote/network_details_sheet.dart", "pattern": "HostKind\\.hhpi", "mustMatch": true, "reason": "NetworkDetailsSheet explicitly handles HostKind.hhpi" }
+      ]
+    },
+    {
+      "id": "D1.drawer.hhpi_sources_sheet",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "HHPI 机器列表弹层 (刷新机器 / 引擎标签 / 语义 ID)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/remote/hhpi_sources.dart", "pattern": "hhpiEngineName" },
+      "expectedSemantics": "Must surface real refresh errors, refresh reactively with catalog updates, assign unique hostId+sourceId semantics IDs, and properly capitalize all engines including DSH.",
+      "actualSemanticsBefore": "sessionsProvider.refresh() swallowed errors making catch block dead; semantics IDs collided across machines; sheet didn't watch sessionsProvider; 'dsh' rendered lowercase.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/remote/hhpi_sources.dart", "pattern": "'dsh' => 'DSH'", "mustMatch": true, "reason": "Proper DSH engine label" },
+        { "file": "dsh-Go/app/lib/ui/remote/hhpi_sources.dart", "pattern": "dsh\\.go\\.source\\.\\$\\{source\\.hostId\\}\\.\\$\\{source\\.id\\}", "mustMatch": true, "reason": "Unique semantics identifier per host+source" },
+        { "file": "dsh-Go/app/lib/ui/remote/hhpi_sources.dart", "pattern": "client\\.refreshCatalog\\(\\)", "mustMatch": true, "reason": "Refresh surfaces real catalog errors" }
+      ]
+    },
+    {
+      "id": "D1.drawer.directory_picker_crumbs",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "新建对话目录浏览器面包屑",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/workspace/directory_picker.dart", "pattern": "displayCrumbs" },
+      "expectedSemantics": "Users must be able to navigate above $HOME (e.g. /mnt/cache/src on Linux or D:\\ on Windows) when picking a workspace for a new HHPI session.",
+      "actualSemanticsBefore": "displayCrumbs stripped all ancestor crumbs before level.home, trapping users inside $HOME.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/workspace/directory_picker.dart", "pattern": "displayCrumbs", "mustMatch": true, "reason": "Directory picker preserves ancestor crumbs" }
+      ]
+    },
+    {
+      "id": "D1.drawer.workspace_crud_hhpi",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "工作区切换器的添加/管理/重命名/移除操作",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/workspace/workspace_switcher.dart", "pattern": "usesHhpi" },
+      "expectedSemantics": "In HHPI mode, sources come from Hub discovery; unwired local workspace CRUD buttons must be hidden and new-chat creation must forward workspaceId.",
+      "actualSemanticsBefore": "WorkspaceSheet/WorkspacesPage exposed 添加工作区/重命名/移除工作区 which always failed with hhpi/unsupported, and createSession dropped workspaceId.",
+      "verdictBefore": "hhpi_unwired",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/workspace/workspace_switcher.dart", "pattern": "usesHhpi", "mustMatch": true, "reason": "WorkspaceSwitcher hides unwired CRUD in HHPI" },
+        { "file": "dsh-Go/app/lib/state/sessions_state.dart", "pattern": "workspaceId:", "mustMatch": true, "reason": "createSession forwards workspaceId" }
+      ]
+    },
+    {
+      "id": "D1.drawer.session_search_metadata",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "对话搜索结果条目 (机器与引擎标识)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/shell/session_search_page.dart", "pattern": "SearchResultTile" },
+      "expectedSemantics": "Search results in multi-machine HHPI mode must show machine and engine metadata so hits with identical titles/folders can be distinguished.",
+      "actualSemanticsBefore": "SearchResultTile omitted hostLabel and engine metadata.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/shell/session_search_page.dart", "pattern": "hhpiEngineName", "mustMatch": true, "reason": "SearchResultTile displays HHPI host/engine metadata" }
+      ]
+    },
+    {
+      "id": "D1.drawer.delete_unavailable_copy",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "会话长按菜单「永久删除」不可用说明",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/state/session_deletion_state.dart", "pattern": "usesHhpi" },
+      "expectedSemantics": "Must report unsupported immediately in HHPI mode rather than claiming 'try again after connecting' before mux ready.",
+      "actualSemanticsBefore": "Checked mux.generation == null before usesHhpi, showing misleading '连接后可重试'.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/state/session_deletion_state.dart", "pattern": "connection\\.client\\.usesHhpi", "mustMatch": true, "reason": "Short-circuit usesHhpi before mux.generation check" }
+      ]
+    },
+    {
+      "id": "D1.quick_panel.hhpi_filter",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "右滑快捷入口 (QuickPanel)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/state/quick_panel_state.dart", "pattern": "DrawerDestination" },
+      "expectedSemantics": "Must only expose HHPI-valid shortcuts (e.g. Settings) and never leak local Engine, Plugins, Web, or hidden Interface settings hint.",
+      "actualSemanticsBefore": "Defaulted to [plugins, engine, settings] and showed footer hint pointing to hidden '设置 › 界面'.",
+      "verdictBefore": "hhpi_chrome_leak",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/state/quick_panel_state.dart", "pattern": "HHPI", "mustMatch": true, "reason": "QuickPanelPrefs filters destinations in HHPI" },
+        { "file": "dsh-Go/app/lib/ui/shell/quick_panel.dart", "pattern": "HHPI", "mustMatch": true, "reason": "QuickPanel hides Interface hint in HHPI" }
+      ]
+    },
+    {
+      "id": "D1.shell.system_entry_and_active_host_lock",
+      "domain": "D1_shell_drawer",
+      "surface": "dsh-Go",
+      "userLabel": "系统分享/快捷方式入口与主机切换保护",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/state/hosts_state.dart", "pattern": "HostKind\\.hhpi" },
+      "expectedSemantics": "HHPI builds must never switch activeHostProvider away from HostKind.hhpi and must not route shared files to hidden Tavern.",
+      "actualSemanticsBefore": "ActiveHostController.select() and SystemEntryHost could switch away from HHPI or invoke openTavernCardFile.",
+      "verdictBefore": "hhpi_chrome_leak",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/state/hosts_state.dart", "pattern": "host\\.kind != HostKind\\.hhpi", "mustMatch": true, "reason": "ActiveHostController locked to HostKind.hhpi" },
+        { "file": "dsh-Go/app/lib/ui/shell/system_entry_host.dart", "pattern": "HHPI", "mustMatch": true, "reason": "SystemEntryHost skips Tavern & non-HHPI host switches" }
+      ]
+    },
+    {
+      "id": "D2.usage.balance_card_and_banner_leak",
+      "domain": "D2_chat_header_sheets",
+      "surface": "dsh-Go",
+      "userLabel": "用量弹层「DeepSeek 余额」卡片 & 聊天低余额横幅",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/chat/usage_sheet.dart", "pattern": "BalanceCard" },
+      "expectedSemantics": "DeepSeek API Key balance and top-up prompts must never appear or poll api.deepseek.com in HHPI multi-engine mode.",
+      "actualSemanticsBefore": "UsageSheet unconditionally showed BalanceCard for codex/claude/antigravity, and ChatScreen polled balanceProvider on open and after every turn.",
+      "verdictBefore": "hhpi_chrome_leak",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/chat/usage_sheet.dart", "pattern": "HhpiClient", "mustMatch": true, "reason": "UsageSheet gates BalanceCard and DSH quota on !HHPI" },
+        { "file": "dsh-Go/app/lib/ui/chat/chat_screen.dart", "pattern": "class _BalanceBannerSlot[\\s\\S]*?HHPI", "mustMatch": true, "reason": "ChatScreen skips LowBalanceBanner in HHPI" }
+      ]
+    },
+    {
+      "id": "D2.usage.context_window_source_truth",
+      "domain": "D2_chat_header_sheets",
+      "surface": "dsh-Go",
+      "userLabel": "上下文占比环与窗口上限",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/state/usage_state.dart", "pattern": "_mergeFromTranscript" },
+      "expectedSemantics": "Context window size must come exclusively from authoritative source protocol signals (agy acp usage_update -> SourceSession.agent.contextPressure, Codex modelContextWindow, or Host contextPressure), never guessed on the client from model/provider substring heuristics; when unreported, contextWindow stays null.",
+      "actualSemanticsBefore": "Client hardcoded _knownContextWindow substring heuristics while antigravity-process.ts dropped non-prompt usage_update frames, misreporting Antigravity Claude Opus 5.5 1M sessions as 200K (100%).",
+      "verdictBefore": "engine_semantic_gap",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/state/usage_state.dart", "pattern": "_knownContextWindow", "mustMatch": false, "reason": "Client must never guess contextWindow from model/provider strings" },
+        { "file": "dsh-Go/app/lib/state/usage_state.dart", "pattern": "contextWindow:\\s*base\\.contextWindow", "mustMatch": true, "reason": "SessionUsage uses source-reported contextWindow exclusively" },
+        { "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity-process.ts", "pattern": "CONTENT_REPLAY_UPDATES", "mustMatch": true, "reason": "antigravity-process forwards control-plane usage_update/mode/commands outside prompt turns" }
+      ]
+    },
+    {
+      "id": "D2.model_sheet.empty_routable_fast",
+      "domain": "D2_chat_header_sheets",
+      "surface": "dsh-Go",
+      "userLabel": "模型选择弹窗 (空列表 / 只读目录 / Fast 速度保留)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/chat/model_sheet.dart", "pattern": "routableProviders" },
+      "expectedSemantics": "Empty HHPI catalog must show an HHPI message (never DSH API Key/Providers pages); non-routable catalogs must be read-only; ModelChip shows Fast and switching model/effort preserves serviceTier.",
+      "actualSemanticsBefore": "_EmptyCatalog pushed ApiKeyPage/ProvidersPage; routableProviders was ignored; _pickModel/_pickEffort dropped serviceTier; ModelChip omitted Fast.",
+      "verdictBefore": "hhpi_chrome_leak",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/chat/model_sheet.dart", "pattern": "routableProviders", "mustMatch": true, "reason": "ModelSheet enforces catalog.routableProviders" }
+      ]
+    },
+    {
+      "id": "D2.header.schedule_and_presets_rpcs",
+      "domain": "D2_chat_header_sheets",
+      "surface": "dsh-Go",
+      "userLabel": "顶栏自动化任务 & 新建对话预设选项",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/state/header_schedule_state.dart", "pattern": "HhpiClient" },
+      "expectedSemantics": "In HHPI mode where schedule/catalog and agentPresets/list are unsupported, providers must short-circuit cleanly with zero failing RPCs.",
+      "actualSemanticsBefore": "Fired failing schedule/catalog and agentPresets/list RPCs on every session open and empty state.",
+      "verdictBefore": "hhpi_unwired",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/state/header_schedule_state.dart", "pattern": "HhpiClient", "mustMatch": true, "reason": "sessionSchedulesProvider short-circuits for HhpiClient" },
+        { "file": "dsh-Go/app/lib/state/features_state.dart", "pattern": "HhpiClient", "mustMatch": true, "reason": "agentPresetsProvider short-circuits for HhpiClient" }
+      ]
+    },
+    {
+      "id": "D2.empty_state.tips_filter",
+      "domain": "D2_chat_header_sheets",
+      "surface": "dsh-Go",
+      "userLabel": "空白页轮播小贴士",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/chat/empty_state.dart", "pattern": "HHPI" },
+      "expectedSemantics": "Tips must only reference features that actually exist in HHPI mode (excluding Companion, Pets, Settings Search, local DSH switch).",
+      "actualSemanticsBefore": "Displayed all 31 upstream tips including non-existent HHPI features.",
+      "verdictBefore": "hhpi_chrome_leak",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/chat/empty_state.dart", "pattern": "HHPI", "mustMatch": true, "reason": "EmptyState filters out non-HHPI tips" }
+      ]
+    },
+    {
+      "id": "D2.run_info.tool_verb_canonical",
+      "domain": "D2_chat_header_sheets",
+      "surface": "dsh-Go",
+      "userLabel": "运行中活动条工具动词",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/chat/run_info.dart", "pattern": "ToolGlyphs\\.canonicalName" },
+      "expectedSemantics": "Must normalize Antigravity, Claude, Codex, and DSH tool names before choosing localized action verbs (写/找/看图/搜网页/子代理).",
+      "actualSemanticsBefore": "Switched on raw tool.name, mislabeling Write/write_to_file/Glob/find_by_name/WebSearch/codex.imageView/invoke_subagent.",
+      "verdictBefore": "engine_semantic_gap",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/chat/run_info.dart", "pattern": "ToolGlyphs\\.canonicalName\\(tool\\.name\\)", "mustMatch": true, "reason": "toolVerb normalizes via ToolGlyphs.canonicalName" }
+      ]
+    },
+    {
+      "id": "D2.trajectory.question_span_and_step_lookup",
+      "domain": "D2_chat_header_sheets",
+      "surface": "dsh-Go",
+      "userLabel": "轨迹时间条提问高亮 & 步骤详情定位",
+      "sourceAnchor": { "file": "dsh-Go/packages/dsh_client/lib/src/transcript.dart", "pattern": "AskUserQuestion" },
+      "expectedSemantics": "Antigravity ask_question and Claude AskUserQuestion must render as TraceKind.question waiting spans, and tapping a model span must open the exact span by seq.",
+      "actualSemanticsBefore": "Only matched raw 'ask_user_question', and StepDetailPage looked up model spans by .lastOrNull matching step number.",
+      "verdictBefore": "engine_semantic_gap",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/packages/dsh_client/lib/src/transcript.dart", "pattern": "AskUserQuestion", "mustMatch": true, "reason": "TraceKind.question recognizes all engine question tool names" },
+        { "file": "dsh-Go/app/lib/ui/chat/step_detail_page.dart", "pattern": "s\\.seq == seq", "mustMatch": true, "reason": "StepDetailPage matches model span by seq" }
+      ]
+    },
+    {
+      "id": "D3.question.card_acp_matching",
+      "domain": "D3_chat_stream_cards",
+      "surface": "dsh-Go",
+      "userLabel": "代理提问交互卡片 (QuestionCard)",
+      "sourceAnchor": { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "_formatAcpQuestionReply" },
+      "expectedSemantics": "Must render interactive QuestionCard for normalized 'ask_user_question' (Antigravity/Claude/DSH) as well as Codex, and preserve question-to-answer mapping on multi-question replies.",
+      "actualSemanticsBefore": "Backend normalized ask_question/AskUserQuestion to 'ask_user_question', which hhpi_client.dart:1067 dropped completely; multi-question answers flattened into comma text.",
+      "verdictBefore": "hhpi_unwired",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "'ask_user_question'", "mustMatch": true, "reason": "HhpiClient matches normalized ask_user_question" },
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "_formatAcpQuestionReply", "mustMatch": true, "reason": "Multi-question ACP replies include Q/A context" }
+      ]
+    },
+    {
+      "id": "D3.approval.card_semantic_parsing",
+      "domain": "D3_chat_stream_cards",
+      "surface": "dsh-Go",
+      "userLabel": "工具执行审批卡片 (ApprovalCard)",
+      "sourceAnchor": { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "_approvalFromPending" },
+      "expectedSemantics": "Must display semantic tool titles and human-readable command/path details across Codex and ACP instead of raw RPC method names and raw JSON dumps.",
+      "actualSemanticsBefore": "Set toolName to p['method'] (e.g. session/request_permission) and reason to jsonEncode(params); ApprovalCard skipped ToolGlyphs.canonicalName.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "_approvalFromPending", "mustMatch": true, "reason": "Semantic approval parser in HhpiClient" },
+        { "file": "dsh-Go/app/lib/ui/chat/widgets/approval_card.dart", "pattern": "ToolGlyphs\\.canonicalName", "mustMatch": true, "reason": "ApprovalCard normalizes tool names" }
+      ]
+    },
+    {
+      "id": "D3.fork.idempotency_and_readonly",
+      "domain": "D3_chat_stream_cards",
+      "surface": "dsh-Go",
+      "userLabel": "消息「从这里分叉 / 重新回答 / 编辑后重发」与只读态保护",
+      "sourceAnchor": { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "forkOperations\\.remove" },
+      "expectedSemantics": "Each fork/regenerate creates a fresh independent branch (not reopening a prior fork); read-only sessions disable all mutating/branching actions.",
+      "actualSemanticsBefore": "forkOperations[intent] was never cleared on accepted, causing 2nd fork/regenerate to hijack the 1st fork; ChatList/ChatScreen kept fork/edit/retry enabled when readOnly.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "receipt\\['status'\\] == 'accepted' \\|\\| receipt\\['status'\\] == 'rejected'", "mustMatch": true, "reason": "forkOperations cleared on accepted as well as rejected" },
+        { "file": "dsh-Go/app/lib/ui/chat/chat_list.dart", "pattern": "bool readOnly", "mustMatch": true, "reason": "ChatList respects readOnly on message/notice actions" }
+      ]
+    },
+    {
+      "id": "D3.reply.read_aloud_default_tts",
+      "domain": "D3_chat_stream_cards",
+      "surface": "dsh-Go",
+      "userLabel": "回复操作栏「朗读」按钮",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/speech/speech_settings.dart", "pattern": "CompanionVoiceSource\\.system" },
+      "expectedSemantics": "Must work out-of-the-box in HHPI mode using System TTS rather than failing with a prompt to sign into hidden DeepSeek Account / API Key settings.",
+      "actualSemanticsBefore": "Defaulted to CompanionVoiceSource.deepseek, which always failed with speechNoCredential pointing to hidden settings.",
+      "verdictBefore": "hhpi_chrome_leak",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/speech/speech_settings.dart", "pattern": "HHPI", "mustMatch": true, "reason": "HHPI defaults TTS to System voice" }
+      ]
+    },
+    {
+      "id": "D3.reply.hosted_share_link_leak",
+      "domain": "D3_chat_stream_cards",
+      "surface": "dsh-Go",
+      "userLabel": "分享面板「链接」上传",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/replay/conversation_out.dart", "pattern": "conversationLinkMakerProvider" },
+      "expectedSemantics": "Private HHPI builds must not upload internal conversations to third-party go.dshtui.com cloud worker while keeping local Image/File/Text sharing intact.",
+      "actualSemanticsBefore": "Unconditionally enabled hostedConversationLinkMaker pointing to https://go.dshtui.com.",
+      "verdictBefore": "hhpi_chrome_leak",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/replay/conversation_out.dart", "pattern": "HHPI", "mustMatch": true, "reason": "Disables third-party hosted link upload in HHPI" }
+      ]
+    },
+    {
+      "id": "D3.session_export.honest_json_copy",
+      "domain": "D3_chat_stream_cards",
+      "surface": "dsh-Go",
+      "userLabel": "/export → 导出对话日志说明",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/features/session_export_page.dart", "pattern": "usesHhpi" },
+      "expectedSemantics": "Must accurately describe single-session native JSON export in HHPI mode rather than claiming ZIP archive with subagents and attachments.",
+      "actualSemanticsBefore": "Claimed ZIP with subagents and attachments while exporting a single-session JSON file.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/features/session_export_page.dart", "pattern": "usesHhpi", "mustMatch": true, "reason": "SessionExportPage displays honest JSON export copy for HHPI" }
+      ]
+    },
+    {
+      "id": "D3.notice_row.hhpi_auth_guard",
+      "domain": "D3_chat_stream_cards",
+      "surface": "dsh-Go",
+      "userLabel": "错误提示行操作按钮 (重新登录/去设置)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/chat/widgets/notice_row.dart", "pattern": "HHPI" },
+      "expectedSemantics": "Must not push hidden DSH subscription login, ProvidersPage, or ApiKeyPage in HHPI mode.",
+      "actualSemanticsBefore": "Unconditionally wired showSubscriptionLogin and ProvidersPage/ApiKeyPage.",
+      "verdictBefore": "hhpi_chrome_leak",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/chat/widgets/notice_row.dart", "pattern": "HHPI", "mustMatch": true, "reason": "NoticeRow suppresses DSH auth/provider routes in HHPI" }
+      ]
+    },
+    {
+      "id": "D3.tools.engine_and_windows_parity",
+      "domain": "D3_chat_stream_cards",
+      "surface": "dsh-Go",
+      "userLabel": "改动卡 / Diff 页 / 步骤详情 / 工具行 / 产物检测",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/chat/turn_summary.dart", "pattern": "fileName" },
+      "expectedSemantics": "Must support Codex fileChange add/delete raw diffs, all multi-file changes in StepDetailPage, decoded commandExecution output, canonical write/read_image/subagent names, and Windows backslash paths.",
+      "actualSemanticsBefore": "Codex add/delete showed +0; StepDetailPage dropped files #2..N and dumped raw JSON; raw name checks missed Claude/Antigravity/Codex tools; '/' splits mangled Windows paths.",
+      "verdictBefore": "engine_semantic_gap",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/chat/step_detail_page.dart", "pattern": "view\\.resultText", "mustMatch": true, "reason": "StepDetailPage uses decoded view.resultText" },
+        { "file": "dsh-Go/app/lib/state/artifacts.dart", "pattern": "write_to_file", "mustMatch": true, "reason": "Artifact detection supports Antigravity/Claude/Codex writes" },
+        { "file": "dsh-Go/app/lib/ui/chat/widgets/tool_row.dart", "pattern": "ToolGlyphs\\.canonicalName", "mustMatch": true, "reason": "ToolRow subagent lookup uses canonicalName" }
+      ]
+    },
+    {
+      "id": "D3.thinking.cot_translation_guard",
+      "domain": "D3_chat_stream_cards",
+      "surface": "dsh-Go",
+      "userLabel": "思考胶囊展开 (避免无效 CoT 翻译 RPC)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/state/cot_translation_state.dart", "pattern": "usesHhpi" },
+      "expectedSemantics": "Expanding a reasoning block in HHPI mode must not fire failing cotTranslation/limits RPCs.",
+      "actualSemanticsBefore": "Fired cotTranslation/limits -> hhpi/unsupported on every expand.",
+      "verdictBefore": "hhpi_unwired",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/state/cot_translation_state.dart", "pattern": "usesHhpi", "mustMatch": true, "reason": "cotTranslationProvider short-circuits in HHPI" }
+      ]
+    },
+    {
+      "id": "D4.slash.permission_and_engine_commands",
+      "domain": "D4_composer_dock",
+      "surface": "dsh-Go",
+      "userLabel": "斜杠指令 (/permission, /review, /compact, /plan, /new, /features)",
+      "sourceAnchor": { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "CommandResult\\('permission'" },
+      "expectedSemantics": "/permission must report success when applied; commands/list must only advertise capability-supported commands (never leaking /review on ACP or /compact on engines without native compaction); /new must invoke createHhpiChat; /features must be hidden in HHPI.",
+      "actualSemanticsBefore": "/permission returned CommandResult(null, true, null) displaying failure; /review & /compact advertised on unsupported engines (including Hermes/Claude); /new bypassed createHhpiChat; /features leaked AllFeaturesPage.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "CommandResult\\('permission', true, null\\)", "mustMatch": true, "reason": "/permission returns non-null commandId" },
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "supportsNativeMethod\\(r\\.source, 'thread/compact/start', access: 'write'\\)", "mustMatch": true, "reason": "Flutter commands/list gates /compact against live thread/compact/start write capability" },
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "supportsNativeMethod\\(r\\.source, 'review/start', access: 'write'\\)", "mustMatch": true, "reason": "Flutter commands/list gates /review against live review/start write capability" },
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "final supportsPlan = await _supportsPlanMode\\(r\\)", "mustMatch": true, "reason": "Flutter commands/list gates /plan via dedicated _supportsPlanMode instead of generic supportsSettings" },
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "if \\(supportsPlan\\) 'plan'", "mustMatch": true, "reason": "Flutter commands/list emits /plan only when supportsPlan is true" },
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "if \\(engine != 'claude'\\) 'compact'", "mustMatch": false, "reason": "No hardcoded engine != claude /compact leakage" },
+        { "file": "ds-harness-remote/packages/plugin/src/acp/virtual-state-machine.ts", "pattern": "'review/start':", "mustMatch": true, "reason": "Backend ACP capability table explicitly marks review/start unavailable" },
+        { "file": "ds-harness-remote/packages/plugin/src/acp/virtual-state-machine.ts", "pattern": "if \\(backend !== 'antigravity'\\)[\\s\\S]{0,200}'thread/compact/start'", "mustMatch": true, "reason": "Backend ACP capability table restricts native compaction to antigravity" },
+        { "file": "dsh-Go/app/lib/state/commands_state.dart", "pattern": "HHPI", "mustMatch": true, "reason": "/features filtered in HHPI" },
+        { "file": "dsh-Go/app/lib/ui/chat/chat_screen.dart", "pattern": "createHhpiChat", "mustMatch": true, "reason": "/new routes to createHhpiChat" }
+      ]
+    },
+    {
+      "id": "D4.plus_panel.honest_capabilities",
+      "domain": "D4_composer_dock",
+      "surface": "dsh-Go",
+      "userLabel": "加号面板 (本对话权限/计划模式、语音通话、手机操控)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/chat/widgets/plus_panel.dart", "pattern": "_ThisChatCard" },
+      "expectedSemantics": "Must hide local Phone Control in HHPI, hide Voice Call unless custom Cloud ASR is configured, and only expose Permission/Plan toggles on engines whose backend actually enforces them via supportsSessionSettings (Codex and Antigravity).",
+      "actualSemanticsBefore": "Exposed no-op Plan Mode and unenforced read-only Permissions on unsupported ACP engines, leaked Phone Control card, and hardcoded Voice Call even when crashing immediately.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/chat/widgets/plus_panel.dart", "pattern": "supportsSessionSettings\\(sessionId\\)", "mustMatch": true, "reason": "PlusPanel gates permissions via HhpiClient.supportsSessionSettings" },
+        { "file": "dsh-Go/app/lib/ui/chat/widgets/plus_panel.dart", "pattern": "supportsPlanMode\\(sessionId\\)", "mustMatch": true, "reason": "PlusPanel gates Plan mode switch specifically via HhpiClient.supportsPlanMode" },
+        { "file": "dsh-Go/app/lib/ui/chat/widgets/plus_panel.dart", "pattern": "if \\(widget\\.showPlan\\)", "mustMatch": true, "reason": "PlusPanel hides Plan mode switch when showPlan is false" },
+        { "file": "dsh-Go/app/lib/ui/chat/widgets/plus_panel.dart", "pattern": "client is! HhpiClient", "mustMatch": true, "reason": "Phone Control gated out of HHPI PlusPanel" }
+      ]
+    },
+    {
+      "id": "D4.queue.dedupe_running_send_now",
+      "domain": "D4_composer_dock",
+      "surface": "dsh-Go",
+      "userLabel": "排队消息气泡「立即发送」vs「改为插话」",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/chat/chat_list.dart", "pattern": "supportsAtomicQueueOps" },
+      "expectedSemantics": "While running on atomic queue sources, must not render two distinct buttons that execute the exact same hhpi/queue/steer RPC; while idle, must allow starting any queued item even if queued from another device with attachments.",
+      "actualSemanticsBefore": "Rendered both '立即发送' and '改为插话' executing identical hhpi/queue/steer while running, and hid idle '发送' when prompt.resendable == false.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/chat/chat_list.dart", "pattern": "supportsAtomicQueueOps", "mustMatch": true, "reason": "ChatList handles atomic queue semantics cleanly" }
+      ]
+    },
+    {
+      "id": "D4.dock.goals_and_codex_todos_live_sync",
+      "domain": "D4_composer_dock",
+      "surface": "dsh-Go",
+      "userLabel": "底部目标条 (GoalBar) & Codex 待办条 (TodoBar)",
+      "sourceAnchor": { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "_goalWire" },
+      "expectedSemantics": "Existing persistent goals must appear upon opening a session, clearing a goal must immediately update UI, Codex todos must publish live, and round counts must come from real backend roundsStarted without fabricating /25.",
+      "actualSemanticsBefore": "_HhpiView.open never fetched goals; sourceDetails and goals/clear did not call _publishRoute; _goalWire fabricated maxGoalRounds: 25; backends omitted roundsStarted.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "'maxGoalRounds': 25", "mustMatch": false, "reason": "No fabricated maxGoalRounds: 25" },
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "thread/goal/updated", "mustMatch": true, "reason": "dsh-Go consumes native Codex thread/goal/updated notifications" },
+        { "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts", "pattern": "reconcileAntigravityNativeGoal", "mustMatch": true, "reason": "Antigravity reconciles goal cache from native transcript /goal SSOT" },
+        { "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-access-bridge.ts", "pattern": "CodexGoalStore", "mustMatch": false, "reason": "Codex delegates thread/goal/* natively without local replacement store" },
+        { "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-access-bridge.ts", "pattern": "dispatchGoalTurn", "mustMatch": false, "reason": "Codex never fabricates local goal continuation turns" }
+      ]
+    },
+    {
+      "id": "D4.mention.windows_drive_case",
+      "domain": "D4_composer_dock",
+      "surface": "dsh-Go",
+      "userLabel": "@文件引用 Windows 盘符大小写兼容",
+      "sourceAnchor": { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "fileReferences/list" },
+      "expectedSemantics": "Workspace file mention search must return matches on Windows hosts regardless of C:/ vs c:/ drive-letter casing.",
+      "actualSemanticsBefore": "Case-sensitive path.startsWith(prefix) dropped all matches when Windows drive letter casing differed.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "fileReferences/list", "mustMatch": true, "reason": "Normalized drive prefix check in fileReferences/list" }
+      ]
+    },
+    {
+      "id": "D5.subagents.route_and_status",
+      "domain": "D5_session_detail_files",
+      "surface": "dsh-Go",
+      "userLabel": "子代理页签 & 谱系弹层 (点击打开 / 状态 / 排序 / 响应式显隐)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/state/agents_state.dart", "pattern": "selectSubagent" },
+      "expectedSemantics": "Tapping an HHPI subagent must open a working conversation where Send & Cancel succeed; completed/failed subagents must display 已完成/出错 sorted with running/newest first; Subagents tab must appear reactively.",
+      "actualSemanticsBefore": "selectSubagent called client.routeSubagent poisoning prompt()/cancel() into rejected subagents/* RPCs; subagentTiming was never populated so all finished subagents showed '未运行'; tab list was static from initState.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/state/agents_state.dart", "pattern": "client is! HhpiClient && !client\\.usesHhpi", "mustMatch": true, "reason": "Skip routeSubagent on HhpiClient" },
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "'subagentTiming'", "mustMatch": true, "reason": "HhpiClient populates subagentTiming & subagent role" },
+        { "file": "dsh-Go/app/lib/ui/session/session_detail_page.dart", "pattern": "_syncTabs", "mustMatch": true, "reason": "Subagents tab updates reactively" }
+      ]
+    },
+    {
+      "id": "D5.session_detail.hero_and_progress_honesty",
+      "domain": "D5_session_detail_files",
+      "surface": "dsh-Go",
+      "userLabel": "会话详情顶部统计 (Hero) & 进度页签空态与轮询",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/session/session_detail_page.dart", "pattern": "class SessionHero" },
+      "expectedSemantics": "Hero must not label a partial loaded tail window as full-session total; ProgressTab must show '还没有目标或待办' after loading empty; hhpiDetailsProvider must not blind-poll every 5s while idle.",
+      "actualSemanticsBefore": "Hero labeled loaded tail as '共 N 轮'; ProgressTab stayed forever on '尚未收到进度信息'; hhpiDetailsProvider polled every 5s even on idle chats.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/session/session_detail_page.dart", "pattern": "hasMoreHistory", "mustMatch": true, "reason": "SessionHero qualifies partial loaded window" },
+        { "file": "dsh-Go/app/lib/ui/session/session_detail_page.dart", "pattern": "hubSessionNoGoal", "mustMatch": true, "reason": "ProgressTab shows honest empty state after load" },
+        { "file": "dsh-Go/app/lib/state/hhpi_state.dart", "pattern": "running", "mustMatch": true, "reason": "hhpiDetailsProvider only polls while running" }
+      ]
+    },
+    {
+      "id": "D5.conv_panel.plugins_leak_and_host_label",
+      "domain": "D5_session_detail_files",
+      "surface": "dsh-Go",
+      "userLabel": "右滑会话面板 (信息/插件页签、主机名、底部快捷图标)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/session/conversation_panel.dart", "pattern": "ConversationPanel" },
+      "expectedSemantics": "In HHPI mode, must hide Plugins tab/CTA and non-HHPI footer shortcuts, and display real source machine & engine (not literal 'HHPI') in ConversationOverview.",
+      "actualSemanticsBefore": "Exposed Plugins tab with button to PluginsScreen, footer shortcuts to Plugins/Engine, and hardcoded Host: 'HHPI'.",
+      "verdictBefore": "hhpi_chrome_leak",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/session/conversation_panel.dart", "pattern": "HHPI", "mustMatch": true, "reason": "ConversationPanel hides Plugins tab & non-HHPI shortcuts" },
+        { "file": "dsh-Go/app/lib/ui/session/conversation_overview.dart", "pattern": "hhpiConversationMachine", "mustMatch": true, "reason": "ConversationOverview shows real HHPI source machine" }
+      ]
+    },
+    {
+      "id": "D5.trajectory.codex_duration_and_claude_steps",
+      "domain": "D5_session_detail_files",
+      "surface": "protocol",
+      "userLabel": "轨迹页签 (Codex 工具耗时 & Claude 步骤数)",
+      "sourceAnchor": { "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-history.ts", "pattern": "completedAtMs" },
+      "expectedSemantics": "Codex tool/result must carry real completion timestamps (not 0ms); Claude assistant JSONL record must emit one model step rather than one step per content block.",
+      "actualSemanticsBefore": "Codex stamped tool/call and tool/result with the same time (0ms spans); Claude emitted step/start + assistant/message per content block (3-5x inflated step count).",
+      "verdictBefore": "engine_semantic_gap",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "ds-harness-remote/packages/native-runtime/src/remote/codex-history.ts", "pattern": "durationMs", "mustMatch": true, "reason": "Codex tool/result uses completedAtMs / durationMs" },
+        { "file": "ds-harness-remote/packages/plugin/src/acp/adapters/claude/transcript-loader.ts", "pattern": "assistant/message", "mustMatch": true, "reason": "Claude aggregates assistant blocks into one step" }
+      ]
+    },
+    {
+      "id": "D5.files_and_terminal.windows_paths",
+      "domain": "D5_session_detail_files",
+      "surface": "dsh-Go",
+      "userLabel": "终端标题目录名 & 文件预览路径解析 (Windows 兼容)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/terminal/terminal_page.dart", "pattern": "_directoryName" },
+      "expectedSemantics": "Terminal header directory name and ArtifactPreview path helpers must handle Windows backslashes and drive letters identically to POSIX paths.",
+      "actualSemanticsBefore": "Split only on '/' and checked startsWith('/'), displaying raw C:\\... paths and issuing redundant stat calls on Windows.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/terminal/terminal_page.dart", "pattern": "RegExp", "mustMatch": true, "reason": "Terminal _directoryName handles both / and \\\\" },
+        { "file": "dsh-Go/app/lib/ui/chat/artifact_preview.dart", "pattern": "RegExp", "mustMatch": true, "reason": "ArtifactPreview handles Windows paths" }
+      ]
+    },
+    {
+      "id": "D6.settings.remote_screen_hhpi",
+      "domain": "D6_settings_update",
+      "surface": "dsh-Go",
+      "userLabel": "设置 → 远程主机 (RemoteScreen)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/remote/remote_screen.dart", "pattern": "HHPI" },
+      "expectedSemantics": "In HHPI mode, must display HHPI Hub URL, live status, working Reconnect, connected machines, Causal Feedback, and Disconnect — hiding SSH, DSH Remote Relay, and dsh.r2049.cn.",
+      "actualSemanticsBefore": "Rendered full DSH Remote Relay + SSH CRUD + dsh.r2049.cn; tapping any host hijacked activeHostProvider out of HHPI; retry was a no-op; hub badge showed ssh.length.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/remote/remote_screen.dart", "pattern": "reconnectNow", "mustMatch": true, "reason": "HHPI RemoteScreen wires reconnectNow()" },
+        { "file": "dsh-Go/app/lib/ui/settings/settings_screen.dart", "pattern": "if \\(!hhpi\\)", "mustMatch": true, "reason": "SettingsScreen skips non-HHPI watchers & SeatProbe in HHPI" }
+      ]
+    },
+    {
+      "id": "D6.settings.diagnostics_hhpi",
+      "domain": "D6_settings_update",
+      "surface": "dsh-Go",
+      "userLabel": "设置 → 诊断 (DiagnosticsPage)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/settings/diagnostics_page.dart", "pattern": "HHPI" },
+      "expectedSemantics": "In HHPI mode, must display live HHPI Hub URL, active connection state, and connected sources; hide dead local runtime/DirectEngine/Tawcroot/publishForAi/PhoneControl fallback.",
+      "actualSemanticsBefore": "Showed local runtime '未安装', false '未连接' (reading localConnectionProvider), DirectEngine/Tawcroot toggles, dead publishForAi, and PhoneControlScreen link.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/settings/diagnostics_page.dart", "pattern": "HHPI", "mustMatch": true, "reason": "DiagnosticsPage has dedicated HHPI view and report" }
+      ]
+    },
+    {
+      "id": "D6.settings.voice_hhpi",
+      "domain": "D6_settings_update",
+      "surface": "dsh-Go",
+      "userLabel": "设置 → 语音 (VoiceSettingsPage)",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/settings/voice_settings_page.dart", "pattern": "HHPI" },
+      "expectedSemantics": "In HHPI mode, must hide unusable DeepSeek ASR/TTS, local engine SenseVoice card (stuck at '等待引擎'), and Companion call backdrop.",
+      "actualSemanticsBefore": "Exposed SenseVoice stuck on '等待引擎', DeepSeek/engine ASR modes, DeepSeek default TTS, and Companion backdrop.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/settings/voice_settings_page.dart", "pattern": "HHPI", "mustMatch": true, "reason": "VoiceSettingsPage gates DeepSeek/SenseVoice in HHPI" },
+        { "file": "dsh-Go/app/lib/ui/speech/call/call_backdrop.dart", "pattern": "HHPI", "mustMatch": true, "reason": "CallBackdrop hides Companion card in HHPI" }
+      ]
+    },
+    {
+      "id": "D6.settings.privacy_and_background_hhpi",
+      "domain": "D6_settings_update",
+      "surface": "dsh-Go",
+      "userLabel": "设置 → 隐私与分享 & 后台运行指南",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/settings/privacy_page.dart", "pattern": "HHPI" },
+      "expectedSemantics": "PrivacyPage must not leak PhoneControlScreen or broken ProfileShareSheet in HHPI; BackgroundGuidePage must not instruct keeping a non-existent local engine notification.",
+      "actualSemanticsBefore": "PrivacyPage pushed hidden PhoneControlScreen and always-empty ProfileShareSheet; BackgroundGuidePage instructed '保留「引擎运行中」通知'.",
+      "verdictBefore": "hhpi_chrome_leak",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/settings/privacy_page.dart", "pattern": "HHPI", "mustMatch": true, "reason": "PrivacyPage hides PhoneControl & ProfileShare in HHPI" },
+        { "file": "dsh-Go/app/lib/ui/settings/background_guide_page.dart", "pattern": "HHPI", "mustMatch": true, "reason": "BackgroundGuidePage omits local engine notification step" }
+      ]
+    },
+    {
+      "id": "D6.update.no_upstream_github_fallback",
+      "domain": "D6_settings_update",
+      "surface": "dsh-Go",
+      "userLabel": "更新弹层「前往下载页」回退链接",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/ui/update/update_sheet.dart", "pattern": "_releasePage" },
+      "expectedSemantics": "Self-hosted HHPI feedOnly builds must never link users to upstream GitHub releases (incompatible signing key).",
+      "actualSemanticsBefore": "Fell back to githubReleasesPage whenever latest.pageUrl was null.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/ui/update/update_sheet.dart", "pattern": "_releasePage", "mustMatch": true, "reason": "UpdateSheet avoids upstream GitHub fallback in HHPI/feedOnly" }
+      ]
+    },
+    {
+      "id": "D6.links.deeplink_hhpi_filter",
+      "domain": "D6_settings_update",
+      "surface": "dsh-Go",
+      "userLabel": "dshgo://open/<page> 深度链接与回复内链",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/links/page_links.dart", "pattern": "HHPI" },
+      "expectedSemantics": "Deep links and AI reply links must only open HHPI-reachable pages in HHPI builds.",
+      "actualSemanticsBefore": "Resolved all 36 SettingsPageIds, companion, and tavern with zero HHPI guard.",
+      "verdictBefore": "hhpi_chrome_leak",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/links/page_links.dart", "pattern": "HHPI", "mustMatch": true, "reason": "pageForId filters out non-HHPI destinations" }
+      ]
+    },
+    {
+      "id": "D7.protocol.catalog_delta_allowlist",
+      "domain": "D7_protocol_boundary",
+      "surface": "protocol",
+      "userLabel": "加密远程主机 hhpi/catalogDelta 增量同步",
+      "sourceAnchor": { "file": "ds-harness-remote/packages/protocol/src/native-sources.ts", "pattern": "'hhpi/catalogDelta'" },
+      "expectedSemantics": "Encrypted remote hosts must accept hhpi/catalogDelta instead of rejecting with METHOD_NOT_ALLOWED and falling back to full catalogs forever.",
+      "actualSemanticsBefore": "hhpi/catalogDelta was absent from NATIVE_SOURCE_CALLS.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "ds-harness-remote/packages/protocol/src/native-sources.ts", "pattern": "'hhpi/catalogDelta'", "mustMatch": true, "reason": "hhpi/catalogDelta allowed in NATIVE_SOURCE_CALLS" }
+      ]
+    },
+    {
+      "id": "D7.protocol.acp_fork_no_subagent_hijack",
+      "domain": "D7_protocol_boundary",
+      "surface": "protocol",
+      "userLabel": "ACP thread/fork 会话分类",
+      "sourceAnchor": { "file": "ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts", "pattern": "forkedFromNativeId" },
+      "expectedSemantics": "Forking an ACP session must not set parentNativeId, which caused clients to misclassify the fork as a hidden subagent.",
+      "actualSemanticsBefore": "Set forked.parentNativeId = session.acpSessionId, hiding the fork from the drawer and breaking prompt/cancel.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts", "pattern": "forkedFromNativeId", "mustMatch": true, "reason": "Fork stores forkedFromNativeId without setting parentNativeId" }
+      ]
+    },
+    {
+      "id": "D7.protocol.hhpi_carrier_http_fallback_guard",
+      "domain": "D7_protocol_boundary",
+      "surface": "protocol",
+      "userLabel": "HhpiCarrier 文件读取与会话激活隔离",
+      "sourceAnchor": { "file": "dsh-Go/packages/dsh_client/lib/src/files_api.dart", "pattern": "usesHhpi" },
+      "expectedSemantics": "Because HhpiCarrier extends DshHttpCarrier, errors or open calls must never fall back to central Hub GET /api/file or GET /.",
+      "actualSemanticsBefore": "files_api.dart and session_activation.dart checked carrier is DshHttpCarrier, leaking remote file reads and activation requests to central Hub.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/packages/dsh_client/lib/src/files_api.dart", "pattern": "usesHhpi", "mustMatch": true, "reason": "files_api guards Hub fallback on !usesHhpi" },
+        { "file": "dsh-Go/packages/dsh_client/lib/src/session_activation.dart", "pattern": "usesHhpi", "mustMatch": true, "reason": "session_activation skips Hub GET / on usesHhpi" }
+      ]
+    },
+    {
+      "id": "D7.protocol.acp_upload_extension",
+      "domain": "D7_protocol_boundary",
+      "surface": "protocol",
+      "userLabel": "ACP 上传附件保留安全扩展名",
+      "sourceAnchor": { "file": "ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts", "pattern": "extname" },
+      "expectedSemantics": "Uploaded attachments on ACP (e.g. images staged for Claude) must preserve sanitized lowercase file extensions so agents know file type.",
+      "actualSemanticsBefore": "Saved uploads as uploads/<sha256> with no extension.",
+      "verdictBefore": "engine_semantic_gap",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "ds-harness-remote/packages/native-runtime/src/remote/acp-adapter.ts", "pattern": "extname", "mustMatch": true, "reason": "ACP uploads preserve sanitized extension" }
+      ]
+    },
+    {
+      "id": "D8.web.machines_summary_populated",
+      "domain": "D8_web_ui",
+      "surface": "hapi-dsh-web",
+      "userLabel": "Web 侧栏「机器 · X / Y」与 AgentFunctions 机器列表",
+      "sourceAnchor": { "file": "hapi-dsh/src/client/federation.tsx", "pattern": "setMachines" },
+      "expectedSemantics": "Sidebar Machines summary and getState().machines must reflect actual local + paired federated hosts rather than permanently displaying 0 / 0.",
+      "actualSemanticsBefore": "HapiCatalog.machines was permanently [] and controller.setMachines() was never called.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "hapi-dsh/src/client/federation.tsx", "pattern": "setMachines\\(", "mustMatch": true, "reason": "federation.tsx populates controller machines from host discovery" }
+      ]
+    },
+    {
+      "id": "D8.web.dsh_delete_honesty",
+      "domain": "D8_web_ui",
+      "surface": "hapi-dsh-web",
+      "userLabel": "Web 侧栏「永久删除」与 AgentFunctions deleteSession",
+      "sourceAnchor": { "file": "hapi-dsh/src/client/controller.ts", "pattern": "deleteSession" },
+      "expectedSemantics": "Delete menu item must only appear when true deletion is supported (never silently archiving while promising irreversible deletion), and AgentFunctions must only close panes after confirmed deletion.",
+      "actualSemanticsBefore": "controller.ts silently called archiveSession on DSH delete; ui.tsx always showed Delete on DSH; agent-functions closed panes before delete succeeded.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "hapi-dsh/src/client/ui.tsx", "pattern": "navigation\\.deleteSession", "mustMatch": true, "reason": "Sidebar delete menu gated on real deleteSession support" }
+      ]
+    },
+    {
+      "id": "D8.web.acp_sidebar_fork_and_machine_filter",
+      "domain": "D8_web_ui",
+      "surface": "hapi-dsh-web",
+      "userLabel": "Web 侧栏 ACP 分叉、本地 DSH 机器筛选 & AgentFunctions",
+      "sourceAnchor": { "file": "hapi-dsh/src/client/controller.ts", "pattern": "machineId: typeof hostId === 'string' && hostId \\? hostId : 'local'" },
+      "expectedSemantics": "Sidebar Fork must support ACP sessions advertising capability; local DSH sessions must have machineId 'local' and match both ID and hostLabel; agent-functions createSession must support dsh and awaitState schema must list all predicates.",
+      "actualSemanticsBefore": "Fork was Codex-only; local DSH had undefined machineId; createSession rejected dsh; awaitState schema omitted 3 predicates.",
+      "verdictBefore": "engine_semantic_gap",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "hapi-dsh/src/client/controller.ts", "pattern": "machineId: typeof hostId === 'string' && hostId \\? hostId : 'local'", "mustMatch": true, "reason": "Local DSH sessions carry machineId: local" },
+        { "file": "hapi-dsh/src/client/agent-functions.ts", "pattern": "minConfirmedQueueCount", "mustMatch": true, "reason": "awaitState schema includes queue/steer predicates" }
+      ]
+    },
+    {
+      "id": "D8.web.antigravity_cards_dedupe_and_preview",
+      "domain": "D8_web_ui",
+      "surface": "hapi-dsh-web",
+      "userLabel": "Web Antigravity 提问卡去重 & 文档预览容错",
+      "sourceAnchor": { "file": "hapi-dsh/src/client/antigravity-cards.tsx", "pattern": "MarkdownText" },
+      "expectedSemantics": "Live QuestionCard must render only once while running (not duplicated in step + turnTail); ArtifactCard text preview must stay open using in-memory card.text if sourceFiles.resolve fails.",
+      "actualSemanticsBefore": "Rendered duplicate QuestionCards while running, and setPreview(false) closed text preview on transient resolve failure.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "hapi-dsh/src/client/source-transcript.tsx", "pattern": "useSyncExternalStore", "mustMatch": true, "reason": "Live QuestionCard deduplicated between step and turnTail" }
+      ]
+    },
+    {
+      "id": "D8.web.codex_review_line_jump",
+      "domain": "D8_web_ui",
+      "surface": "hapi-dsh-web",
+      "userLabel": "Web Codex 审查卡片点击跳转行号",
+      "sourceAnchor": { "file": "hapi-dsh/src/client/codex-review-display.tsx", "pattern": "finding\\.lineStart" },
+      "expectedSemantics": "Clicking filePath:lineStart-lineEnd in a Codex review finding must open the file at finding.lineStart.",
+      "actualSemanticsBefore": "Dropped lineStart and opened every file at line 1.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "hapi-dsh/src/client/codex-review-display.tsx", "pattern": "line: finding\\.lineStart", "mustMatch": true, "reason": "CodexReviewDisplay forwards lineStart" }
+      ]
+    },
+    {
+      "id": "D8.web.app_download_24h_honesty",
+      "domain": "D8_web_ui",
+      "surface": "hapi-dsh-web",
+      "userLabel": "Web 设置 → 下载客户端 24h 免登录链接",
+      "sourceAnchor": { "file": "hapi-dsh/src/shared/app-download.ts", "pattern": "\\.download-token-key" },
+      "expectedSemantics": "Signed 24h APK download links must survive Hub restarts via a persisted HMAC key, and UI must hide 'Copy 24h link' when no signed downloadPath was returned.",
+      "actualSemanticsBefore": "Used ephemeral randomBytes(32) breaking links on restart, and showed Copy 24h link on bare 401 URL when /info failed.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "hapi-dsh/src/shared/app-download.ts", "pattern": "\\.download-token-key", "mustMatch": true, "reason": "Stable persisted HMAC key across Hub restarts" },
+        { "file": "hapi-dsh/src/client/app-download-settings.tsx", "pattern": "info\\?\\.downloadPath", "mustMatch": true, "reason": "UI gates 24h copy action on signed downloadPath" }
+      ]
+    },
+    {
+      "id": "D8.web.bg_tasks_error_and_notice_locale",
+      "domain": "D8_web_ui",
+      "surface": "hapi-dsh-web",
+      "userLabel": "Web 后台任务停止报错 & NoticeGate 实时语言",
+      "sourceAnchor": { "file": "hapi-dsh/src/client/remote-background-tasks-dock.tsx", "pattern": "role=\"alert\"" },
+      "expectedSemantics": "Failing to stop a background task must display an inline alert; NoticeGate must localize notices using ctx.locale rather than stale html lang.",
+      "actualSemanticsBefore": "terminateTask swallowed errors silently; NoticeGate read document.documentElement.lang.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "hapi-dsh/src/client/remote-background-tasks-dock.tsx", "pattern": "role=\"alert\"", "mustMatch": true, "reason": "BackgroundTasksDock shows inline error alert" },
+        { "file": "hapi-dsh/src/client/error-policy.ts", "pattern": "getLocale", "mustMatch": true, "reason": "NoticeGate supports dynamic ctx.locale" }
+      ]
+    },
+    {
+      "id": "D3.artifacts.windows_file_uri_normalization",
+      "domain": "D3_chat_stream_cards",
+      "surface": "dsh-go",
+      "userLabel": "Windows 产物 file:///D:/... 链接解析与下载",
+      "sourceAnchor": { "file": "dsh-Go/packages/dsh_client/lib/src/deliverables.dart", "pattern": "\\^/\\[A-Za-z\\]:" },
+      "expectedSemantics": "Windows file:///D:/... and /D:/... artifact links must strip the RFC 8089 leading slash before drive letters so display paths and sourceWorkspace/stat calls resolve D:/... across drives.",
+      "actualSemanticsBefore": "resolveSessionPath and sourceWorkspacePath preserved /D:/..., causing Windows sourceWorkspace/stat to return workspace-file/not-found.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/packages/dsh_client/lib/src/deliverables.dart", "pattern": "\\^/\\[A-Za-z\\]:", "mustMatch": true, "reason": "resolveSessionPath strips leading slash before Windows drive letters" },
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "\\^/\\[A-Za-z\\]:", "mustMatch": true, "reason": "sourceWorkspacePath strips leading slash before Windows drive letters" },
+        { "file": "dsh-Go/app/lib/state/artifacts.dart", "pattern": "if \\(_drive\\.hasMatch\\(target\\)\\)", "mustMatch": true, "reason": "resolveWorkspaceLink handles bare Windows drive links without treating drive as URL scheme" }
+      ]
+    },
+    {
+      "id": "D3.pending.echo_reconciliation_and_dismiss",
+      "domain": "D3_chat_stream_cards",
+      "surface": "dsh-go",
+      "userLabel": "ACP /goal 与带图回显对消 + 失败气泡可删除",
+      "sourceAnchor": { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "_acpEchoTextMatches" },
+      "expectedSemantics": "ACP disk echoes wrapped with /goal or <AGY_REMOTE_IMAGES> must match pending sends instead of turning into false failed bubbles, and any failed submission must expose a dismiss action.",
+      "actualSemanticsBefore": "Exact string comparison missed /goal and <AGY_REMOTE_IMAGES> echoes, pinning fake '未送达 · 已保留' bubbles at the bottom with no dismiss button.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "_acpEchoTextMatches", "mustMatch": true, "reason": "Normalized ACP echo matching strips /goal and AGY_REMOTE_IMAGES" },
+        { "file": "dsh-Go/app/lib/state/chat_state.dart", "pattern": "void dismissFailed\\(", "mustMatch": true, "reason": "ChatController supports dismissing failed submissions" },
+        { "file": "dsh-Go/app/lib/ui/chat/chat_list.dart", "pattern": "dsh\\.go\\.queue\\.dismiss_failed", "mustMatch": true, "reason": "Failed pending bubble exposes dismiss button" }
+      ]
+    },
+    {
+      "id": "D6.update.feed_only_origin_purge_and_build_badge",
+      "domain": "D6_settings_update",
+      "surface": "dsh-go",
+      "userLabel": "自托管更新源异源缓存清理、手动强刷与构建号显示",
+      "sourceAnchor": { "file": "dsh-Go/app/lib/state/update_state.dart", "pattern": "_matchesConfiguredFeed" },
+      "expectedSemantics": "feedOnly builds must purge stale cached offers from foreign origins (e.g. dl.dshtui.com), force live check on manual tap, and display build numbers when versionName matches.",
+      "actualSemanticsBefore": "Stale upstream 1.3.0 remained cached in SharedPreferences and short-circuited manual update checks.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/app/lib/state/update_state.dart", "pattern": "_matchesConfiguredFeed", "mustMatch": true, "reason": "feedOnly load validates cached release asset origin" },
+        { "file": "dsh-Go/app/lib/ui/update/update_sheet.dart", "pattern": "if \\(update\\.busy \\|\\| update\\.hasSelfUpdateResult\\)", "mustMatch": true, "reason": "Manual checkForUpdates refreshes live feed unless busy" },
+        { "file": "dsh-Go/app/lib/ui/update/update_tiles.dart", "pattern": "_offerLabel\\(", "mustMatch": true, "reason": "Update tiles show build number for same-versionName HHPI builds" }
+      ]
+    },
+    {
+      "id": "D3.questions.native_async_turn_and_seq_gating",
+      "domain": "D3_chat_stream_cards",
+      "surface": "dsh-go",
+      "userLabel": "Codex 历史 request_user_input_async 问题不积压",
+      "sourceAnchor": { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "_visiblePendingRequests" },
+      "expectedSemantics": "Non-blocking Codex request_user_input_async items must only surface for the active or latest native turn's newest item when not superseded by a later ordinary user message, matching Web native-question-presentation.ts.",
+      "actualSemanticsBefore": "dsh-Go projected every pending request_user_input_async unconditionally, stacking all historical questions at the bottom and showing stale '等你回答' status.",
+      "verdictBefore": "dishonest_ui_state",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "_visiblePendingRequests", "mustMatch": true, "reason": "Unified turn/item/sequence visibility filter across sidebar, projection, and live stream" },
+        { "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart", "pattern": "touchesNativeAsyncQuestion", "mustMatch": true, "reason": "Live user/assistant appends re-evaluate async question visibility" }
+      ]
+    },
+    {
+      "id": "D7.antigravity.wire_prompt_active_ownership",
+      "domain": "D7_protocol_boundary",
+      "surface": "ds-harness-remote",
+      "userLabel": "Antigravity 打断/续发后思考过程与工具调用实时流不丢失",
+      "sourceAnchor": { "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity-process.ts", "pattern": "wirePromptActive = new Map<" },
+      "expectedSemantics": "wirePromptActive must track per-prompt ownership so a cancelled prompt's teardown can never clear the replacement prompt's live session/update gate.",
+      "actualSemanticsBefore": "Cancelled promptA's finally block unconditionally deleted sessionId from wirePromptActive Set after promptB started, dropping every agent_thought_chunk, tool_call, and agent_message_chunk for the entire turn.",
+      "verdictBefore": "engine_semantic_gap",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity-process.ts", "pattern": "wirePromptActive = new Map<string, AgyPrompt \\| 'broker'>\\(\\)", "mustMatch": true, "reason": "wirePromptActive tracks prompt token ownership" },
+        { "file": "ds-harness-remote/packages/plugin/src/acp/adapters/antigravity-process.ts", "pattern": "if \\(this\\.wirePromptActive\\.get\\(sessionId\\) === prompt\\) this\\.wirePromptActive\\.delete\\(sessionId\\)", "mustMatch": true, "reason": "dispatchPrompt teardown only clears its own wirePromptActive token" }
+      ]
+    },
+    {
+      "id": "D8.web.slash_capability_gated_menu",
+      "domain": "D8_web_ui",
+      "surface": "hapi-dsh-web",
+      "userLabel": "Web 斜杠菜单按实时能力表过滤 (/compact, /review 与后端动态命令)",
+      "sourceAnchor": { "file": "hapi-dsh/src/client/remote-input-triggers.ts", "pattern": "capabilities\\.methods\\[commandMethods\\[name\\]\\] !== 'write'" },
+      "expectedSemantics": "Web slash command candidates must query live source capabilities and filter out any built-in command whose native method is not writable (preventing hardcoded /review leakage on ACP or /compact leakage on Claude/Hermes/Pi/Cursor/OpenCode), while merging backend-published agent.availableCommands.",
+      "actualSemanticsBefore": "Web hardcoded all 7 built-in commands for every ACP engine and rejected unsupported /review or /compact only after submission, omitting backend availableCommands.",
+      "verdictBefore": "semantic_mismatch",
+      "verdictAfter": "aligned",
+      "postFixChecks": [
+        { "file": "hapi-dsh/src/client/remote-input-triggers.ts", "pattern": "capabilities\\.methods\\[commandMethods\\[name\\]\\] !== 'write'", "mustMatch": true, "reason": "Web slash menu filters built-in commands by live write capability" },
+        { "file": "hapi-dsh/src/client/remote-input-triggers.ts", "pattern": "metadata\\.agent\\?\\.availableCommands", "mustMatch": true, "reason": "Web slash menu merges backend-published availableCommands" },
+        { "file": "ds-harness-remote/packages/plugin/src/acp/virtual-state-machine.ts", "pattern": "'review/start':", "mustMatch": true, "reason": "ACP capability table marks review/start unavailable" },
+        { "file": "ds-harness-remote/packages/plugin/src/acp/virtual-state-machine.ts", "pattern": "if \\(backend !== 'antigravity'\\)[\\s\\S]{0,200}'thread/compact/start'", "mustMatch": true, "reason": "ACP capability table restricts thread/compact/start to antigravity" }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,1219 @@
+{
+  "specs": {
+    "web:src/client/ui.tsx::IconButton::button::onClick@0": {
+      "guard": "IconButton is mounted and not disabled (`disabled === false`).",
+      "trigger": "User clicks the icon `<button>` (or activates it via keyboard Space/Enter).",
+      "postcondition": "Invokes the supplied `onClick` callback once with no unexpected form submission (`type=\"button\"`).",
+      "negativeInvariant": "When `disabled` is true, clicks do not fire `onClick` and no parent state or layout changes occur.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "IconButton is a stateless presentational `<button type=\"button\">` primitive that only forwards props (`onClick`, `disabled`, `aria-pressed`) without owning any RPC, cache, async lock, or degraded error state."
+      }
+    },
+    "web:src/client/ui.tsx::Dialog::IconButton::onClick@0": {
+      "guard": "Dialog modal is open and its header dismiss button is rendered.",
+      "trigger": "User clicks the top-right dismiss `IconButton` inside `<Dialog>`.",
+      "postcondition": "Calls `close()`, dismissing the modal dialog cleanly without committing any pending form action.",
+      "negativeInvariant": "Closing via the dismiss button never submits child forms or leaves stale modal backdrop/focus traps open.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Dialog's header dismiss IconButton invokes the parent `close()` callback synchronously to close the local `<dialog>` element; it performs no network call, capability check, or async locking."
+      }
+    },
+    "web:src/client/ui.tsx::RenameDialog::form::onSubmit@0": {
+      "guard": "RenameDialog is open, trimmed input text is non-empty, and no previous save request is still pending.",
+      "trigger": "User submits the rename `<form>` via Enter key or clicking Save.",
+      "postcondition": "Clears any prior error alert, sets pending state, invokes `save(value)`, and closes the dialog on fulfillment; on rejection displays a user-facing `role=\"alert\"` error while keeping the dialog open for correction.",
+      "negativeInvariant": "Whitespace-only submissions and rapid duplicate submits while `pending` is true are ignored and must not invoke `save` again; RPC rejection never causes an unhandled promise rejection or closes the dialog prematurely.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "The supplied async `save(value)` callback (e.g. `controller.renameSession` -> remote `sourceActions.rename` or `sessions.using(...rename)`) resolves while the dialog instance is still mounted.",
+        "roundTripSequence": {
+          "healthy": "Submitting a non-empty name acquires `pending`, resolves `save(value)`, and closes `RenameDialog` cleanly.",
+          "transientFault": "When `save(value)` transiently rejects (503/network drop/host disconnect) or hangs while the user cancels and reopens, `pending` unlocks in `.finally`, an inline `role=\"alert\"` error is shown without closing the dialog, and stale settlement after unmount never closes a newly reopened dialog.",
+          "recovered": "Once the backend/host recovers, re-submitting the form clears the prior error alert, invokes `save(value)` again, succeeds, and closes `RenameDialog`."
+        },
+        "recoverabilityInvariant": "Transient `save` rejections never leave `pending` permanently stuck true or the error banner un-retryable, and stale in-flight settlements after unmount never hijack a subsequent dialog instance.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::RenameDialog::Input::onChange@0": {
+      "guard": "RenameDialog is open and input is not disabled by an in-flight save.",
+      "trigger": "User types or edits text in the rename `<Input>`.",
+      "postcondition": "Updates controlled input state, recalculates Save button enabled state, and clears any stale submission error banner.",
+      "negativeInvariant": "While `pending` is true, the input is disabled so concurrent edits cannot race with the in-flight rename request.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "The dialog's async `pending` lock (`disabled={pending}`) releases after a failed `save(value)` attempt and `error` state clears upon user input.",
+        "roundTripSequence": {
+          "healthy": "Typing into `<Input>` updates the controlled `value` and enables Save whenever `value.trim()` is non-empty.",
+          "transientFault": "During an in-flight rename RPC the input is disabled (`pending === true`); when the RPC transiently rejects, `pending` resets to `false` and a `role=\"alert\"` error banner appears.",
+          "recovered": "After the fault settles, the input is re-enabled and typing a revised name immediately clears the stale `role=\"alert\"` banner so the user can retry cleanly."
+        },
+        "recoverabilityInvariant": "After any failed rename RPC settles, the `<Input>` must unlock (`disabled === false`) and allow editing that clears the degraded error banner rather than staying permanently disabled or stuck in alert state.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::RenameDialog::Button::onClick@0": {
+      "guard": "RenameDialog is open.",
+      "trigger": "User clicks the Cancel `<Button type=\"button\">`.",
+      "postcondition": "Invokes `close()`, closing the dialog and discarding unsaved edits.",
+      "negativeInvariant": "Clicking Cancel never triggers form submission or mutates window/session titles.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "RenameDialog's Cancel button is never disabled (`type=\"button\" onClick={close}`) and only runs the synchronous local dialog unmount callback without invoking `save` or depending on any external service."
+      }
+    },
+    "web:src/client/ui.tsx::ResizeHandle::div::onKeyDown@0": {
+      "guard": "At least one split boundary is visible (window is not single-pane/zoomed) and the separator has keyboard focus.",
+      "trigger": "User presses ArrowLeft/ArrowRight on a horizontal split separator or ArrowUp/ArrowDown on a vertical split separator (with optional Shift for 10% step vs 2% default step).",
+      "postcondition": "Prevents default scrolling, computes the clamped ratio within [8%, 92%] (respecting `MIN_PANE_WIDTH`), and calls `controller.store.resize(...)` to update split weights.",
+      "negativeInvariant": "Unrelated keys (e.g. Enter, orthogonal arrows) do not call `preventDefault` or mutate split weights; extreme repeated keypresses never collapse a pane below its minimum ratio.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "ResizeHandle's `onKeyDown` handler only performs synchronous clamped arithmetic on split boundary weights and updates the local layout store via `controller.store.resize`, with no RPC, async lock, or remote host state."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspacePane::IconButton::onClick@0": {
+      "guard": "WorkspacePane header toolbar is rendered.",
+      "trigger": "User clicks the New pane (`dsh.web.pane.new`) button in the pane toolbar.",
+      "postcondition": "Focuses this pane and splits it horizontally via `controller.splitForPicker('horizontal')`, opening the session picker for the new sibling pane.",
+      "negativeInvariant": "Clicking does not close or overwrite the current pane's existing conversation.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The pane toolbar New pane button synchronously focuses `pane.id`, inserts a local empty split via `controller.splitForPicker('horizontal')`, and sets `pickingSession = true` without issuing any RPC or holding an async lock."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspacePane::IconButton::onClick@1": {
+      "guard": "WorkspacePane header toolbar is rendered.",
+      "trigger": "User clicks the Zoom/Unzoom (`dsh.web.pane.zoom`) button in the pane toolbar.",
+      "postcondition": "Focuses this pane and toggles the active window's zoom state (`aria-pressed` updates accordingly).",
+      "negativeInvariant": "Toggling zoom preserves all sibling panes and their leases in the layout tree rather than closing them.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The pane toolbar Zoom button synchronously focuses `pane.id` and flips the local boolean `layout.zoomed[window.id]` via `controller.store.toggleZoom()`, with zero network, cache, or fault-state dependencies."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspacePane::IconButton::onClick@2": {
+      "guard": "Pane holds a bound session resource (`pane.resource.kind !== 'empty'`).",
+      "trigger": "User clicks the Project files (`dsh.web.pane.files`) button in the pane toolbar.",
+      "postcondition": "Focuses this pane and opens the project files tab beside it horizontally for the pane's session.",
+      "negativeInvariant": "When the pane is empty (`pane.resource.kind === 'empty'`), the button is disabled and clicking it never invokes `controller.openTab`.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "The target session's host can retain a lease for the singleton `'files'` utility view tab (`host.sessions.retain` -> `lease.status === 'ready'`).",
+        "roundTripSequence": {
+          "healthy": "Clicking `dsh.web.pane.files` opens a horizontal `'files'` view pane whose lease resolves to `ready`.",
+          "transientFault": "When `host.sessions.retain` transiently rejects (disconnect/503), the opened `'files'` view pane enters `lease.status === 'failed'` (`data-hapi-pane-state=\"failed\"`).",
+          "recovered": "Once `host.sessions.retain` recovers, clicking `dsh.web.pane.files` again detects the retained view pane's `failed` lease and calls `controller.retryPane(...)`, healing the pane back to `ready` instead of staying stuck on `PaneOpenError`."
+        },
+        "recoverabilityInvariant": "Re-clicking the toolbar Project files button after a transient lease retention failure must automatically retry and recover the retained `'files'` view pane to `ready`.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::WorkspacePane::IconButton::onClick@3": {
+      "guard": "WorkspacePane header toolbar is rendered.",
+      "trigger": "User clicks the Close pane (`dsh.web.pane.close`) button.",
+      "postcondition": "Calls `controller.store.closePane(pane.id)`, removing this pane (or resetting to an empty pane if it was the last pane in the window).",
+      "negativeInvariant": "Closing the last pane in a window never leaves a window with zero panes or corrupts focus state.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The pane toolbar Close button synchronously removes `pane.id` from the local layout tree via `controller.store.closePane(pane.id)` without calling any remote RPC or maintaining cross-fault lock state."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspacePane::button::onClick@0": {
+      "guard": "Visible chat pane is bound to a summary whose host/source is offline and lease is still opening (`showPaneOffline` is true).",
+      "trigger": "User clicks the Retry (`dsh.web.pane.retry`) button inside the offline status banner.",
+      "postcondition": "Triggers `controller.refresh()` to re-discover hosts and reconnect the session.",
+      "negativeInvariant": "If `controller.refresh()` rejects, the error is forwarded to `controller.report` and never leaks as an unhandled promise rejection.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "The chat session's source/host is online (`activity.kind !== 'offline'` or `lease.status === 'ready'`) and `controller.refresh()` resolves cleanly.",
+        "roundTripSequence": {
+          "healthy": "While the bound session is online (`status: 'idle'`), `showPaneOffline` is false and the offline retry banner is absent.",
+          "transientFault": "When the source transitions to `offline` while the lease is opening, the offline banner and `dsh.web.pane.retry` button appear; clicking Retry while `controller.refresh()` rejects reports the error via `controller.report` without locking or hiding the Retry button.",
+          "recovered": "Once the backend recovers, clicking `dsh.web.pane.retry` runs `controller.refresh()`, updates the session summary back to online, and dismisses the offline banner automatically."
+        },
+        "recoverabilityInvariant": "Repeated `controller.refresh()` failures never lock or break `dsh.web.pane.retry`, and restoring host connectivity immediately clears `showPaneOffline`.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::WorkspacePane::button::onClick@1": {
+      "guard": "Pane is in the empty state (`pane.resource.kind === 'empty'`).",
+      "trigger": "User clicks Open conversation (`dsh.web.pane.open-conversation`) in the empty pane prompt.",
+      "postcondition": "Invokes `controller.requestSessionPicker()` so the user can pick a conversation to open in the pane.",
+      "negativeInvariant": "Not rendered once a session or view is loaded into the pane.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The empty-pane Open conversation button only invokes synchronous `controller.requestSessionPicker()` to toggle the local `pickingSession` UI flag, with no RPC, capability check, or async state."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspacePane::button::onClick@2": {
+      "guard": "Pane is in the empty state (`pane.resource.kind === 'empty'`).",
+      "trigger": "User clicks New conversation (`dsh.web.pane.new-session`) in the empty pane prompt.",
+      "postcondition": "Invokes `create()` (`controller.requestNewSession()`), opening the session creation dialog.",
+      "negativeInvariant": "Not rendered once the pane is populated with a session or view.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The empty-pane New conversation button synchronously invokes `controller.requestNewSession()` to open the local creation modal (`creation: 'choose'`); no remote RPC runs on click."
+      }
+    },
+    "web:src/client/ui.tsx::PaneMenuItems::button::onClick@0": {
+      "guard": "Pane menu is rendered for a non-empty pane (`pane.resource.kind !== 'empty'`).",
+      "trigger": "User clicks 'Plugin views in a new pane' inside the pane actions menu.",
+      "postcondition": "Focuses this pane and opens the `'guide'` plugin view tab horizontally beside it for `pane.resource.sessionId`.",
+      "negativeInvariant": "Not rendered when the pane is empty; clicking never mutates unrelated panes.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "The host backing `pane.resource.sessionId` can retain a lease for the newly opened `'guide'` view pane (`host.sessions.retain`).",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Plugin views in a new pane' opens a `'guide'` view tab beside the pane and binds its lease to `ready`.",
+          "transientFault": "When `host.sessions.retain` transiently rejects, the opened `'guide'` view pane enters `lease.status === 'failed'` without disabling or locking the pane menu item.",
+          "recovered": "After `host.sessions.retain` recovers, clicking 'Plugin views in a new pane' again opens and binds a `'guide'` view pane whose lease reaches `ready`."
+        },
+        "recoverabilityInvariant": "A transient retain error on a `'guide'` plugin view never permanently locks the PaneMenuItems entry from opening a healthy `'guide'` pane once host connectivity returns.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::PaneMenuItems::button::onClick@1": {
+      "guard": "Pane menu is rendered for a non-empty pane (`pane.resource.kind !== 'empty'`).",
+      "trigger": "User clicks 'Project files' inside the pane actions menu.",
+      "postcondition": "Focuses this pane and opens the `'files'` tab horizontally beside it for `pane.resource.sessionId`.",
+      "negativeInvariant": "Not rendered when the pane is empty; never calls `openTab` without a valid `sessionId`.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "The session's host can retain a lease for the singleton `'files'` view tab (`host.sessions.retain` -> `lease.status === 'ready'`).",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Project files' in PaneMenuItems opens the `'files'` view tab horizontally and resolves its lease to `ready`.",
+          "transientFault": "When `host.sessions.retain` transiently rejects, the retained `'files'` view pane enters `lease.status === 'failed'`.",
+          "recovered": "After `host.sessions.retain` recovers, re-clicking 'Project files' in PaneMenuItems triggers `controller.retryPane` on the focused failed `'files'` pane and restores it to `ready`."
+        },
+        "recoverabilityInvariant": "Re-invoking PaneMenuItems 'Project files' after a transient lease failure must heal the retained failed `'files'` pane back to `ready` rather than focusing a permanently stuck error view.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::PaneMenuItems::button::onClick@2": {
+      "guard": "Pane menu is rendered for a non-empty pane (`pane.resource.kind !== 'empty'`).",
+      "trigger": "User clicks 'Terminal' inside the pane actions menu.",
+      "postcondition": "Focuses this pane and opens the `'terminal'` tab horizontally beside it for `pane.resource.sessionId`.",
+      "negativeInvariant": "Not rendered when the pane is empty.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "The session's host can retain a lease for the singleton `'terminal'` view tab (`host.sessions.retain` -> `lease.status === 'ready'`).",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Terminal' in PaneMenuItems opens the `'terminal'` view tab horizontally and binds its lease to `ready`.",
+          "transientFault": "When `host.sessions.retain` transiently rejects, the retained `'terminal'` view pane enters `lease.status === 'failed'`.",
+          "recovered": "After `host.sessions.retain` recovers, re-clicking 'Terminal' in PaneMenuItems calls `controller.retryPane` on the focused failed `'terminal'` pane and transitions its lease back to `ready`."
+        },
+        "recoverabilityInvariant": "Re-invoking PaneMenuItems 'Terminal' after a transient lease failure must automatically retry and recover the retained `'terminal'` pane instead of stranding it in `failed` state.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::PaneMenuItems::button::onClick@3": {
+      "guard": "Pane actions menu is rendered.",
+      "trigger": "User clicks 'Open conversation' inside the pane actions menu.",
+      "postcondition": "Focuses this pane and activates the session picker via `controller.requestSessionPicker()`.",
+      "negativeInvariant": "Does not discard the current pane resource until the user selects a replacement session.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "PaneMenuItems 'Open conversation' synchronously calls `controller.store.focus(pane.id)` and `controller.requestSessionPicker()`, modifying only local focus and picker visibility without any RPC or lock."
+      }
+    },
+    "web:src/client/ui.tsx::PaneMenuItems::button::onClick@4": {
+      "guard": "Pane actions menu is rendered.",
+      "trigger": "User clicks 'Split left / right' inside the pane actions menu.",
+      "postcondition": "Focuses this pane and invokes `controller.splitForPicker('horizontal')`.",
+      "negativeInvariant": "Does not close or alter the original pane's bound conversation.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "PaneMenuItems 'Split left / right' synchronously focuses `pane.id` and creates a local horizontal split with `controller.splitForPicker('horizontal')`; no remote service, cache, or fallible lock is touched."
+      }
+    },
+    "web:src/client/ui.tsx::PaneMenuItems::button::onClick@5": {
+      "guard": "Pane actions menu is rendered.",
+      "trigger": "User clicks 'Split top / bottom' inside the pane actions menu.",
+      "postcondition": "Focuses this pane and invokes `controller.splitForPicker('vertical')`.",
+      "negativeInvariant": "Does not close or alter the original pane's bound conversation.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "PaneMenuItems 'Split top / bottom' synchronously focuses `pane.id` and creates a local vertical split with `controller.splitForPicker('vertical')`, holding no async state or network dependency."
+      }
+    },
+    "web:src/client/ui.tsx::PaneMenuItems::button::onClick@6": {
+      "guard": "Pane actions menu is rendered.",
+      "trigger": "User clicks 'Zoom pane' / 'Show all panes' inside the pane actions menu.",
+      "postcondition": "Focuses this pane and toggles zoom for its containing window.",
+      "negativeInvariant": "Zooming never destroys hidden panes or alters zoom state of other windows.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "PaneMenuItems Zoom toggles the local window zoom flag via `controller.store.focus(pane.id)` and `controller.store.toggleZoom()` synchronously without touching external state or async locks."
+      }
+    },
+    "web:src/client/ui.tsx::PaneMenuItems::button::onClick@7": {
+      "guard": "Workspace has at least one other window besides the pane's current window.",
+      "trigger": "User clicks 'Move pane to window · <alias>' inside the pane actions menu.",
+      "postcondition": "Calls `controller.store.movePane(pane.id, other.id)`, moving the pane to the destination window and activating it.",
+      "negativeInvariant": "The pane's own current window is never listed as a move target; moving the sole pane leaves a valid empty pane in the source window.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Moving a pane to an already-existing window via `controller.store.movePane(pane.id, other.id)` is a pure in-memory layout tree move that cannot hit the 64-window limit or trigger any remote RPC."
+      }
+    },
+    "web:src/client/ui.tsx::PaneMenuItems::button::onClick@8": {
+      "guard": "Pane actions menu is rendered.",
+      "trigger": "User clicks 'Move to a new window' inside the pane actions menu.",
+      "postcondition": "Creates a new window and moves the pane into it via `controller.store.movePaneToNewWindow(pane.id)`.",
+      "negativeInvariant": "If the 64-window workspace limit is reached and `movePaneToNewWindow` throws, the error is caught and reported via `controller.report` without crashing the UI.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Workspace window count is below the 64-window capacity ceiling so `controller.store.movePaneToNewWindow(pane.id)` can allocate a new window.",
+        "roundTripSequence": {
+          "healthy": "Below 64 windows, clicking 'Move to a new window' allocates a new window and relocates `pane.id` into it.",
+          "transientFault": "When the workspace temporarily hits the 64-window limit, `movePaneToNewWindow` throws; the `try/catch` reports the error notice via `controller.report` while keeping the pane intact in its original window.",
+          "recovered": "After a window is closed to free capacity, clicking 'Move to a new window' again succeeds and relocates `pane.id` into the newly created window."
+        },
+        "recoverabilityInvariant": "A transient 64-window capacity rejection never corrupts the pane layout or permanently disables 'Move to a new window' once window slots become available.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::PaneMenuItems::button::onClick@9": {
+      "guard": "Pane actions menu is rendered.",
+      "trigger": "User clicks 'Close pane' inside the pane actions menu.",
+      "postcondition": "Closes the target pane via `controller.store.closePane(pane.id)`.",
+      "negativeInvariant": "Respects close guards (`beforeRemove`) and never leaves the window tree invalid.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "PaneMenuItems 'Close pane' synchronously calls `controller.store.closePane(pane.id)` to remove the local pane node, with no remote host dependency, async lock, or cached failure state."
+      }
+    },
+    "web:src/client/ui.tsx::PaneMenuItems::button::onClick@10": {
+      "guard": "Controller snapshot indicates a saved recovery layout is available (`hasLayoutRecovery === true`).",
+      "trigger": "User clicks 'Restore previous browser layout' inside the pane actions menu.",
+      "postcondition": "Calls `controller.restoreLayoutRecovery()`, restoring the previous browser layout while keeping local view state.",
+      "negativeInvariant": "Button is not rendered when `hasLayoutRecovery` is false.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "A saved pre-conflict layout recovery envelope exists (`snapshot.hasLayoutRecovery === true`) and no dirty-pane `beforeRemove` guard vetoes `store.replace(...)`.",
+        "roundTripSequence": {
+          "healthy": "When `hasLayoutRecovery` is true and no veto blocks replacement, clicking 'Restore previous browser layout' restores the saved layout and clears `hasLayoutRecovery` to false.",
+          "transientFault": "If a transient dirty-pane guard (`beforeRemove` returning false) vetoes layout replacement during restore, `restoreLayoutRecovery` keeps `recoveryLayout` and `hasLayoutRecovery === true` rather than discarding the recovery snapshot.",
+          "recovered": "Once the blocking dirty guard clears, clicking 'Restore previous browser layout' again completes the layout replacement and clears `hasLayoutRecovery` cleanly."
+        },
+        "recoverabilityInvariant": "A transiently vetoed layout restoration must preserve `hasLayoutRecovery` and the saved recovery envelope so a subsequent retry restores the browser layout cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::IconButton::onClick@0": {
+      "guard": "A workspace notice banner (`snapshot.notice`) is currently displayed.",
+      "trigger": "User clicks the dismiss `IconButton` on the `role=\"alert\"` notice bar.",
+      "postcondition": "Calls `controller.clearNotice()`, removing the notice banner from the workspace.",
+      "negativeInvariant": "Not rendered when `snapshot.notice` is null; dismissing does not mutate workspace layout or open panes.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The notice-bar dismiss IconButton synchronously runs `controller.clearNotice()` (`publish({ notice: null })`), clearing only local alert text with no RPC, capability check, or async lock."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::button::onClick@0": {
+      "guard": "Viewport matches narrow/mobile layout (`mobile === true`).",
+      "trigger": "User clicks the mobile back-to-conversations (`dsh.web.mobile.back`) button in the statusbar.",
+      "postcondition": "Invokes `controller.requestSessionPicker()` to open the mobile session list layer.",
+      "negativeInvariant": "Not rendered on desktop viewports; does not close or alter the currently active pane.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The mobile statusbar back button (`dsh.web.mobile.back`) synchronously calls `controller.requestSessionPicker()` to show the local mobile picker overlay, without invoking any RPC or async lock."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::button::onClick@1": {
+      "guard": "Viewport is mobile (`mobile === true`) and the active window has more than one pane.",
+      "trigger": "User taps a pane tab (`P1`, `P2`, ...) in the mobile pane bar.",
+      "postcondition": "Calls `controller.focusPane(pane.id)` to switch the single visible mobile pane to the chosen pane.",
+      "negativeInvariant": "Mobile pane bar is hidden on desktop or when the active window only contains one pane.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Each mobile pane-bar tab (`P1`, `P2`, ...) synchronously calls `controller.focusPane(pane.id)` to switch local active pane visibility on narrow viewports, with no RPC or failure state."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::button::onClick@2": {
+      "guard": "Viewport is mobile (`mobile === true`) and the active window has more than one pane.",
+      "trigger": "User taps the `P+` button in the mobile pane bar.",
+      "postcondition": "Invokes `controller.splitForPicker('horizontal')` to add a new pane and open the picker.",
+      "negativeInvariant": "Does not discard existing panes in the active window.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The mobile `P+` button synchronously splits the local active window horizontally via `controller.splitForPicker('horizontal')` and sets `pickingSession = true`, with no external RPC or lock."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::button::onClick@3": {
+      "guard": "Window tab is rendered in the statusbar window tablist and click was not suppressed by a long-press context menu.",
+      "trigger": "User clicks a window tab `<button role=\"tab\">`.",
+      "postcondition": "Cancels startup focus (`controller.cancelStartupFocus()`) and activates the selected window via `controller.store.selectWindow(window.id)`.",
+      "negativeInvariant": "A compatibility click immediately following a long-press context menu gesture is suppressed and must not unexpectedly switch windows.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Clicking a statusbar window tab only checks local `windowPress.suppressClick`, cancels local startup focus, and switches `activeWindowId` via `controller.store.selectWindow`, without RPC or async state."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::IconButton::onClick@1": {
+      "guard": "Workspace statusbar is rendered.",
+      "trigger": "User clicks the statusbar New window `IconButton`.",
+      "postcondition": "Creates a new window via `controller.store.createWindow()` and opens the session picker via `controller.requestSessionPicker()`.",
+      "negativeInvariant": "If creating a window exceeds the 64-window limit, the thrown error is caught by `action()` and surfaced via `controller.report` without crashing.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Workspace window count is below the 64-window limit so `controller.store.createWindow()` succeeds.",
+        "roundTripSequence": {
+          "healthy": "Below 64 windows, clicking the statusbar New window button adds a new window and activates the session picker.",
+          "transientFault": "At the 64-window ceiling, `createWindow()` throws; `action()` catches and reports the error notice via `controller.report` without opening a broken picker or disabling the button.",
+          "recovered": "After closing a window to drop below the limit, clicking the statusbar New window button succeeds and opens the session picker cleanly."
+        },
+        "recoverabilityInvariant": "Hitting the 64-window limit via the statusbar New window button must report cleanly without wedging the button or workspace once capacity is freed.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::button::onClick@4": {
+      "guard": "Workspace statusbar is rendered.",
+      "trigger": "User clicks the Prefix shortcut indicator button (`Ctrl B`).",
+      "postcondition": "Opens the Workspace shortcuts help `<Dialog>` (`help === true`).",
+      "negativeInvariant": "Opening the help dialog does not leave prefix mode stuck armed or trigger any layout mutation.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The statusbar `Ctrl B` prefix button only executes `setHelp(true)` to show the static local keyboard-shortcuts `<Dialog>`, with no RPC, remote host, or failure state."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::div::onClick@0": {
+      "guard": "Portaled window context menu (`windowMenu`) is open.",
+      "trigger": "A click event bubbles to the window context menu `<div role=\"menu\">`.",
+      "postcondition": "If the click originated from an enabled `<button>`, closes the window context menu (`setWindowMenu(null)`).",
+      "negativeInvariant": "Clicking the non-interactive menu heading, separator, or a disabled button does NOT dismiss the context menu.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The portaled window context menu container `onClick` only checks `event.target.closest('button:not(:disabled)')` and sets local `windowMenu` state to `null`, with no RPC or async dependency."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::div::onKeyDown@0": {
+      "guard": "Portaled window context menu (`windowMenu`) is open.",
+      "trigger": "User presses ArrowDown, ArrowUp, Home, End, or Escape while interacting with the window context menu.",
+      "postcondition": "ArrowDown/ArrowUp/Home/End move focus across enabled menuitems (with ArrowUp from unfocused landing on the last item); Escape prevents default, closes the menu, and restores focus to the triggering window tab.",
+      "negativeInvariant": "Unrelated keys are ignored without closing the menu or trapping normal keyboard handling; an empty menu item list never throws.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The window context menu `onKeyDown` handler only performs synchronous DOM focus roving across `[role=\"menuitem\"]` nodes and closes the local menu on Escape, without external state or async locks."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::button::onClick@5": {
+      "guard": "Window context menu is open for a target window.",
+      "trigger": "User clicks the 'Rename window' menuitem.",
+      "postcondition": "Closes the context menu and opens `RenameDialog` prefilled with that window's current name.",
+      "negativeInvariant": "Opening rename does not mutate the window name until the user explicitly submits a valid non-empty name.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The 'Rename window' menuitem synchronously calls `closeWindowMenu(true)` and `setRename(windowMenu.window)` to open the local rename dialog; no mutation or RPC happens until form submission."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::button::onClick@6": {
+      "guard": "Window context menu is open.",
+      "trigger": "User clicks the 'New window' menuitem.",
+      "postcondition": "Closes the context menu, creates a new window, and opens the session picker.",
+      "negativeInvariant": "Window-limit errors are caught by `action()` and reported via `controller.report` rather than throwing uncaught.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Workspace window count is below the 64-window limit so `controller.store.createWindow()` succeeds.",
+        "roundTripSequence": {
+          "healthy": "Below the limit, clicking 'New window' in the window context menu closes the menu, creates a window, and opens the picker.",
+          "transientFault": "At the 64-window limit, `closeWindowMenu()` still closes the portal cleanly and `action()` reports the thrown error via `controller.report` without stranding the menu.",
+          "recovered": "Once a window is closed, reopening the window context menu and clicking 'New window' creates the new window and opens the session picker."
+        },
+        "recoverabilityInvariant": "A window-limit error triggered from the context menu never leaves the portaled menu stuck open or prevents creating windows after capacity recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::button::onClick@7": {
+      "guard": "Window context menu is open for a target window.",
+      "trigger": "User clicks the 'Close window' menuitem.",
+      "postcondition": "Closes the context menu and calls `controller.store.closeWindow(windowMenu.window.id)` (recording it for restoration).",
+      "negativeInvariant": "Closing the last remaining window replaces it with a fresh empty window so the workspace is never empty.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The 'Close window' menuitem synchronously closes the local context menu and calls `controller.store.closeWindow(id)`, a purely local layout store transition with no RPC or failure throw."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::button::onClick@8": {
+      "guard": "Window context menu is open and `controller.store.canRestoreWindow()` is true.",
+      "trigger": "User clicks the 'Restore closed window' menuitem.",
+      "postcondition": "Closes the context menu and restores the last closed window via `controller.store.restoreWindow()`.",
+      "negativeInvariant": "Not rendered when there is no closed window to restore; if restoring hits the 64-window limit, the error is caught and reported via `controller.report`.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "At least one closed window is queued (`canRestoreWindow()`) and the workspace is below the 64-window limit so `restoreWindow()` can re-insert it.",
+        "roundTripSequence": {
+          "healthy": "Below the 64-window ceiling with a closed window available, clicking 'Restore closed window' restores it and updates `canRestoreWindow()`.",
+          "transientFault": "When `restoreWindow()` throws at the 64-window limit, `closeWindowMenu()` dismisses the menu, `action()` reports the error via `controller.report`, and the closed-window stack remains preserved.",
+          "recovered": "After freeing a window slot, reopening the context menu still shows 'Restore closed window' and clicking it restores the previously closed window cleanly."
+        },
+        "recoverabilityInvariant": "A capacity failure during 'Restore closed window' must not lose the closed-window entry or trap the context menu, allowing a clean retry once capacity returns.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::button::onClick@9": {
+      "guard": "Window context menu is open.",
+      "trigger": "User clicks the 'Switch window' menuitem.",
+      "postcondition": "Closes the context menu and opens the Switch window dialog (`switcher === true`).",
+      "negativeInvariant": "Opening the switcher does not change the active window until an entry is clicked.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The 'Switch window' menuitem synchronously calls `closeWindowMenu(true)` and `setSwitcher(true)` to show the local window switcher dialog without any RPC, cache, or async lock."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::button::onClick@10": {
+      "guard": "Window context menu is open and at least one other window exists.",
+      "trigger": "User clicks 'Move pane to window · <alias>' inside the window context menu.",
+      "postcondition": "Resolves the target window's own focused pane, closes the menu, and moves that pane into the chosen destination window.",
+      "negativeInvariant": "Acts on `windowMenu.window`'s focused pane rather than an unrelated globally active window's pane.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The window context menu's 'Move pane to window' action synchronously moves `windowFocusedPaneId(windowMenu.window)` into an existing window via `controller.store.movePane`, with no RPC or capacity throw."
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::button::onClick@11": {
+      "guard": "Window context menu is open.",
+      "trigger": "User clicks 'Move to a new window' inside the window context menu.",
+      "postcondition": "Resolves the target window's focused pane, closes the menu, and moves that pane into a newly created window.",
+      "negativeInvariant": "If creating the new window fails at the 64-window limit, `action()` catches and reports the error without leaving a stuck menu.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Workspace window count is below the 64-window limit so `controller.store.movePaneToNewWindow(paneId)` can allocate a destination window.",
+        "roundTripSequence": {
+          "healthy": "Below the 64-window ceiling, clicking 'Move to a new window' closes the context menu and moves `windowMenu.window`'s focused pane into a new window.",
+          "transientFault": "At the 64-window limit, `closeWindowMenu(true)` dismisses the menu and `action()` catches/reports the error via `controller.report` while preserving the pane.",
+          "recovered": "After a window is closed to free capacity, reopening the context menu and clicking 'Move to a new window' succeeds cleanly."
+        },
+        "recoverabilityInvariant": "A transient window-limit rejection from the context menu never strands the portaled menu or blocks subsequent 'Move to a new window' retries once capacity is restored.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::WorkspaceRoot::button::onClick@12": {
+      "guard": "Switch window dialog (`switcher`) is open.",
+      "trigger": "User clicks a window entry button inside the switcher dialog.",
+      "postcondition": "Cancels startup focus, selects that window via `controller.store.selectWindow(window.id)`, and closes the switcher dialog.",
+      "negativeInvariant": "Dismissing the switcher via Escape or header close button leaves the previously active window unchanged.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Each window entry button inside the switcher `<Dialog>` synchronously cancels startup focus, selects the local window via `controller.store.selectWindow(window.id)`, and sets `switcher = false` with no RPC or lock."
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::article::onContextMenu@0": {
+      "guard": "Session row `<article>` is rendered and the contextmenu event was not already default-prevented by a nested control.",
+      "trigger": "User right-clicks anywhere on the session row `<article>` outside `.hapi-session-open`.",
+      "postcondition": "Prevents browser default context menu and dispatches a bubbling `contextmenu` event on `.hapi-session-open` at the pointer coordinates so `SidebarActionSurface` opens the row's action menu.",
+      "negativeInvariant": "If `event.defaultPrevented` is already true (e.g. handled directly by `.hapi-session-open`), it returns immediately without causing recursive event dispatch.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The `<article onContextMenu>` handler is a pure synchronous DOM event forwarder that guards `event.defaultPrevented` and redispatches a synthetic `MouseEvent('contextmenu')` onto `.hapi-session-open` without any async state."
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@0": {
+      "guard": "Session row has one or more child subagent sessions (`children.length > 0`).",
+      "trigger": "User clicks the subagents expand/collapse toggle button (`.hapi-tree-toggle`).",
+      "postcondition": "Calls `controller.sidebar.toggle('expanded', row.id)`, toggling `aria-expanded` and showing or hiding nested child rows.",
+      "negativeInvariant": "Not rendered for leaf sessions without children; toggling expansion does not open or focus the parent session.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The `.hapi-tree-toggle` button synchronously toggles `row.id` in the local `sidebar.preferences.expanded` list via `controller.sidebar.toggle` (with non-throwing best-effort local storage persistence) and involves no RPC."
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@1": {
+      "guard": "Session row context menu is open.",
+      "trigger": "User clicks 'Open in current pane' menuitem.",
+      "postcondition": "Calls `controller.openSession(row.id)` to load the conversation in the focused pane and closes the menu.",
+      "negativeInvariant": "Does not split the workspace or modify unrelated panes.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "The session's host can retain a session lease (`host.sessions.retain` resolves to `lease.status === 'ready'`).",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Open in current pane' binds `row.id` into the focused pane and transitions its lease to `ready`.",
+          "transientFault": "When `host.sessions.retain` transiently rejects, the pane transitions to `lease.status === 'failed'` (`PaneOpenError`) while the row menu stays accessible.",
+          "recovered": "Once `host.sessions.retain` recovers, reopening the row menu and clicking 'Open in current pane' re-acquires the lease and heals the focused pane back to `ready`."
+        },
+        "recoverabilityInvariant": "A transient retain error on 'Open in current pane' must not leave the focused pane permanently stuck in `failed` when re-opened from the row menu after host recovery.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@2": {
+      "guard": "Session row context menu is open.",
+      "trigger": "User clicks 'Open beside this pane' menuitem.",
+      "postcondition": "Calls `controller.openSession(row.id, 'horizontal')` to open the conversation in a new horizontal split pane.",
+      "negativeInvariant": "Leaves the previously focused pane's conversation open alongside the new split.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "The session's host can retain a lease for the new horizontal split pane (`host.sessions.retain`).",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Open beside this pane' creates a horizontal split pane for `row.id` whose lease settles to `ready`.",
+          "transientFault": "When `host.sessions.retain` transiently rejects, the newly split pane enters `lease.status === 'failed'` while the original pane remains intact and the menu item stays usable.",
+          "recovered": "After `host.sessions.retain` recovers, retrying 'Open beside this pane' opens and binds a healthy `ready` split pane."
+        },
+        "recoverabilityInvariant": "Transient host retention failures during horizontal split opening never corrupt the existing pane or prevent subsequent 'Open beside this pane' attempts from reaching `ready`.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@3": {
+      "guard": "Session row context menu is open.",
+      "trigger": "User clicks 'Open below this pane' menuitem.",
+      "postcondition": "Calls `controller.openSession(row.id, 'vertical')` to open the conversation in a new vertical split pane.",
+      "negativeInvariant": "Leaves the previously focused pane intact above the new pane.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "The session's host can retain a lease for the new vertical split pane (`host.sessions.retain`).",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Open below this pane' creates a vertical split pane for `row.id` whose lease resolves to `ready`.",
+          "transientFault": "When `host.sessions.retain` transiently rejects, the vertical split pane enters `lease.status === 'failed'` without harming the upper pane or disabling the menu item.",
+          "recovered": "Once `host.sessions.retain` recovers, retrying 'Open below this pane' creates and binds a healthy `ready` pane."
+        },
+        "recoverabilityInvariant": "Transient host retention failures during vertical split opening never lock the menu item or leave the workspace unable to bind a healthy split after recovery.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@4": {
+      "guard": "Session row context menu is open and the session is either local DSH or its source host exposes `sourceActions`.",
+      "trigger": "User clicks 'Rename' menuitem.",
+      "postcondition": "Opens `RenameDialog` for `row.id`, prefilling `row.displayTitle` (or empty string if `displayTitle` is an internal identifier).",
+      "negativeInvariant": "Not rendered for source rows whose host lacks `sourceActions`; does not invoke `renameSession` until submitted.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "For remote source sessions, `controller.host(row.hostId)?.sourceActions` capability is present on the connected host.",
+        "roundTripSequence": {
+          "healthy": "When the source host exposes `sourceActions`, the 'Rename' menuitem is rendered and opens `RenameDialog` prefilled for `row.id`.",
+          "transientFault": "When the remote host transiently disconnects or drops `sourceActions`, the 'Rename' menuitem is hidden so stale unavailable mutations cannot be triggered.",
+          "recovered": "When the remote host reconnects with `sourceActions` restored, reopening the row context menu immediately restores the 'Rename' menuitem and opens `RenameDialog` cleanly."
+        },
+        "recoverabilityInvariant": "Capability loss on a remote host must only temporarily hide the 'Rename' menuitem and never permanently suppress it once the host reconnects with `sourceActions`.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@5": {
+      "guard": "Session row context menu is open.",
+      "trigger": "User clicks 'Mark as read' (when unread) or 'Mark as unread' (when read).",
+      "postcondition": "When unread, marks the row seen locally and requests remote read sync (`markSeen` + `requestMarkSeen`); when read, marks the row unread (`markUnread`).",
+      "negativeInvariant": "Only updates read state for `row.id` without opening the conversation or affecting sibling rows.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Remote read-state synchronization (`SidebarReadActions.markSeen` via `requestMarkSeen`) completes and updates `readStatus[row.id]` / `sourceUnread`.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Mark as read' marks the row seen locally, dispatches `requestMarkSeen(row.id)`, and settles `readStatus[row.id]` to `'ready'` with the row read.",
+          "transientFault": "When remote read-sync transiently fails (`readStatus[row.id] = 'error'` while remote `sourceUnread` still reports unread), the row remains visibly unread with an error indicator and 'Mark as read' stays actionable.",
+          "recovered": "Once remote read-sync recovers, clicking 'Mark as read' again dispatches `requestMarkSeen(row.id)`, transitions `readStatus[row.id]` to `'ready'`, and clears unread state."
+        },
+        "recoverabilityInvariant": "A transient remote read-sync failure must never permanently trap a row in `readStatus: 'error'` or block subsequent 'Mark as read' retries once the host recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@6": {
+      "guard": "Session row context menu is open.",
+      "trigger": "User clicks 'Pin' or 'Unpin' menuitem.",
+      "postcondition": "Invokes `controller.sessionAction(row.id, pin)` to toggle pinned state.",
+      "negativeInvariant": "RPC rejections are caught and reported via `controller.report` without unhandled rejections.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "For local DSH sessions, `host.navigation.pinSession` / `unpinSession` RPC succeeds without transport or server rejection.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Pin' (or 'Unpin') invokes `controller.sessionAction(row.id, 'pin' | 'unpin')` and resolves cleanly.",
+          "transientFault": "When `pinSession` / `unpinSession` transiently rejects (503/timeout), `action()` catches and reports the error via `controller.report` without throwing uncaught or disabling the menuitem.",
+          "recovered": "Once the RPC backend recovers, reopening the row menu and clicking 'Pin' (or 'Unpin') invokes the RPC again and succeeds cleanly."
+        },
+        "recoverabilityInvariant": "Transient `pinSession`/`unpinSession` RPC rejections never leave the Pin/Unpin menuitem disabled or stuck in an inconsistent state on retry.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@7": {
+      "guard": "Session row context menu is open and native fork is available (`!facts.source || Boolean(sourceProjection(row)?.codex)`).",
+      "trigger": "User clicks 'Fork conversation' menuitem.",
+      "postcondition": "Invokes `controller.sessionAction(row.id, 'fork')` to create and open a forked conversation.",
+      "negativeInvariant": "Hidden for non-Codex remote sources; if the fork RPC fails, the rejection is caught and surfaced via `controller.report`.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Fork capability is present (`!facts.source || Boolean(sourceProjection(row)?.codex)`) and `host.navigation.forkSession(id)` RPC resolves with a new session ID.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Fork conversation' calls `forkSession(id)` and opens the newly returned forked conversation in the workspace.",
+          "transientFault": "When `forkSession(id)` transiently rejects (503/rate-limit/disconnect), `action()` catches and surfaces the error via `controller.report` without replacing the current pane or disabling Fork.",
+          "recovered": "Once `forkSession(id)` recovers, clicking 'Fork conversation' again resolves and opens the newly forked session cleanly."
+        },
+        "recoverabilityInvariant": "A transient `forkSession` RPC rejection never wedges the workspace or prevents subsequent 'Fork conversation' retries from creating and opening a fork.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@8": {
+      "guard": "Session row context menu is open.",
+      "trigger": "User clicks 'Export conversation' menuitem.",
+      "postcondition": "Sets `exportRow` to open the Export conversation `<Dialog>` containing `WorkspaceSourceExportPanel`.",
+      "negativeInvariant": "Closing the export dialog clears `exportRow` cleanly with no residual state.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The 'Export conversation' menuitem is unconditionally rendered and only runs `setExportRow(row)` to mount the local export `<Dialog>`; actual async export RPCs are owned by `WorkspaceSourceExportPanel` inside the dialog."
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@9": {
+      "guard": "Session row context menu is open.",
+      "trigger": "User clicks 'Archive' or 'Unarchive' menuitem.",
+      "postcondition": "Invokes `controller.sessionAction(row.id, archive)` to archive or unarchive the session.",
+      "negativeInvariant": "If the archive/unarchive RPC rejects, `controller.report` surfaces the error and optimistic state is rolled back.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "The backing `host.sourceActions.archive` (for source rows) or `host.navigation.archiveSession`/`unarchiveSession` (for local rows) RPC resolves while the host remains connected.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Archive' resolves the archive RPC, updates archived status, and closes open chat panes for that session.",
+          "transientFault": "When `sourceActions.archive` or `archiveSession` transiently rejects, the optimistic `archived` flag rolls back to `prevRow`, open panes remain untouched, and `controller.report` surfaces the error.",
+          "recovered": "Once the archive RPC recovers, clicking 'Archive' again succeeds, archives the session, and closes its open panes cleanly."
+        },
+        "recoverabilityInvariant": "Transient archive/unarchive RPC failures must roll back optimistic catalog state and keep the row actionable so retrying after recovery completes without ghost archived state.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@10": {
+      "guard": "Session row context menu is open and deletion is supported (`!facts.source || Boolean(controller.host(row.hostId)?.sourceActions?.delete)`).",
+      "trigger": "User clicks 'Delete conversation' (`data-danger=\"true\"`) menuitem.",
+      "postcondition": "Opens the permanent-deletion confirmation `<Dialog>` (`confirmDelete = row`) rather than deleting immediately.",
+      "negativeInvariant": "Not rendered for source rows without delete capability; clicking the menuitem alone never executes a destructive delete RPC.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "For source sessions, the connected host advertises `controller.host(row.hostId)?.sourceActions?.delete` capability.",
+        "roundTripSequence": {
+          "healthy": "When `sourceActions.delete` is present, 'Delete conversation' is rendered in the row menu and opens the confirmation dialog.",
+          "transientFault": "When the remote host transiently disconnects or drops `sourceActions.delete`, the 'Delete conversation' menuitem hides so unsupported deletion cannot be invoked.",
+          "recovered": "When the remote host reconnects with `sourceActions.delete` restored, reopening the row menu restores 'Delete conversation' and opens the confirmation dialog cleanly."
+        },
+        "recoverabilityInvariant": "Transient loss of host `sourceActions.delete` capability must hide 'Delete conversation' only while degraded and restore full menu access immediately once host capabilities recover.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@11": {
+      "guard": "Session row context menu is open for a source row with a non-empty `facts.sourceId`.",
+      "trigger": "User clicks 'Copy HAPI session ID' menuitem.",
+      "postcondition": "Copies `facts.sourceId` via `navigator.clipboard.writeText`.",
+      "negativeInvariant": "Not rendered for non-source rows; when `navigator.clipboard` is unavailable or `writeText` rejects, reports failure via `controller.report` without throwing synchronously.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Browser `navigator.clipboard.writeText` is available and permitted (document focused / clipboard write granted).",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Copy HAPI session ID' resolves `navigator.clipboard.writeText(facts.sourceId)` cleanly.",
+          "transientFault": "When `navigator.clipboard` is temporarily absent or `writeText` rejects (`NotAllowedError`), the rejection is caught and reported via `controller.report` without throwing synchronously or disabling the menuitem.",
+          "recovered": "Once clipboard access returns, reopening the menu and clicking 'Copy HAPI session ID' writes `facts.sourceId` cleanly."
+        },
+        "recoverabilityInvariant": "Transient clipboard unavailability or permission rejections never crash or permanently disable 'Copy HAPI session ID' once clipboard access recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@12": {
+      "guard": "Session row context menu is open for a source row (`facts.source`) with a present `facts.nativeId`.",
+      "trigger": "User clicks 'Copy original session ID' menuitem.",
+      "postcondition": "Copies `facts.nativeId` via `navigator.clipboard.writeText`.",
+      "negativeInvariant": "Disabled when `facts.nativeId` is null/missing; when `navigator.clipboard` is missing or rejects, reports failure via `controller.report` instead of throwing.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Source projection carries a non-empty `facts.nativeId` and `navigator.clipboard.writeText` is permitted.",
+        "roundTripSequence": {
+          "healthy": "With `facts.nativeId` populated and clipboard permitted, clicking 'Copy original session ID' writes `facts.nativeId`.",
+          "transientFault": "When `facts.nativeId` is transiently absent (button disabled) or `navigator.clipboard.writeText` rejects, the control degrades cleanly or reports via `controller.report` without unhandled rejections.",
+          "recovered": "Once `facts.nativeId` metadata and clipboard access recover, 'Copy original session ID' re-enables and copies `facts.nativeId` cleanly."
+        },
+        "recoverabilityInvariant": "Transient missing `nativeId` metadata or clipboard write rejections never permanently lock 'Copy original session ID' once metadata and clipboard permissions recover.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@13": {
+      "guard": "Session row context menu is open.",
+      "trigger": "User clicks 'Copy DSH conversation ID' / 'Copy session ID' menuitem.",
+      "postcondition": "Copies `facts.displayId` via `navigator.clipboard.writeText`.",
+      "negativeInvariant": "When `navigator.clipboard` is unavailable or rejects, catches the failure and reports via `controller.report` without synchronous crash.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Browser `navigator.clipboard.writeText` is available and resolves without permission denial.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Copy DSH conversation ID' writes `facts.displayId` via `navigator.clipboard.writeText`.",
+          "transientFault": "When `navigator.clipboard` is unavailable or `writeText` rejects transiently, the error is caught and reported via `controller.report` without breaking subsequent menu interactions.",
+          "recovered": "Once clipboard access is restored, clicking 'Copy DSH conversation ID' writes `facts.displayId` cleanly."
+        },
+        "recoverabilityInvariant": "Transient clipboard denials never crash the menu or prevent 'Copy DSH conversation ID' from succeeding after clipboard permission recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@14": {
+      "guard": "Session row open button (`dsh.web.session.open`) is rendered and click is not suppressed by long-press.",
+      "trigger": "User clicks the session row button (optionally with Shift held).",
+      "postcondition": "In mobile picker mode without Shift when clicking the already-focused non-attention session, closes the picker cleanly; otherwise opens the session in the current pane (or horizontal split with Shift, jumping to pending target when attention filter is active).",
+      "negativeInvariant": "Clicking the already-focused session in mobile picker mode does not redundantly re-open/reset the pane.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "The target session's host can retain a chat lease (`host.sessions.retain` resolves to `lease.status === 'ready'`).",
+        "roundTripSequence": {
+          "healthy": "Clicking `dsh.web.session.open` binds the conversation in the focused pane (or closes the mobile picker without re-opening if the already-focused pane is healthy).",
+          "transientFault": "When `host.sessions.retain` transiently rejects, the focused pane transitions to `lease.status === 'failed'` (`PaneOpenError`).",
+          "recovered": "Once `host.sessions.retain` recovers, clicking `dsh.web.session.open` on desktop OR tapping the same row in mobile picker mode bypasses the healthy-pane shortcut, calls `controller.openSession`, and recovers the pane lease back to `ready`."
+        },
+        "recoverabilityInvariant": "Neither desktop nor mobile picker row clicks may short-circuit onto a `failed` lease; re-selecting a previously failed conversation after recovery must re-acquire the lease and return to `ready`.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::renderRow::button::onClick@15": {
+      "guard": "Desktop viewport (`!mobile`) renders the row's quick action icon buttons (openBeside, pin/unpin, archive/unarchive).",
+      "trigger": "User clicks one of the three quick-action icon buttons on a session row.",
+      "postcondition": "Stops event propagation so the row open handler does not fire, then opens the session horizontally (`openBeside`) or runs `action(row.id, kind)`.",
+      "negativeInvariant": "Never bubbles clicks to parent row/document listeners; hidden on narrow mobile viewports.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Host lease retention (`openBeside`) and `pin`/`archive` RPCs (`host.navigation` / `host.sourceActions`) resolve cleanly.",
+        "roundTripSequence": {
+          "healthy": "Clicking desktop row quick actions splits beside (`openBeside`), pins, or archives the session cleanly without bubbling to the row open handler.",
+          "transientFault": "When `archive` or `pin` RPC transiently rejects (or `openBeside` retain fails), errors are caught via `controller.report`, optimistic archive rolls back, and the quick-action buttons stay enabled.",
+          "recovered": "Once the backend/host recovers, clicking the quick-action button again succeeds and completes the pin/archive/split cleanly."
+        },
+        "recoverabilityInvariant": "Transient RPC or retain failures on desktop row quick actions never lock the buttons, leak uncaught rejections, or leave rolled-back archive state wedged on retry.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::IconButton::onClick@0": {
+      "guard": "Sidebar is collapsed to its rail (`!showRows`: desktop narrow rail when `wide === false` and not picking).",
+      "trigger": "User clicks the expand sidebar button (`dsh.web.sidebar.expand`) on the collapsed rail.",
+      "postcondition": "Calls `expandSidebar()` to reveal the full conversation list.",
+      "negativeInvariant": "Not rendered when full sidebar rows are already visible.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The collapsed sidebar rail expand button (`dsh.web.sidebar.expand`) directly invokes the synchronous parent layout callback `expandSidebar()` with no RPC, async lock, or fault state."
+      }
+    },
+    "web:src/client/ui.tsx::renderSection::button::onClick@0": {
+      "guard": "Sidebar is in `'folders'` mode and a grouped section (Pinned, In progress, or Active) has at least one visible session.",
+      "trigger": "User clicks the section header collapse/expand button.",
+      "postcondition": "Calls `controller.sidebar.toggle('collapsed', key)`, flipping `aria-expanded` and hiding/showing that section's rows.",
+      "negativeInvariant": "Empty sections are not rendered; while a search query or date range filter is active, matching sections stay expanded so results are never hidden.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The folders-mode section header toggle synchronously updates the local `collapsed` array in `SidebarState` via `controller.sidebar.toggle('collapsed', key)` without invoking any RPC or async lock."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::button::onClick@0": {
+      "guard": "Sidebar is currently in session-picking mode (`snapshot.pickingSession === true`).",
+      "trigger": "User clicks the header Back to workspace (`dsh.web.sidebar.back`) button.",
+      "postcondition": "Calls `controller.closeSessionPicker()`, exiting picker mode and returning focus to the workspace.",
+      "negativeInvariant": "Not rendered outside picker mode; never modifies any open pane's session.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The sidebar picker back button (`dsh.web.sidebar.back`) synchronously sets `pickingSession: false` via `controller.closeSessionPicker()`, purely toggling local overlay visibility."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::button::onClick@1": {
+      "guard": "Expanded sidebar header is rendered.",
+      "trigger": "User clicks the New conversation (`dsh.web.sidebar.new-chat`) button.",
+      "postcondition": "Closes the session picker if active (`controller.closeSessionPicker()`) and opens the new session flow (`controller.requestNewSession()`).",
+      "negativeInvariant": "Does not leave the mobile picker overlay stuck open behind the creation dialog.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The sidebar header New conversation button (`dsh.web.sidebar.new-chat`) synchronously calls `controller.closeSessionPicker()` and `controller.requestNewSession()` to open the local creation modal without any RPC."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::IconButton::onClick@1": {
+      "guard": "Expanded sidebar header is rendered.",
+      "trigger": "User clicks the List options (`dsh.web.sidebar.options`) button.",
+      "postcondition": "Opens the List options modal `<Dialog>` (`optionsOpen = true`).",
+      "negativeInvariant": "Opening options does not reset active search, filter, or scroll position.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The sidebar header List options button (`dsh.web.sidebar.options`) only runs `setOptionsOpen(true)` to display the local options modal, with zero network calls or cross-fault locks."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::IconButton::onClick@2": {
+      "guard": "Catalog has zero sessions (`!snapshot.catalog.ids.length`) and `snapshot.catalogDiscovery.sourceError` is present.",
+      "trigger": "User clicks the Refresh `IconButton` inside the empty-list error status block.",
+      "postcondition": "Calls `controller.refresh()` to retry session discovery.",
+      "negativeInvariant": "Not rendered when sessions exist or no discovery error is active; if `refresh()` rejects, catches and reports via `controller.report` without unhandled rejection.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Catalog discovery transport succeeds (`catalogDiscovery.sourceError === null`) and host session listing returns sessions via `controller.refresh()`.",
+        "roundTripSequence": {
+          "healthy": "When catalog discovery is healthy and sessions are listed, the empty-list error status block and its Refresh button are absent.",
+          "transientFault": "When discovery fails with an empty catalog (`catalogDiscoveryFailed(...)`), the error block and Refresh button appear; clicking Refresh while transport still fails reports via `controller.report` without disabling Refresh.",
+          "recovered": "Once discovery recovers, clicking Refresh invokes `controller.refresh()`, clears `sourceError`, populates sessions, and removes the empty-list error block."
+        },
+        "recoverabilityInvariant": "Repeated `controller.refresh()` rejections in the empty-list error block must never lock the Refresh button, and recovery must clear `sourceError` and render the loaded conversations.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::button::onClick@2": {
+      "guard": "Sidebar is in `'folders'` mode and at least one folder group is rendered.",
+      "trigger": "User clicks a folder section header button.",
+      "postcondition": "Calls `controller.sidebar.toggle('collapsed', key)`, collapsing or expanding that folder's session rows.",
+      "negativeInvariant": "Does not affect collapsed state of sibling folders; search/date filters force matching folders open.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Clicking a folder header button synchronously toggles that folder key in `SidebarState`'s local `collapsed` list via `controller.sidebar.toggle('collapsed', key)`, with no RPC or async state."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::button::onClick@3": {
+      "guard": "Sidebar is in `'folders'` mode and the folder has a non-empty `group.path`.",
+      "trigger": "User clicks 'New session here' inside the folder `<details>` menu.",
+      "postcondition": "Calls `controller.requestNewSessionInDirectory(group.sourceRow.id, group.path)` to start a new conversation targeting that folder.",
+      "negativeInvariant": "Disabled when `group.path` is empty, preventing creation requests with an empty directory.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Folder menu 'New session here' synchronously derives local creation context from the in-memory `catalog.byId[group.sourceRow.id]` and opens the local creation dialog via `controller.requestNewSessionInDirectory`, without issuing any RPC on click."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::button::onClick@4": {
+      "guard": "Sidebar is in `'folders'` mode and the folder has a non-empty `group.path`.",
+      "trigger": "User clicks 'Copy directory' inside the folder `<details>` menu.",
+      "postcondition": "Copies `group.path` to the system clipboard via `navigator.clipboard.writeText`.",
+      "negativeInvariant": "Disabled when `group.path` is empty; when `navigator.clipboard` is absent or rejects, reports failure via `controller.report` instead of throwing synchronously.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Browser `navigator.clipboard.writeText` is available and resolves when writing `group.path`.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Copy directory' writes `group.path` to `navigator.clipboard.writeText` cleanly.",
+          "transientFault": "When `navigator.clipboard` is temporarily unavailable or `writeText` rejects, the error is caught and reported as `copyFailed` via `controller.report` without crashing or locking the button.",
+          "recovered": "Once clipboard access is restored, clicking 'Copy directory' again writes `group.path` cleanly."
+        },
+        "recoverabilityInvariant": "Transient clipboard errors on 'Copy directory' must report cleanly without disabling or wedging subsequent copy retries once clipboard permissions recover.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::button::onClick@5": {
+      "guard": "Sidebar is in `'folders'` mode and the folder is not already first (`index > 0`).",
+      "trigger": "User clicks 'Move folder up' inside the folder menu.",
+      "postcondition": "Swaps the folder with its preceding sibling and persists the updated `folderOrder` via `controller.sidebar.change`.",
+      "negativeInvariant": "Disabled for the first folder (`index === 0`); out-of-bounds moves are ignored without corrupting `folderOrder`.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Folder menu 'Move folder up' performs a synchronous in-memory swap in `groupKeys` via `moveFolder(key, -1)` and updates local `folderOrder` preference without any RPC or async lock."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::button::onClick@6": {
+      "guard": "Sidebar is in `'folders'` mode and the folder is not already last (`index < groupKeys.length - 1`).",
+      "trigger": "User clicks 'Move folder down' inside the folder menu.",
+      "postcondition": "Swaps the folder with its following sibling and persists the updated `folderOrder` via `controller.sidebar.change`.",
+      "negativeInvariant": "Disabled for the last folder (`index === groupKeys.length - 1`); out-of-bounds moves produce no mutation.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Folder menu 'Move folder down' performs a synchronous in-memory swap in `groupKeys` via `moveFolder(key, 1)` and updates local `folderOrder` preference without any RPC or async lock."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::button::onClick@7": {
+      "guard": "Folder is expanded in `'folders'` mode and has hidden sessions beyond the current preview cap (`hiddenCount > 0`).",
+      "trigger": "User clicks 'Show more sessions · N' at the bottom of the folder.",
+      "postcondition": "Advances `previewCounts` for this folder key via `nextSidebarPreview`, revealing the next page of sessions.",
+      "negativeInvariant": "Only expands the clicked folder's preview cap without altering `sessionPreviewLimit` or sibling folders; disappears once all sessions in the folder are shown.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The folder 'Show more sessions' button only updates local React `previewCounts` Map state to reveal already-loaded client-side rows, performing no remote pagination RPC or async locking."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::button::onClick@8": {
+      "guard": "Folder has been expanded past its base `sessionPreviewLimit` (`fewer === true`).",
+      "trigger": "User clicks 'Show fewer sessions · N' at the bottom of the folder.",
+      "postcondition": "Decrements `previewCounts` for this folder key to `previousCap`, collapsing extra previewed rows.",
+      "negativeInvariant": "Not rendered when at or below the base `sessionPreviewLimit`; never hides the currently selected or pending-attention session.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The folder 'Show fewer sessions' button only updates local React `previewCounts` Map state back to `previousCap` over in-memory rows, with zero network calls or cross-fault locks."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::IconButton::onClick@3": {
+      "guard": "List options dialog is open.",
+      "trigger": "User clicks the toolbar Refresh `IconButton` inside the List options dialog.",
+      "postcondition": "Reseeds recent ordering (`reseed()`) and triggers `controller.refresh()`.",
+      "negativeInvariant": "If `controller.refresh()` rejects, catches the error and reports via `controller.report` without unhandled promise rejection.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`controller.refresh()` (catalog refresh + registered host session refreshes) completes without transport rejection.",
+        "roundTripSequence": {
+          "healthy": "Clicking the options toolbar Refresh button reseeds recency ordering and refreshes catalog sessions cleanly.",
+          "transientFault": "When `controller.refresh()` transiently rejects (503/network error), `.catch(controller.report)` surfaces the error notice while keeping the toolbar Refresh button enabled and interactive.",
+          "recovered": "Once the backend recovers, clicking the options toolbar Refresh button again resolves `controller.refresh()` and brings fresh catalog sessions into view."
+        },
+        "recoverabilityInvariant": "Transient refresh rejections in the List options toolbar must never disable the Refresh button or break subsequent catalog refreshes after recovery.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::button::onClick@9": {
+      "guard": "List options dialog is open and at least one currently matching session is unread.",
+      "trigger": "User clicks the Mark all read (`✓`) button in the options toolbar.",
+      "postcondition": "Marks all visible unread rows in the current tree as seen locally and triggers `requestAllSeen`, then disables the button once no unread items remain.",
+      "negativeInvariant": "Disabled when no matching session is unread; does not mark non-matching filtered-out sessions as read.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Remote read-sync handler (`SidebarReadActions.markSeen` via `requestAllSeen`) succeeds and clears `sourceUnread` / sets `readStatus` to `'ready'`.",
+        "roundTripSequence": {
+          "healthy": "Clicking Mark all read (`✓`) marks visible unread rows seen locally, invokes `requestAllSeen`, clears unread counts, and disables the button.",
+          "transientFault": "When remote read-sync transiently fails (`readStatus = 'error'` while remote `sourceUnread` remains unread), `isUnread` stays true so the Mark all read button remains enabled for retry.",
+          "recovered": "Once remote read-sync recovers, clicking Mark all read (`✓`) again dispatches `requestAllSeen`, clears remote unread state (`readStatus = 'ready'`), and disables the button."
+        },
+        "recoverabilityInvariant": "A transient remote read-sync failure must not prematurely permanently disable Mark all read while remote unread rows remain unacknowledged, allowing clean recovery on retry.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::select::onChange@0": {
+      "guard": "List options dialog is open.",
+      "trigger": "User selects an engine option (or 'All engines') in the Engine `<select>`.",
+      "postcondition": "Persists `engine` filter via `controller.sidebar.change({ engine })` and filters the session list accordingly.",
+      "negativeInvariant": "Selecting empty value restores all engines without clearing machine filter or search query.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The List options Engine `<select>` synchronously calls `controller.sidebar.change({ engine })` to filter already-loaded in-memory catalog rows without any RPC or async lock."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::select::onChange@1": {
+      "guard": "List options dialog is open.",
+      "trigger": "User selects a machine option (or 'All machines') in the Machine `<select>`.",
+      "postcondition": "Persists `machine` filter via `controller.sidebar.change({ machine })` and filters the session list accordingly.",
+      "negativeInvariant": "Selecting empty value restores all machines without resetting engine filter or grouping mode.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The List options Machine `<select>` synchronously calls `controller.sidebar.change({ machine })` to filter already-loaded catalog rows locally, with zero network calls or fault locks."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::input::onChange@0": {
+      "guard": "List options dialog is open.",
+      "trigger": "User toggles the 'Group connected sessions above folders' checkbox.",
+      "postcondition": "Updates `pinInProgressSessions` preference via `controller.sidebar.change`.",
+      "negativeInvariant": "Does not alter archived filter or session open state.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The 'Group connected sessions above folders' checkbox synchronously flips the local `pinInProgressSessions` boolean via `controller.sidebar.change` with no RPC or failure state."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::input::onChange@1": {
+      "guard": "List options dialog is open.",
+      "trigger": "User toggles the 'Active sessions only' checkbox.",
+      "postcondition": "Updates `showActiveSessionsOnly` preference via `controller.sidebar.change`.",
+      "negativeInvariant": "Selected session remains visible even when inactive so the user never loses context of the focused pane.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The 'Active sessions only' checkbox synchronously updates local `showActiveSessionsOnly` in `SidebarState` to filter in-memory rows, holding no remote dependency or async lock."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::input::onChange@2": {
+      "guard": "List options dialog is open and the user enters a non-empty valid integer into the preview limit input.",
+      "trigger": "User changes the 'Sessions per folder preview' `<input type=\"number\">`.",
+      "postcondition": "Updates `sessionPreviewLimit` via `controller.sidebar.change` (clamped to 1..99).",
+      "negativeInvariant": "Empty strings, `NaN`, or non-integer transient edits are ignored and must NOT reset the user's configured preview limit back to the default (8).",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The 'Sessions per folder preview' number input synchronously validates `Number.isInteger(valueAsNumber)` and updates local `sessionPreviewLimit` via `controller.sidebar.change`, with no RPC or async state."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::input::onChange@3": {
+      "guard": "List options dialog is open.",
+      "trigger": "User toggles the 'Show archived conversations' checkbox.",
+      "postcondition": "Updates local `archived` toggle state to display archived conversations instead of active ones.",
+      "negativeInvariant": "Toggling archived view does not unarchive or mutate any session records.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The 'Show archived conversations' checkbox only toggles local React state via `setArchived(event.currentTarget.checked)` to switch the displayed subset of in-memory catalog rows without any RPC."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::IconButton::onClick@4": {
+      "guard": "List options dialog is open and either `catalogDiscovery.sourceError` or a host discovery error is present.",
+      "trigger": "User clicks the Refresh `IconButton` inside the Machines `<details>` section.",
+      "postcondition": "Invokes `controller.refresh()` to retry failing host/source discovery.",
+      "negativeInvariant": "Not rendered when all hosts and source discovery are healthy; refresh rejections are caught and reported via `controller.report`.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Failing host/source discovery (`catalogDiscovery.sourceError` or `catalogDiscovery.hosts[i].error`) recovers via `controller.refresh()`.",
+        "roundTripSequence": {
+          "healthy": "When all hosts and catalog discovery are healthy, no host error `<p role=\"status\">` or Refresh button is rendered inside the Machines `<details>` section.",
+          "transientFault": "When a host or source discovery fails (`catalogHostFailed` / `catalogDiscoveryFailed`), the error status and Refresh button appear; clicking Refresh while failing reports via `controller.report` without locking the button.",
+          "recovered": "Once discovery recovers (`catalogHostReady` / `setHostDiscovery`) upon clicking Refresh, the host error text and error-only Refresh button disappear cleanly."
+        },
+        "recoverabilityInvariant": "Repeated discovery refresh failures inside the Machines section must never wedge the Refresh button, and recovery must clear all stale host error indicators.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::button::onClick@10": {
+      "guard": "Delete conversation confirmation dialog (`confirmDelete`) is open.",
+      "trigger": "User clicks the Cancel button inside the delete confirmation dialog.",
+      "postcondition": "Clears `confirmDelete` to close the dialog without deleting the session.",
+      "negativeInvariant": "Never calls `controller.sessionAction(id, 'delete')` or closes any open pane.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The delete confirmation dialog Cancel button only executes synchronous `setConfirmDelete(null)` to close the local modal without invoking any delete RPC or holding async state."
+      }
+    },
+    "web:src/client/ui.tsx::SessionSidebar::button::onClick@11": {
+      "guard": "Delete conversation confirmation dialog (`confirmDelete`) is open.",
+      "trigger": "User clicks the red 'Delete conversation' confirmation button.",
+      "postcondition": "Captures `confirmDelete.id`, closes the confirmation dialog, and triggers `action(id, 'delete')` (`controller.sessionAction(id, 'delete')`).",
+      "negativeInvariant": "If the delete RPC fails or disconnects, the rejection is caught and surfaced via `controller.report` rather than causing an unhandled rejection; rapid repeat clicks are impossible once `confirmDelete` is cleared.",
+      "testFile": "tests/experience/utg-web-shard-1-ui.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "The backing `host.sourceActions.delete` (for source rows) or `host.navigation.deleteSession` (for local rows) RPC resolves while the host remains connected.",
+        "roundTripSequence": {
+          "healthy": "Confirming deletion closes the confirmation dialog, completes the delete RPC, and closes any open panes bound to that session.",
+          "transientFault": "When the delete RPC transiently rejects (503/host disconnect), the dialog closes cleanly, `controller.report` surfaces the error, and the session plus its open panes remain preserved without data loss.",
+          "recovered": "Once the host/RPC recovers, reopening 'Delete conversation' and confirming deletion succeeds and closes the session's open panes."
+        },
+        "recoverabilityInvariant": "A transient delete RPC failure must preserve open panes and session state without locking the delete flow, allowing a clean retry once the backend recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-1-ui.test.tsx"
+      }
+    }
+  }
+}

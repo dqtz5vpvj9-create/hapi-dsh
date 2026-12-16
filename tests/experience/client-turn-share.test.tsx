@@ -3,7 +3,8 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { ComponentType } from 'react'
 import type { Context } from '@deepseek-ai/cordis'
-import { Session, SessionId } from '@deepseek-ai/dsh-session'
+import { newTestSession } from '../rc2-session.ts'
+import { SessionId } from '@deepseek-ai/dsh-session'
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm'
 import type { SessionBinding, SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ChatSnapshot } from '@deepseek-ai/dsh-client-ui-chat/client'
@@ -13,7 +14,7 @@ import type { WorkspacePaneNavigation } from '../../src/client/pane-navigation.t
 import type { AppShareTarget } from '../../src/workspace/app-service-types.ts'
 import { officialChat } from '../official-conversation-fixture.ts'
 
-vi.mock('../../src/client/turn-share-dom.ts', () => ({ captureShareTurn: vi.fn(async () => ({ html: '<p>original answer</p>', text: 'original answer', styles: {} })) }))
+vi.mock('../../src/client/turn-share-dom.ts', () => ({ hasShareTurnDom: () => true, captureShareTurn: vi.fn(async () => ({ html: '<p>original answer</p>', text: 'original answer', styles: {} })) }))
 beforeEach(() => {
     Object.defineProperties(HTMLDialogElement.prototype, {
         showModal: { configurable: true, value(this: HTMLDialogElement) { this.open = true } },
@@ -22,7 +23,7 @@ beforeEach(() => {
 })
 
 function fixture(hhpi: boolean) {
-    const native = Session.create(SessionId('share-native')), chat = officialChat()
+    const native = newTestSession(SessionId('share-native')), chat = officialChat()
     const user = createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: 'original question' }] })
     native.append('user/message', user, { surfaceOp: 'append' })
     native.append('turn/start', { turn: 1 }); native.append('step/start', { turn: 1, step: 1 })
@@ -63,6 +64,7 @@ for (const hhpi of [false, true]) test(`${hhpi ? 'HHPI' : 'DSH'} sharing uses th
     const f = fixture(hhpi)
     try {
         const view = render(<f.View/>); fireEvent.click(screen.getByRole('button', { name: 'Share this turn' }))
+        expect(screen.getByText('Loading turn history…')).toHaveAttribute('aria-busy', 'true')
         fireEvent.click(await screen.findByRole('button', { name: 'Create account link' }))
         await waitFor(() => expect(f.create).toHaveBeenCalledTimes(1))
         expect(f.bind).not.toHaveBeenCalled()
@@ -80,7 +82,9 @@ test('a source epoch replacement cannot create a link from the previous share pr
     const f = fixture(true)
     try {
         render(<f.View/>); fireEvent.click(screen.getByRole('button', { name: 'Share this turn' }))
-        const button = await screen.findByRole('button', { name: 'Create account link' }); f.changeEpoch(); fireEvent.click(button)
+        const button = await screen.findByRole('button', { name: 'Create account link' })
+        expect(button).toBeVisible()
+        f.changeEpoch(); fireEvent.click(button)
         expect(f.create).not.toHaveBeenCalled()
         expect(await screen.findByRole('alert')).toHaveTextContent(/conversation changed|conversation has closed|no longer active/i)
     } finally { await f.close() }
@@ -91,6 +95,7 @@ test('replacing the Pane binding retires its open preview even when the session 
     try {
         const view = render(<f.View/>); fireEvent.click(screen.getByRole('button', { name: 'Share this turn' }))
         const button = await screen.findByRole('button', { name: 'Create account link' })
+        expect(button).toBeVisible()
         view.rerender(<f.View owner={{ ...f.binding }}/>)
         fireEvent.click(button); expect(f.create).not.toHaveBeenCalled()
         expect(await screen.findByRole('alert')).toHaveTextContent(/conversation changed|conversation has closed|no longer active/i)
@@ -105,4 +110,65 @@ test('an unaccepted HHPI window cannot substitute the canonical source epoch for
         expect(screen.queryByRole('button', { name: 'Create account link' })).toBeNull()
         expect(f.create).not.toHaveBeenCalled(); expect(f.bind).not.toHaveBeenCalled()
     } finally { await f.close() }
+})
+
+test('multi-turn share picker supports extending prev/next turns, toggling checkboxes, loading earlier turns, and resetting to current', async () => {
+    const native = newTestSession(SessionId('share-multi')), chat = officialChat()
+    const appendTurn = (turn: number, q: string, a: string) => {
+        native.append('user/message', createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: q }] }), { surfaceOp: 'append' })
+        native.append('turn/start', { turn }); native.append('step/start', { turn, step: 1 })
+        const msg = createAssistantMessage({ source: { provider: 'fixture', model: 'fixture' }, content: [{ type: 'text', text: a }] })
+        native.append('assistant/message', { turn, step: 1, stream: [], message: msg }, { surfaceOp: 'append' })
+        native.append('step/end', { turn, step: 1 }); native.append('turn/end', { turn, reason: { kind: 'completed' } })
+        return msg.id
+    }
+    appendTurn(1, 'Question one', 'Answer one')
+    const msg2 = appendTurn(2, 'Question two', 'Answer two')
+    appendTurn(3, 'Question three', 'Answer three')
+    const entries: SessionEventLikeEntry[] = native.snapshotEvents().map(event => ({ type: 'event', event }))
+    chat.assembler.replaceWindow(entries as Parameters<typeof chat.assembler.replaceWindow>[0], false)
+    chat.assembler.activateTarget('chat'); chat.assembler.flush()
+    const snapshot = chat.assembler.snapshot('chat') as unknown as ChatSnapshot
+    let hasMore = true
+    const loadOlder = vi.fn(async () => { hasMore = false })
+    const binding = {
+        sessionId: 'ordinary-multi',
+        session: { getSnapshot: () => ({ removed: false }), loadOlder },
+        eventSource: { getSnapshot: () => ({ entries, hasMore, revision: 1 }) },
+    } as unknown as SessionBinding
+    const conversation = { activate() {}, target: () => ({ getSnapshot: () => snapshot }) }
+    let Action: ComponentType<Record<string, unknown>> | undefined
+    const ctx = {
+        locale: { subscribe: () => () => {}, getSnapshot: () => ({ active: 'en' }) },
+        sessions: { binding: () => binding },
+        uiConversation: { binding: () => conversation },
+        get: () => undefined,
+        slots: { inject: (_name: string, callback: () => unknown) => callback(), register: (_def: unknown, comp: typeof Action) => { Action = comp; return () => {} } },
+    } as unknown as Context
+    const stop = installTurnSharing(ctx)
+    const ShareAction = Action!
+    const pane = { hostId: 'local', paneId: 'p-multi' } as WorkspacePaneNavigation
+    try {
+        const view = render(<WorkspacePaneProvider value={pane}><section data-pane-id="p-multi">
+            <ShareAction sessionId="ordinary-multi" sessionBinding={binding} messageId={msg2}
+                useChat={(sel: (v: ChatSnapshot) => unknown) => sel(snapshot)}
+                useSessions={(sel: (v: unknown) => unknown) => sel({ byId: { 'ordinary-multi': { displayTitle: 'Multi Turn Session' } } })} />
+        </section></WorkspacePaneProvider>)
+        fireEvent.click(screen.getByRole('button', { name: 'Share this turn' }))
+        await waitFor(() => expect(screen.getByText('1 turn (#2)')).toBeVisible())
+        fireEvent.click(screen.getByRole('button', { name: '+ Prev turn' }))
+        await waitFor(() => expect(screen.getByText('2 turns (#1–#2)')).toBeVisible())
+        fireEvent.click(screen.getByRole('button', { name: '+ Next turn' }))
+        await waitFor(() => expect(screen.getByText('3 turns (#1–#3)')).toBeVisible())
+        expect(view.container.querySelectorAll('[data-share-turn]').length).toBe(3)
+        fireEvent.click(screen.getByRole('button', { name: 'Load earlier turns' }))
+        await waitFor(() => expect(loadOlder).toHaveBeenCalledTimes(1))
+        fireEvent.click(screen.getByRole('button', { name: 'Only current' }))
+        await waitFor(() => expect(screen.getByText('1 turn (#2)')).toBeVisible())
+        const pickerCheckboxes = view.container.querySelectorAll<HTMLInputElement>('.hapi-turn-share-picker-item input[type="checkbox"]')
+        expect(pickerCheckboxes.length).toBe(3)
+        fireEvent.click(pickerCheckboxes[2]!)
+        await waitFor(() => expect(screen.getByText('2 turns (#2–#3)')).toBeVisible())
+        view.unmount()
+    } finally { stop(); await chat.close() }
 })

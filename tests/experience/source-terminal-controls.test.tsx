@@ -38,10 +38,10 @@ function model(id: string) {
     refresh: async () => {}, connect() {}, acknowledge() {}, rename: async () => {}, dispose: async () => {} };
   return { view, state, write, detach, close, resize };
 }
-function fixture(accessories?: TerminalViewAccessories) {
+function fixture(accessories?: TerminalViewAccessories, modules?: unknown) {
   const first = model('source-first'), second = model('source-second');
   let current = first.view, visible = true;
-  const ctx = { get: () => undefined, locale: { subscribe: () => () => {}, getSnapshot: () => locale } } as unknown as Context;
+  const ctx = { get: (name: string) => name === 'modules' ? modules : undefined, locale: { subscribe: () => () => {}, getSnapshot: () => locale } } as unknown as Context;
   function Original(props: TerminalBodyFace) {
     const view = props.view('terminal-occurrence');
     useEffect(() => view.mount(), [view]);
@@ -60,7 +60,9 @@ function fixture(accessories?: TerminalViewAccessories) {
 }
 async function action(name: string) {
   fireEvent.contextMenu(screen.getByTestId('termbeam-touchbar'));
-  fireEvent.click(await screen.findByRole('button', { name }));
+  const button = await screen.findByRole('button', { name });
+  expect(button).toBeVisible();
+  fireEvent.click(button);
 }
 
 test('late clipboard replies cannot type into a hidden, replaced or unmounted source terminal', async () => {
@@ -91,7 +93,9 @@ test('clipboard rejection opens manual paste only while the initiating terminal 
   vi.mocked(navigator.clipboard.readText).mockRejectedValue(new Error('permission declined'));
   await action('Paste');
   const input = await screen.findByRole('textbox', { name: en['terminal.paste.fallbackTitle'] });
+  expect(input).toBeVisible();
   fireEvent.change(input, { target: { value: 'line one\nline two' } });
+  expect(input).toHaveValue('line one\nline two');
   fireEvent.click(screen.getByRole('button', { name: 'Paste' }));
   expect(f.second.write).toHaveBeenCalledExactlyOnceWith('line one\rline two'); expect(f.first.write).not.toHaveBeenCalled();
 });
@@ -114,8 +118,14 @@ test('copy dialogs and late source replies retire when the terminal binding chan
 test('Chinese composition confirmation cannot submit a command and hidden/read-only terminals cannot send controls', async () => {
   const f = fixture(); await action('Command');
   const input = screen.getByRole('textbox', { name: 'Command input' }), form = input.closest('form')!;
-  fireEvent.change(input, { target: { value: 'echo 中文' } }); fireEvent.compositionStart(input);
-  fireEvent.keyDown(input, { key: 'Enter', isComposing: true, keyCode: 229 }); fireEvent.submit(form);
+  expect(input).toBeVisible();
+  fireEvent.change(input, { target: { value: 'echo 中文' } });
+  expect(input).toHaveValue('echo 中文');
+  fireEvent.compositionStart(input);
+  fireEvent.keyDown(input, { key: 'Enter', isComposing: true, keyCode: 229 });
+  expect(f.first.write).not.toHaveBeenCalled();
+  fireEvent.submit(form);
+  expect(f.first.write).not.toHaveBeenCalled();
   fireEvent.compositionEnd(input); fireEvent.submit(form);
   expect(f.first.write).not.toHaveBeenCalled(); expect(input).toHaveValue('echo 中文');
   // Some phone IMEs end composition without a keyup. An explicit Run tap still works.
@@ -128,3 +138,33 @@ test('Chinese composition confirmation cannot submit a command and hidden/read-o
   expect(f.first.write).toHaveBeenCalledTimes(1);
   await waitFor(() => expect(f.first.close).not.toHaveBeenCalled());
 });
+
+test('RC2 terminal styles arrive with the lazy emulator and leave with its pane', () => {
+  const listeners = new Set<() => void>()
+  const records: unknown[] = []
+  const notify = () => { for (const fn of listeners) fn() }
+  const f = fixture(undefined, {
+    activeRecords: () => records,
+    subscribeModules(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn) },
+  })
+  const sheet = document.querySelector<HTMLStyleElement>('[data-hapi-terminal-sheet]')!
+  expect(sheet.textContent).toBe('')
+  const text = vi.fn(() => '.xterm-helper-textarea{opacity:0}.xterm-char-measure-element{visibility:hidden}')
+  const terminal = { ownerId: '@deepseek-ai/dsh-client-ui-sidebar-terminal', isolation: { style: true },
+    meta: () => ({ stylesheets: { 'xterm.css': { text } } }) }
+  records.push({ ...terminal, ownerId: 'unrelated', meta: () => { throw Error('foreign module') } }, terminal)
+  act(notify)
+  expect(sheet).toHaveTextContent('.xterm-char-measure-element{visibility:hidden}')
+  expect(sheet).toHaveTextContent('.xterm-helper-textarea{opacity:0}')
+  act(notify)
+  expect(text).toHaveBeenCalledTimes(1)
+  records.pop()
+  act(notify)
+  expect(sheet.textContent).toBe('')
+  records.push(terminal)
+  act(notify)
+  expect(text).toHaveBeenCalledTimes(2)
+  f.unmount()
+  expect(listeners.size).toBe(0)
+  expect(sheet.textContent).toBe('')
+})

@@ -1,8 +1,8 @@
-/** Opt-in integration: unchanged npm DSH 0.2.2-rc.1, official profile CLI, and the real Runner plugin. */
+/** Opt-in integration: DSH 0.3.0-rc.2 with HHPI extensions, official profile CLI, and the real Runner plugin. */
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { createServer, type IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
 import { tmpdir } from 'node:os';
@@ -10,7 +10,6 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
-import { build } from 'esbuild';
 import WebSocket from 'ws';
 import { DSH_VERSION } from '../src/cli/config.ts';
 import { installProfile, resolveDshCommand } from '../src/cli/runtime.ts';
@@ -23,14 +22,7 @@ test('official DSH Web profile boots as a paired Runner and serves its real grap
 }, async (t) => {
     const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
     const directory = await mkdtemp(join(tmpdir(), 'hapi-dsh-official-'));
-    const bundle = join(directory, 'runner-bundle');
-    await mkdir(bundle);
-    await build({ entryPoints: [join(root, 'src/runner/index.ts')], outfile: join(bundle, 'index.js'), bundle: true, packages: 'external', platform: 'node', target: 'node24', format: 'esm' });
-    await symlink(join(root, 'node_modules'), join(bundle, 'node_modules'), 'junction');
-    await writeFile(join(bundle, 'package.json'), JSON.stringify({ name: 'hapi-dsh-runner', version: '0.1.0', type: 'module', main: './index.js',
-        exports: { '.': './index.js', './package.json': './package.json', './cordis.patch.yml': './cordis.patch.yml' }, engines: { dsh: DSH_VERSION },
-        dsh: { bundle: { patch: './cordis.patch.yml' } } }));
-    await writeFile(join(bundle, 'cordis.patch.yml'), await readFile(join(root, 'config/runner.patch.yml')));
+    const bundle = join(root, 'dist/runner');
     const routes: Array<Parameters<FederationMount['webServer']['register']>[0]> = [];
     const upgrades = new Map<string, (request: IncomingMessage, socket: Duplex, head: Buffer) => void | Promise<void>>();
     const server = createServer((request, response) => {

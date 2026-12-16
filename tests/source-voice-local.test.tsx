@@ -15,13 +15,14 @@ import { createWorkspaceVoiceCoordinator } from '../src/client/workspace-ui.ts'
 import { createWorkspaceUiPreferences } from '../src/client/ui-preferences.ts'
 import { WorkspaceApplicationIdentity } from '../src/client/application-identity.ts'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
-import { accountComposerDraftKey, readComposerRecoveries, writeComposerRecoveries, dictationRecoveryIsVisible, type RecoveredComposerDraft } from '../src/client/composer-autosave.ts'
+import { accountComposerDraftKey } from '../src/client/composer-autosave.ts'
+import { readTranscripts, writeTranscripts, type DictationTranscript } from '../src/client/source-voice/transcripts.ts'
 
 // The official lazy-module transport is a boundary; both installed components are production code.
 vi.mock('../src/client/client-chunks.ts', () => ({ loadVoiceComposer: vi.fn(() => import('../src/client/source-voice/composer.tsx')) }))
 
 type Composer = Parameters<typeof VoiceComposer>[0]['composer']
-function mount(options: { mobile?: boolean; platform?: string; signal?: AbortSignal; availability?: Promise<string>; retained?: boolean; accountId?: string; initialDraft?: string; pane?: boolean; source?: boolean; installed?: boolean; recoveries?: RecoveredComposerDraft[] } = {}) {
+function mount(options: { mobile?: boolean; platform?: string; signal?: AbortSignal; availability?: Promise<string>; retained?: boolean; accountId?: string; initialDraft?: string; pane?: boolean; source?: boolean; installed?: boolean; recoveries?: DictationTranscript[] } = {}) {
     const instances: Local[] = []
     class Local extends EventTarget {
         static available = vi.fn(() => options.availability ?? Promise.resolve('available'))
@@ -63,7 +64,7 @@ function mount(options: { mobile?: boolean; platform?: string; signal?: AbortSig
         setDraft: vi.fn(), submit: vi.fn(), removeAttachment: vi.fn(), addAttachments: vi.fn(), pruneAttachments: vi.fn() }
     const composer = { inputActions: actions as unknown as InputActions, sessionId: binding.sessionId, sessionBinding: binding,
         useInput: (selector: (state: InputState) => unknown) => selector(input.getSnapshot()) } as Composer
-    if (options.recoveries) writeComposerRecoveries(localStorage, accountComposerDraftKey(application.getSnapshot()!.scope, navigation?.hostId ?? 'local', binding.sessionId), options.recoveries)
+    if (options.recoveries) writeTranscripts(localStorage, accountComposerDraftKey(application.getSnapshot()!.scope, navigation?.hostId ?? 'local', binding.sessionId), options.recoveries)
     let dispose = () => {}
     let content = <VoiceComposer ctx={ctx} binding={binding} composer={composer} ui={ui} language="en" initialOpen signal={options.signal ?? application.getSnapshot()!.signal}/>
     if (options.installed) {
@@ -86,24 +87,19 @@ function dialogs() {
     Object.defineProperty(HTMLDialogElement.prototype, 'close', { configurable: true, value(this: HTMLDialogElement) { this.open = false } })
 }
 describe('browser-local source dictation', () => {
-    it('keeps retained words at the installed lazy dictation entry after closing and remounting, with a fallback only when that entry is unavailable', async () => {
+    it('keeps retained words at the installed lazy dictation entry after closing and remounting, including a retry after the lazy loader fails', async () => {
         dialogs()
-        const drafts: RecoveredComposerDraft[] = [
-            { text: 'Original retained dictation', references: [], retention: { kind: 'dictation', id: 'same-transcript' } },
-            { text: 'Unrelated ordinary draft', references: [] },
+        const drafts: DictationTranscript[] = [
+            { text: 'Original retained dictation', retention: { kind: 'dictation', id: 'same-transcript' } },
         ]
         const app = mount({ installed: true, initialDraft: 'Current input', recoveries: drafts })
         const loader = vi.mocked(loadVoiceComposer)
         expect(loader).not.toHaveBeenCalled()
-        const recovery = screen.getByText('Recover another unsent draft').closest('details')!
-        expect(within(recovery).getByText('Unrelated ordinary draft')).toBeInTheDocument()
-        expect(within(recovery).queryByText('Original retained dictation')).not.toBeInTheDocument()
         expect(screen.getByRole('button', { name: 'Local dictation' })).toHaveTextContent('Transcript ready')
         fireEvent.click(screen.getByRole('button', { name: 'Local dictation' }))
         expect(await screen.findByRole('region', { name: 'Uninserted transcript' })).toHaveTextContent('Original retained dictation')
         fireEvent.click(screen.getByRole('button', { name: 'Close dictation' }))
         expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
-        expect(within(recovery).queryByText('Original retained dictation')).not.toBeInTheDocument()
         app.unmount(); await app.coordinator.dispose()
 
         // A fresh installed wrapper has not loaded the inner voice chunk yet.
@@ -112,18 +108,16 @@ describe('browser-local source dictation', () => {
         expect(screen.queryByText('Original retained dictation')).not.toBeInTheDocument()
         loader.mockRejectedValueOnce(new Error('Chunk unavailable'))
         fireEvent.click(screen.getByRole('button', { name: 'Local dictation' }))
-        // A failed lazy entry must leave the original generic recovery reachable.
-        expect(await screen.findByText('Original retained dictation')).toBeInTheDocument()
+        await screen.findByTitle('Local dictation could not load.')
         fireEvent.click(screen.getByRole('button', { name: 'Local dictation' }))
         expect(await screen.findByRole('region', { name: 'Uninserted transcript' })).toHaveTextContent('Original retained dictation')
-        expect(within(screen.getByText('Recover another unsent draft').closest('details')!).queryByText('Original retained dictation')).not.toBeInTheDocument()
         expect(remount.actions.insertText).not.toHaveBeenCalled()
         expect(remount.actions.submit).not.toHaveBeenCalled()
         remount.unmount(); await remount.coordinator.dispose()
 
         const unavailable = mount({ installed: true, mobile: true, initialDraft: 'Current input' })
         expect(screen.queryByRole('button', { name: 'Local dictation' })).not.toBeInTheDocument()
-        expect(screen.getByText('Original retained dictation')).toBeInTheDocument()
+        expect(screen.queryByText('Original retained dictation')).not.toBeInTheDocument()
         expect(unavailable.actions.insertText).not.toHaveBeenCalled()
         unavailable.unmount(); await unavailable.coordinator.dispose()
     })
@@ -240,19 +234,16 @@ describe('browser-local source dictation', () => {
     it('automatically returns a refused lifecycle insertion to the same dictation panel and removes only its own inserted copy', async () => {
         dialogs(); const app = mount({ initialDraft: 'New draft' })
         const key = accountComposerDraftKey(app.ui.application.getSnapshot()!.scope, 'local', app.binding.sessionId)
-        writeComposerRecoveries(localStorage, key, [{ text: 'Unrelated original copy', references: [] }])
         app.actions.insertText.mockReturnValue(false)
         fireEvent.click(screen.getByRole('button', { name: 'Start dictation' }))
         await waitFor(() => expect(app.instances).toHaveLength(1))
         transcript(app.instances[0]!, 'Words whose original selection changed')
         fireEvent(window, new Event('pagehide'))
         expect(app.input.getSnapshot().draft).toBe('New draft')
-        const retained = readComposerRecoveries(localStorage, key).find(copy => copy.retention)!
+        const retained = readTranscripts(localStorage, key).find(copy => copy.retention)!
         expect(retained.text).toBe('Words whose original selection changed')
-        expect(dictationRecoveryIsVisible(key, retained.retention!.id)).toBe(true)
         fireEvent.click(screen.getByRole('button', { name: 'Close dictation' }))
-        expect(dictationRecoveryIsVisible(key, retained.retention!.id)).toBe(false)
-        expect(readComposerRecoveries(localStorage, key)).toHaveLength(2)
+        expect(readTranscripts(localStorage, key)).toHaveLength(1)
         app.unmount(); await app.coordinator.dispose()
         const next = mount({ initialDraft: 'New draft' })
         expect(screen.getByRole('region', { name: 'Uninserted transcript' })).toHaveTextContent(retained.text)
@@ -261,7 +252,7 @@ describe('browser-local source dictation', () => {
         fireEvent.click(screen.getByRole('button', { name: 'Insert into this draft' }))
         expect(next.input.getSnapshot().draft).toBe('New draft' + retained.text)
         expect(next.actions.submit).not.toHaveBeenCalled()
-        expect(readComposerRecoveries(localStorage, key)).toEqual([{ text: 'Unrelated original copy', references: [] }])
+        expect(readTranscripts(localStorage, key)).toEqual([])
         next.unmount(); await next.coordinator.dispose()
     })
     it.each([true, false])('keeps unmount words durable and avoids reinserting an already restored native draft (%s)', async alreadyRestored => {
@@ -271,11 +262,11 @@ describe('browser-local source dictation', () => {
         transcript(app.instances[0]!, 'Words at view unmount')
         const key = accountComposerDraftKey(app.ui.application.getSnapshot()!.scope, 'local', app.binding.sessionId)
         app.unmount(); await app.coordinator.dispose()
-        expect(readComposerRecoveries(localStorage, key)[0]?.retention?.insertedDraft).toBe('Words at view unmount')
+        expect(readTranscripts(localStorage, key)[0]?.retention?.insertedDraft).toBe('Words at view unmount')
         const next = mount({ initialDraft: alreadyRestored ? 'Words at view unmount' : '' })
         expect(next.actions.insertText).not.toHaveBeenCalled()
         if (alreadyRestored) {
-            expect(readComposerRecoveries(localStorage, key)).toEqual([])
+            expect(readTranscripts(localStorage, key)).toEqual([])
             expect(screen.queryByRole('region', { name: 'Uninserted transcript' })).not.toBeInTheDocument()
         } else expect(screen.getByRole('region', { name: 'Uninserted transcript' })).toHaveTextContent('Words at view unmount')
         next.unmount(); await next.coordinator.dispose()
@@ -283,13 +274,12 @@ describe('browser-local source dictation', () => {
     it('keeps account-aborted words only under the captured owner and restores them without exposing them to another account', async () => {
         dialogs(); const app = mount({ accountId: 'original-account' })
         const key = accountComposerDraftKey(app.ui.application.getSnapshot()!.scope, 'local', app.binding.sessionId)
-        writeComposerRecoveries(localStorage, key, [{ text: 'Another saved draft', references: [] }])
         fireEvent.click(screen.getByRole('button', { name: 'Start dictation' }))
         await waitFor(() => expect(app.instances).toHaveLength(1))
         transcript(app.instances[0]!, 'Words belonging to the original account')
         act(() => app.ui.application.clear())
         expect(app.actions.insertText).not.toHaveBeenCalled()
-        expect(readComposerRecoveries(localStorage, key).some(copy => copy.text === 'Words belonging to the original account')).toBe(true)
+        expect(readTranscripts(localStorage, key).some(copy => copy.text === 'Words belonging to the original account')).toBe(true)
         app.unmount(); await app.coordinator.dispose()
         const other = mount({ accountId: 'other-account' })
         expect(screen.queryByText('Words belonging to the original account')).not.toBeInTheDocument()
@@ -298,7 +288,7 @@ describe('browser-local source dictation', () => {
         const original = mount({ accountId: 'original-account' })
         expect(screen.getByRole('region', { name: 'Uninserted transcript' })).toHaveTextContent('Words belonging to the original account')
         fireEvent.click(screen.getByRole('button', { name: 'Cancel dictation' }))
-        expect(readComposerRecoveries(localStorage, key)).toEqual([{ text: 'Another saved draft', references: [] }])
+        expect(readTranscripts(localStorage, key)).toEqual([])
         expect(original.actions.insertText).not.toHaveBeenCalled()
         original.unmount(); await original.coordinator.dispose()
     })
@@ -313,7 +303,7 @@ describe('browser-local source dictation', () => {
         expect(app.instances[0]!.abort).toHaveBeenCalledTimes(1)
         expect(app.actions.insertText).not.toHaveBeenCalled()
         expect(app.actions.submit).not.toHaveBeenCalled()
-        expect(readComposerRecoveries(localStorage, key)[0]?.text).toBe('Words at source revocation')
+        expect(readTranscripts(localStorage, key)[0]?.text).toBe('Words at source revocation')
         app.unmount(); await app.coordinator.dispose()
     })
     it('shares microphone ownership and cancels a pending native probe on pagehide without inserting a late result', async () => {
@@ -370,4 +360,13 @@ describe('browser-local source dictation', () => {
             expect(screen.queryByText(/credential|server|backend|provider|voice assistant/i)).not.toBeInTheDocument()
             app.unmount()
         })
+})
+
+it('disables the microphone with a localized explanation when browser input is unavailable', () => {
+    const app = mount()
+    vi.stubGlobal('SpeechRecognition', undefined)
+    app.rerender(<VoiceComposer ctx={app.ctx} binding={app.binding} composer={app.composer} ui={app.ui} language="zh-CN"/>)
+    const trigger = screen.getByRole('button', { name: '本机听写' })
+    expect(trigger).toBeDisabled()
+    expect(trigger).toHaveAttribute('title', '当前浏览器环境不支持语音输入')
 })

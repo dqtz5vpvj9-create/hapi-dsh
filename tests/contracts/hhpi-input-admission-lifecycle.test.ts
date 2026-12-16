@@ -146,7 +146,7 @@ async function fixture(t: TestContext) {
     open, gate, admissions, prompts, prompted: prompted.promise, errors,
     beforeAdmission(callback: () => void) { beforeAdmission = callback },
     officialDraft: () => api.readConversationDraft(storeKey).text,
-    savedDraft: () => JSON.parse(dom.window.localStorage.getItem(draftKey)!).draft.text as string,
+    savedDraft: () => (JSON.parse(dom.window.localStorage.getItem(draftKey) ?? 'null')?.draft.text ?? '') as string,
     fillStorage() {
       let used = 0
       for (let index = 0; index < dom.window.localStorage.length; index++) {

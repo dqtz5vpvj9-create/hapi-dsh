@@ -1,0 +1,1407 @@
+{
+  "version": 1,
+  "domain": "hub",
+  "specs": {
+    "hub:nativeContinuity/arm": {
+      "guard": "Owner and confirmed exhausted window",
+      "trigger": "Arm recovery",
+      "postcondition": "Persist one plan bound to source cursor and deadline",
+      "negativeInvariant": "Never switch accounts automatically",
+      "testFile": "tests/native-continuity-host.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owner and confirmed exhausted window on this session",
+        "recoverabilityInvariant": "Never switch accounts automatically. Recheck source state before the next attempt.",
+        "roundTripSequence": {
+          "healthy": "Persist one plan bound to source cursor and deadline.",
+          "transientFault": "Eligibility changes during arm recovery.",
+          "recovered": "Read current status again and re-evaluate owner and confirmed exhausted window before continuing."
+        },
+        "reproTestFile": "tests/native-continuity-host.test.ts"
+      }
+    },
+    "hub:nativeContinuity/cancel": {
+      "guard": "Owner and matching plan",
+      "trigger": "Cancel recovery",
+      "postcondition": "Disarm the named plan",
+      "negativeInvariant": "Do not cancel another session",
+      "testFile": "tests/native-continuity.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owner and matching plan on this session",
+        "recoverabilityInvariant": "Do not cancel another session. Recheck source state before the next attempt.",
+        "roundTripSequence": {
+          "healthy": "Disarm the named plan.",
+          "transientFault": "Eligibility changes during cancel recovery.",
+          "recovered": "Read current status again and re-evaluate owner and matching plan before continuing."
+        },
+        "reproTestFile": "tests/native-continuity.test.ts"
+      }
+    },
+    "hub:nativeContinuity/handoff": {
+      "guard": "Owner and same workspace",
+      "trigger": "Handoff task",
+      "postcondition": "Create native target and link after delivery",
+      "negativeInvariant": "Do not merge histories or change default login",
+      "testFile": "tests/native-continuity-host.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owner and same workspace on this session",
+        "recoverabilityInvariant": "Do not merge histories or change default login. Recheck source state before the next attempt.",
+        "roundTripSequence": {
+          "healthy": "Create native target and link after delivery.",
+          "transientFault": "Eligibility changes during handoff task.",
+          "recovered": "Read current status again and re-evaluate owner and same workspace before continuing."
+        },
+        "reproTestFile": "tests/native-continuity-host.test.ts"
+      }
+    },
+    "hub:nativeContinuity/options": {
+      "guard": "Owner and resolved source",
+      "trigger": "Read options",
+      "postcondition": "Return current capabilities and optional live quota",
+      "negativeInvariant": "No implicit quota CLI read",
+      "testFile": "tests/native-continuity-host.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owner and resolved source on this session",
+        "recoverabilityInvariant": "No implicit quota CLI read. Recheck source state before the next attempt.",
+        "roundTripSequence": {
+          "healthy": "Return current capabilities and optional live quota.",
+          "transientFault": "Eligibility changes during read options.",
+          "recovered": "Read current status again and re-evaluate owner and resolved source before continuing."
+        },
+        "reproTestFile": "tests/native-continuity-host.test.ts"
+      }
+    },
+    "hub:nativeContinuity/returnProgress": {
+      "guard": "Owner and active native link",
+      "trigger": "Return new progress",
+      "postcondition": "Advance the return cursor after delivery",
+      "negativeInvariant": "Do not replay an uncertain delivery",
+      "testFile": "tests/native-continuity-host.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owner and active native link on this session",
+        "recoverabilityInvariant": "Do not replay an uncertain delivery. Recheck source state before the next attempt.",
+        "roundTripSequence": {
+          "healthy": "Advance the return cursor after delivery.",
+          "transientFault": "Eligibility changes during return new progress.",
+          "recovered": "Read current status again and re-evaluate owner and active native link before continuing."
+        },
+        "reproTestFile": "tests/native-continuity-host.test.ts"
+      }
+    },
+    "hub:nativeContinuity/status": {
+      "guard": "Authorized owner",
+      "trigger": "Read status",
+      "postcondition": "Return this native session's plans and links",
+      "negativeInvariant": "No transcript or prompt submission",
+      "testFile": "tests/native-continuity-host.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Authorized owner on this session",
+        "recoverabilityInvariant": "No transcript or prompt submission. Recheck source state before the next attempt.",
+        "roundTripSequence": {
+          "healthy": "Return this native session's plans and links.",
+          "transientFault": "Eligibility changes during read status.",
+          "recovered": "Read current status again and re-evaluate authorized owner before continuing."
+        },
+        "reproTestFile": "tests/native-continuity-host.test.ts"
+      }
+    },
+    "hub:appServices/appNotificationResolve": {
+      "guard": "Authenticated application connection whose derived (accountId, origin) scope received or presented notificationId on deviceId; request passes strict { deviceId, notificationId } without NUL bytes and signal is not aborted.",
+      "trigger": "RPC appServices/appNotificationResolve(request, signal)",
+      "postcondition": "Purges expired notifications, re-authorizes live access to the persisted source target, and returns { target } for reading notifications or { target, requestState: 'pending' | 'settled' } for request notifications without substituting a newer pending request.",
+      "negativeInvariant": "Rejects unauthenticated/unauthorized peers, unknown notificationId, mismatched deviceId or account/origin scope, revoked source access on recheck, and malformed/extra-field/NUL inputs.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Persisted NotificationStore row exists and backing SourceGateway.resolve / foreignRequestState is reachable to re-authorize target.source and inspect requestState.",
+        "roundTripSequence": {
+          "healthy": "appNotificationResolve re-authorizes target.source via SourceGateway.resolve and returns { target, requestState }.",
+          "transientFault": "Backing source adapter transiently fails resolve with TARGET_UNAVAILABLE; resolve rejects cleanly without deleting or mutating the notification row in SQLite.",
+          "recovered": "Backing source adapter recovers online; retrying appNotificationResolve succeeds and returns the exact persisted target and live requestState."
+        },
+        "recoverabilityInvariant": "Transient source unavailability never purges a valid unexpired notification or poisons AppNotificationHost context authorization caches.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:appServices/appNotificationSettings": {
+      "guard": "Authenticated application connection; request matches strict { deviceId } without NUL bytes and caller signal is live.",
+      "trigger": "RPC appServices/appNotificationSettings(request, signal)",
+      "postcondition": "Returns server-derived { scope, deviceId, vapidPublicKey, pushError?, workerPath, streamPath } reflecting host push transport readiness without exposing private VAPID keys or stored subscription secrets.",
+      "negativeInvariant": "Rejects unauthorized peers, aborted signals, unknown fields, and empty/NUL deviceId; never accepts client-forged accountId/origin.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "AppNotificationService.appNotificationSettings synchronously returns immutable Host-configured vapidPublicKey, workerPath, streamPath, and derived scope with zero upstream adapter RPCs, mutable caches, or locks."
+      }
+    },
+    "hub:appServices/appPushSubscribe": {
+      "guard": "Authenticated connection with Push transport configured on Host; request matches strict { deviceId, subscription: { endpoint (https, no creds/hash), keys: { p256dh, auth }, expirationTime? } } and expirationTime (if present) is strictly in the future.",
+      "trigger": "RPC appServices/appPushSubscribe(request, signal)",
+      "postcondition": "Atomically upserts browser Web Push subscription for (scope, deviceId), revoking any superseded registration on the same (origin, endpoint) across accounts, enforcing per-scope subscription cap, and returning { subscribed: true }.",
+      "negativeInvariant": "Rejects unconfigured transport, already-expired subscriptions, over-quota accounts, non-HTTPS/userinfo/hash endpoints, malformed base64url keys, unauthorized peers, and extra properties.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "NotificationStore SQLite database and configured Web Push transport are live and not wedged by an aborted or conflicting upsert.",
+        "roundTripSequence": {
+          "healthy": "appPushSubscribe persists the subscription in NotificationStore and returns { subscribed: true }.",
+          "transientFault": "A transient caller abort or invalid/expired subscription attempt fails before commit without leaving half-written rows or locking SQLite.",
+          "recovered": "Retrying appPushSubscribe with a live signal and valid subscription commits atomically and returns { subscribed: true }."
+        },
+        "recoverabilityInvariant": "Failed or aborted subscription attempts leave NotificationStore SQLite unlocked and free of stale partial endpoint registrations.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:appServices/appPushUnsubscribe": {
+      "guard": "Authenticated connection; request matches strict { deviceId, endpoint } with valid HTTPS push endpoint.",
+      "trigger": "RPC appServices/appPushUnsubscribe(request, signal)",
+      "postcondition": "Removes matching subscription for (scope, deviceId, endpoint), aborts any in-flight push deliveries for that registration, and returns { unsubscribed: true } idempotently even if already absent.",
+      "negativeInvariant": "Rejects non-HTTPS endpoints, missing/NUL deviceId, unauthorized peers, and unknown fields; never revokes unrelated devices or accounts.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "NotificationStore SQLite database and in-flight push delivery abort map are accessible for (scope, deviceId, endpoint).",
+        "roundTripSequence": {
+          "healthy": "appPushUnsubscribe deletes the active registration, aborts in-flight deliveries, and returns { unsubscribed: true }.",
+          "transientFault": "An aborted signal interrupts the call before DB mutation, leaving the subscription untouched and SQLite unlocked.",
+          "recovered": "Retrying appPushUnsubscribe with a live signal removes the registration idempotently and returns { unsubscribed: true }."
+        },
+        "recoverabilityInvariant": "Unsubscribe is idempotent across retries after transient aborts and never leaves orphaned delivery controllers.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:appServices/appReadState": {
+      "guard": "Authenticated connection authorized for the target AppSourceRoute (local-dsh, federated-dsh, or canonical hhpi identity); accepts either named { request: { source } } or flat { source }, never both.",
+      "trigger": "RPC appServices/appReadState(request?, source?, signal)",
+      "postcondition": "Returns the persisted AppReadState for (scope, source) whose coordinate system matches source.kind, or null when no read watermark exists or the native thread was retired/deleted.",
+      "negativeInvariant": "Rejects ambiguous dual-form calls, inconsistent hhpi/dsh routes, and genuine ACL denials (remote-access/denied / SourceAccessDenied must reject rather than downgrade to null); isolates state strictly by (accountId, origin).",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.resolve authorizes the hhpi route and ReadStateService.stateCache / SQLite holds the persisted watermark.",
+        "roundTripSequence": {
+          "healthy": "appReadState authorizes the source via SourceGateway.resolve and returns the persisted AppReadState revision.",
+          "transientFault": "Backing source adapter transiently fails resolve with TARGET_UNAVAILABLE; ReadStateService degrades to null without overwriting stateCache or SQLite.",
+          "recovered": "Backing source adapter recovers online; the next appReadState call re-authorizes and immediately returns the intact persisted AppReadState."
+        },
+        "recoverabilityInvariant": "Transient TARGET_UNAVAILABLE degradation to null must never write null into ReadStateService.stateCache or erase the SQLite watermark.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:appServices/appReadStates": {
+      "guard": "Authenticated connection; request supplies <= 200 valid AppSourceRoute items via named { request: { sources } } or flat { sources }, never both.",
+      "trigger": "RPC appServices/appReadStates(request?, sources?, signal)",
+      "postcondition": "Deduplicates and authorizes routes with bounded concurrency, isolating genuinely retired/missing native threads to null without failing healthy rows, and returns an aligned array of AppReadState | null.",
+      "negativeInvariant": "Rejects >200 sources, ambiguous dual-form arguments, invalid routes, and genuine ACL denials (remote-access/denied / SourceAccessDenied fails the batch instead of masking unauthorized rows as null).",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Batch authorization (authorizeSources / per-item fallback) against SourceGateway.resolve and ReadStateService.stateCache / SQLite.",
+        "roundTripSequence": {
+          "healthy": "appReadStates returns persisted AppReadState entries aligned for all healthy sources in the batch.",
+          "transientFault": "One source in the batch transiently throws TARGET_UNAVAILABLE; batch falls back to per-item isolation returning null only for the degraded source while keeping healthy entries intact.",
+          "recovered": "Degraded source recovers online; subsequent appReadStates batch returns persisted AppReadState for every source with zero stale null poisoning."
+        },
+        "recoverabilityInvariant": "Per-item isolation during transient source outages never poisons stateCache for the affected key or fails unrelated healthy rows.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:appServices/appReadStateWrite": {
+      "guard": "Authenticated connection authorized for source; request matches strict { deviceId, source, expectedRevision >= 0, operationId, intent (seen|unread) } with matching source/position coordinate systems and live signal.",
+      "trigger": "RPC appServices/appReadStateWrite(request, signal)",
+      "postcondition": "Executes serialized SQLite CAS: applies monotone seen/unread transition bumping revision when expectedRevision matches, replays idempotently when (operationId, intent) matches, or returns { applied: false, state: current } on revision conflict.",
+      "negativeInvariant": "Rejects genuine ACL denials (remote-access/denied / SourceAccessDenied MUST reject and never leak persisted AppReadState), rejects reused operationId with a different intent, rejects coordinate mismatches or aborted signals before commit, and never overwrites newer state on stale expectedRevision.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.resolve authorizes the target source and ReadStateService executes BEGIN IMMEDIATE SQLite CAS + stateCache update.",
+        "roundTripSequence": {
+          "healthy": "appReadStateWrite commits seen/unread transition in SQLite, bumps revision, and updates stateCache.",
+          "transientFault": "Source transiently fails resolve with TARGET_UNAVAILABLE (or transaction rolls back on fault); write returns { applied: false } or throws after rolling back and evicting stateCache without consuming operationId.",
+          "recovered": "Source recovers online; retrying appReadStateWrite with the same operationId and expectedRevision commits atomically and bumps revision."
+        },
+        "recoverabilityInvariant": "Transient authorization or SQLite rollback never leaves an open transaction, poisoned stateCache entry, or falsely recorded operationId.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:appServices/appShareCreate": {
+      "guard": "Authenticated connection authorized for target.source; request matches strict { deviceId, target (session|reading) } with matching source/position coordinate systems.",
+      "trigger": "RPC appServices/appShareCreate(request, signal)",
+      "postcondition": "Purges expired share rows, persists an account-scoped share record in SQLite, and returns { id, scope, target, visibility: 'account', createdAt }.",
+      "negativeInvariant": "Rejects request-kind targets, unauthorized sources, mismatched coordinate systems, unknown fields, and unauthorized peers; never mints public/unscoped bearer shares.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "context.authorizeSource (SourceGateway.resolve) succeeds before ShareService writes into app_shares SQLite table.",
+        "roundTripSequence": {
+          "healthy": "appShareCreate authorizes target.source, inserts an account-scoped share row, and returns the AppShareRecord.",
+          "transientFault": "Backing source adapter transiently fails resolve with TARGET_UNAVAILABLE; appShareCreate rejects without inserting an orphaned share row.",
+          "recovered": "Backing source adapter recovers online; retrying appShareCreate succeeds and persists a resolvable share record."
+        },
+        "recoverabilityInvariant": "Transient source outages during share creation never insert unverified rows or wedge ShareService SQLite connections.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:appServices/appShareResolve": {
+      "guard": "Authenticated connection; request matches strict { shareId } without NUL bytes.",
+      "trigger": "RPC appServices/appShareResolve({ shareId }, signal)",
+      "postcondition": "Looks up the share strictly within the caller's derived (accountId, origin) scope, verifies TTL has not elapsed, re-authorizes target.source, and returns the exact AppShareRecord.",
+      "negativeInvariant": "Rejects missing shareId, expired shares, cross-account or cross-origin callers, revoked source permissions on recheck, and empty/NUL/extra-field inputs.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "ShareService SQLite row is unexpired and authorizeAppRecord succeeds via SourceGateway.resolve.",
+        "roundTripSequence": {
+          "healthy": "appShareResolve loads the persisted share row, re-authorizes target.source, and returns the AppShareRecord.",
+          "transientFault": "Backing source adapter transiently throws TARGET_UNAVAILABLE; appShareResolve rejects cleanly while preserving the share row in SQLite.",
+          "recovered": "Backing source adapter recovers online; retrying appShareResolve with the same shareId succeeds and returns the exact record."
+        },
+        "recoverabilityInvariant": "Transient re-authorization failure never deletes, expires, or negatively caches a valid shareId.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hapi/catalog": {
+      "guard": "Authenticated owner/granted connection on the DSH carrier; takes zero parameters.",
+      "trigger": "RPC hapi/catalog()",
+      "postcondition": "Returns deterministic profile-derived hubId, connected: true, empty legacy machines/sessions arrays, and current FederationHub host inventory with hostsComplete flag.",
+      "negativeInvariant": "Rejects unauthorized principals with remote-access/denied and never populates retired legacy HAPI machines/sessions arrays.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "FederationHub.listMachines() reflects live federated host reachability (online flag) and hostsComplete state.",
+        "roundTripSequence": {
+          "healthy": "hapi/catalog returns federated host entries with online: true and hostsComplete reflecting live inventory.",
+          "transientFault": "A federated host transiently drops offline; hapi/catalog reports that host as online: false while keeping other hosts visible.",
+          "recovered": "The federated host reconnects; the next hapi/catalog call immediately reports online: true with no stale offline cache."
+        },
+        "recoverabilityInvariant": "FederationHub online transitions are never permanently latched to offline after a transient host disconnect.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hapi/recordTraces": {
+      "guard": "Authenticated owner/granted connection; request matches strict causalTraceBatchSchema (1..64 valid spans, bounded RPCs/screenshots).",
+      "trigger": "RPC hapi/recordTraces(request)",
+      "postcondition": "Serializes durable append to causal-traces.jsonl, mirrors anomalous spans to anomalies.jsonl (with rollback on mirror failure), decodes optional screenshots into attachments/ under sanitized filenames, and returns { recorded, anomalies }.",
+      "negativeInvariant": "Rejects unauthorized peers, empty or >64-span batches, and unknown fields; sanitizes path-traversal characters in traceId so attachment writes can never escape traces/attachments/.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "CausalTraceLedger.queue serialization chain and append-only ledger files (causal-traces.jsonl / anomalies.jsonl) on disk.",
+        "roundTripSequence": {
+          "healthy": "hapi/recordTraces appends spans to causal-traces.jsonl and mirrors anomalies to anomalies.jsonl.",
+          "transientFault": "A transient mirror write error (e.g. unwritable anomalies.jsonl) triggers main-ledger truncation rollback and rejects without poisoning CausalTraceLedger.queue.",
+          "recovered": "After disk writability is restored, subsequent hapi/recordTraces batches execute through the unblocked queue and append cleanly without duplicate spans."
+        },
+        "recoverabilityInvariant": "A failed ledger write always rolls back partial appends and clears CausalTraceLedger.queue rejection so subsequent writes never deadlock.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hapi/uploadFailure": {
+      "guard": "Authenticated owner/granted connection; request matches strict uploadFailureSchema (enumerated stage/source/name/code, bounded build token, optional HTTP status).",
+      "trigger": "RPC hapi/uploadFailure(request)",
+      "postcondition": "Writes sanitized diagnostic JSON to Host stderr within per-minute rate limit budget and returns null.",
+      "negativeInvariant": "Rejects unauthorized peers and any arbitrary text/PII/extra fields outside the closed enum schema.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "WorkspaceShell.uploadFailure is a synchronous fire-and-forget stderr logger guarded by a sliding rate limiter returning null; it holds no upstream connections, persistent caches, or locks."
+      }
+    },
+    "hub:hapi/workspaceGet": {
+      "guard": "Authenticated owner/granted connection; takes zero parameters.",
+      "trigger": "RPC hapi/workspaceGet()",
+      "postcondition": "Drains queued workspace writes and returns { revision: 0, state: null } when absent or the validated { revision, state } persisted on disk.",
+      "negativeInvariant": "Rejects unauthorized peers and fails cleanly (without silently resetting state) when the persisted workspace file is corrupted JSON or exceeds 1 MiB.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "WorkspaceRepository.queue promise chain is drained and persisted workspace.json on disk is readable valid JSON.",
+        "roundTripSequence": {
+          "healthy": "hapi/workspaceGet reads and returns the committed { revision, state } from workspace.json.",
+          "transientFault": "workspace.json is transiently corrupted or a preceding workspacePut fails; workspaceGet fails cleanly (or drains past the swallowed queue rejection) without resetting state to revision 0.",
+          "recovered": "Once valid workspace.json is restored on disk, hapi/workspaceGet immediately reads and returns the valid { revision, state }."
+        },
+        "recoverabilityInvariant": "A rejected write in WorkspaceRepository.queue or transient disk read error never poisons subsequent workspaceGet calls.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hapi/workspacePut": {
+      "guard": "Authenticated owner/granted connection; request matches strict { expectedRevision >= 0, state (valid WorkspaceState), operationId (1..512 chars) } within 1 MiB serialized budget.",
+      "trigger": "RPC hapi/workspacePut(request)",
+      "postcondition": "Under PID-aware file lock and serialized queue, replays idempotently when current.operationId matches, atomically commits revision+1 via temp-file fsync+rename when expectedRevision matches, or returns { status: 'conflict', revision, state } without losing concurrent writes.",
+      "negativeInvariant": "Rejects unauthorized peers, negative revisions, invalid workspace geometry, overlong operationId (>512), oversized >1 MiB states, and never silently overwrites a newer revision during concurrent races.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "WorkspaceRepository.queue serialization chain, PID-aware withFileLock on workspace.json, and atomic temp-file fsync+rename.",
+        "roundTripSequence": {
+          "healthy": "hapi/workspacePut acquires the file lock, writes temp file, renames atomically, and returns { status: 'applied', revision: N+1 }.",
+          "transientFault": "A transient validation/disk error rejects inside write(); finally removes temp file, releases withFileLock, and WorkspaceRepository.queue catches rejection so queue does not wedge.",
+          "recovered": "Retrying hapi/workspacePut with valid state and expectedRevision succeeds atomically and advances revision cleanly."
+        },
+        "recoverabilityInvariant": "Transient write failures never strand a lockfile, temp file, or permanently rejected promise in WorkspaceRepository.queue.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/catalog": {
+      "guard": "Authenticated HHPI v1 caller with catalog access; takes zero parameters and optional AbortSignal.",
+      "trigger": "RPC hhpi/catalog(signal)",
+      "postcondition": "Admits source observations without letting a failing/offline source hide healthy sources, filters sessions and source creation rights per caller grants, derives principal-specific storageScope, and returns { protocol: 1, legacyHapi: false, revision, storageScope?, sessions, sources }.",
+      "negativeInvariant": "Rejects unauthorized callers and disposed gateways; never leaks ungranted sessions/sources, never lets an offline source mutate cached native execution status, and releases only the cancelled caller on AbortSignal.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.refreshCatalog adapter.list(signal) reachability, registry state.online / state.nextRefresh cooldown, and adapter.canCreate().",
+        "roundTripSequence": {
+          "healthy": "hhpi/catalog observes all adapters online and returns sources with online: true and live sessions.",
+          "transientFault": "An adapter transiently throws TARGET_UNAVAILABLE during list(); catalog marks that source online: false with sourceOffline sessions and lastErrorCode while keeping healthy sources online.",
+          "recovered": "The adapter recovers (and any successful resolve/read/operate or cooldown expiry clears nextRefresh); the next hhpi/catalog refreshes online: true, clears lastErrorCode, and restores live session connection state."
+        },
+        "recoverabilityInvariant": "Transient adapter offline state and refreshMs failure cooldown never permanently stick a recovered source as online: false or retain stale offline sessions.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/catalogDelta": {
+      "guard": "Authenticated HHPI v1 caller; request matches strict { sinceRevision?: seq, limit?: 1..5000 }.",
+      "trigger": "RPC hhpi/catalogDelta(request, signal)",
+      "postcondition": "Returns an empty no-op delta when sinceRevision equals current revision, an incremental ring-buffer delta (reset: false) when contiguous, or a reset snapshot (with partial: true when truncated by limit), strictly filtered by caller session/source grants.",
+      "negativeInvariant": "Rejects unauthorized callers, negative sinceRevision, limit < 1 or > 5000, and unknown fields; emits revoked session IDs in removedIds rather than leaking them in upserted.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.ensureCatalogSnapshot() snapshotCache, deltaRing revisions, and live adapter online status in SourceRegistry.",
+        "roundTripSequence": {
+          "healthy": "hhpi/catalogDelta returns current revision with online sources and upserted sessions.",
+          "transientFault": "An adapter transiently fails list(); catalogDelta advances revision emitting sourceOffline sessions in upserted and sources[i].online === false.",
+          "recovered": "Adapter recovers online; subsequent catalogDelta(sinceRevision) advances revision again, upserts online sessions, and reports sources[i].online === true without requiring manual reset."
+        },
+        "recoverabilityInvariant": "Incremental catalogDelta tracking never stalls on an offline revision or suppresses online recovery updates in deltaRing.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/changes": {
+      "guard": "Authenticated HHPI v1 caller holding exact session grant; request matches strict { sessionId, epoch, version >= 0 } without NUL bytes.",
+      "trigger": "Stream RPC hhpi/changes(request, signal)",
+      "postcondition": "Streams live SourceChanges frames from the owning adapter, verifying session scope identity, liveness, signal state, and active session authorization before yielding each frame.",
+      "negativeInvariant": "Rejects unauthorized callers, malformed/unowned sessionId, spoofed foreign session frames, and aborts/denies before publishing any frame after mid-stream permission revocation or AbortSignal cancellation.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.changes(request, signal) stream subscription and active session authorization.",
+        "roundTripSequence": {
+          "healthy": "hhpi/changes yields live SourceChanges frames for the authorized session.",
+          "transientFault": "Upstream adapter stream transiently terminates with TARGET_UNAVAILABLE or socket disconnect; tracedStream exits cleanly without corrupting SourceGateway state.",
+          "recovered": "After adapter recovery, re-opening hhpi/changes from the last accepted (epoch, version) immediately resumes streaming live frames."
+        },
+        "recoverabilityInvariant": "A dropped hhpi/changes stream never leaks subscriptions or blocks subsequent stream re-attachment after adapter recovery.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/create": {
+      "guard": "Authenticated HHPI v1 caller holding explicit hhpiSource grant for sourceId; request matches strict { sourceId, operationId (1..256), cwd? }.",
+      "trigger": "RPC hhpi/create(request)",
+      "postcondition": "Dispatches native session creation to the owning adapter, invalidates catalog refresh cooldown, rechecks authorization and canonical session scope on receipt, and returns SourceCreationReceipt.",
+      "negativeInvariant": "Rejects session-only grants lacking hhpiSource authorization, unsupported/offline sources (hhpi/source), mismatched receipt operationId/sourceId (OUTCOME_UNKNOWN), foreign-scoped session payloads (INVALID_REQUEST), and mid-IO revocation.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.create(request) reachability and SourceRegistry nextRefresh invalidation.",
+        "roundTripSequence": {
+          "healthy": "hhpi/create dispatches creation to the adapter, resets state.nextRefresh = 0, and returns SourceCreationReceipt.",
+          "transientFault": "Adapter transiently fails create with TARGET_UNAVAILABLE; hhpi/create throws RemoteError('hhpi/source') without registering a ghost session.",
+          "recovered": "Adapter recovers online; retrying hhpi/create with the same operationId succeeds, resets catalog refresh cooldown, and returns the created session receipt."
+        },
+        "recoverabilityInvariant": "Transient adapter creation failure never poisons CreationLedger or leaves catalog stuck behind refreshMs cooldown once retry succeeds.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/nativeCall": {
+      "guard": "Authenticated HHPI v1 caller holding hhpiSource grant for sourceId; request matches strict { sourceId, method, params: record|null, operationId? }.",
+      "trigger": "RPC hhpi/nativeCall(request, signal)",
+      "postcondition": "Invokes adapter nativeAccess.call(request, false, signal) on both Codex and ACP engines, produces the real engine-side state transition (e.g. thread/name/set, thread/queue/add, thread/goal/set, thread/search), resets catalog refresh timer for thread-mutating methods, rechecks authorization before returning, and yields strict CodexCallResult.",
+      "negativeInvariant": "Rejects session-only grants without hhpiSource permission, sources without nativeAccess (UNSUPPORTED), non-record/non-null params, unknown fields, and mid-call permission revocation; never claims accepted without real backing engine execution.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "crossLayerTestFile": "tests/acp-cross-layer-contract.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.nativeAccess.call(request, false, signal) reachability and SourceRegistry nextRefresh reset on thread mutations.",
+        "roundTripSequence": {
+          "healthy": "hhpi/nativeCall executes the native method and returns accepted CodexCallResult.",
+          "transientFault": "Upstream native bridge transiently throws TARGET_UNAVAILABLE; hhpi/nativeCall rejects with RemoteError('hhpi/source') without recording a poisoned receipt.",
+          "recovered": "Upstream native bridge recovers; retrying hhpi/nativeCall succeeds cleanly and invalidates catalog cooldown for mutating methods."
+        },
+        "recoverabilityInvariant": "Transient nativeCall failures never wedge ReceiptLedger or block subsequent native calls after recovery.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/nativeCapabilities": {
+      "guard": "Authenticated HHPI v1 caller holding hhpiSource grant for sourceId; request matches strict { sourceId } without NUL bytes.",
+      "trigger": "RPC hhpi/nativeCapabilities({ sourceId }, signal)",
+      "postcondition": "Returns source-reported protocolVersion, runtime, syncTier, capability traits, method read/write map, and unavailable reasons after pre- and post-IO authorization checks.",
+      "negativeInvariant": "Rejects ungranted callers, sources lacking nativeAccess (hhpi/source UNSUPPORTED), empty/NUL sourceId, and extra properties.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.nativeAccess.capabilities(signal) probe against live native runtime.",
+        "roundTripSequence": {
+          "healthy": "hhpi/nativeCapabilities returns protocolVersion, syncTier, traits, and method table.",
+          "transientFault": "Adapter transiently fails capabilities probe with TARGET_UNAVAILABLE; SourceGateway rejects without caching an unavailable/empty capability map.",
+          "recovered": "Adapter recovers online; retrying hhpi/nativeCapabilities immediately returns the full live capability descriptor."
+        },
+        "recoverabilityInvariant": "Transient capability probe failures are never negatively cached in SourceGateway or adapter nativeAccess.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/nativeEvents": {
+      "guard": "Authenticated HHPI v1 caller holding hhpiSource grant for sourceId; request matches strict { sourceId, generation?: seq, after?: seq } and signal is live.",
+      "trigger": "RPC hhpi/nativeEvents(request, signal)",
+      "postcondition": "Polls native event cursor returning { generation, cursor, reset, events, pending } after checking AbortSignal and re-authorizing source access.",
+      "negativeInvariant": "Rejects ungranted callers, pre-aborted signals, negative generation/after cursors, unsupported sources, and extra properties.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.nativeAccess.readEvents(request) journal and generation cursor.",
+        "roundTripSequence": {
+          "healthy": "hhpi/nativeEvents returns { generation, cursor, reset, events, pending } from the live journal.",
+          "transientFault": "Adapter transiently fails readEvents (or caller signal aborts); RPC rejects cleanly without advancing or corrupting cursor state.",
+          "recovered": "After recovery, polling hhpi/nativeEvents from the prior cursor returns events cleanly (or reset: true if generation rolled)."
+        },
+        "recoverabilityInvariant": "Transient nativeEvents polling faults never advance lost cursors or wedge subsequent event reads.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/nativeReceipt": {
+      "guard": "Authenticated HHPI v1 caller holding hhpiSource grant for sourceId; request matches strict nativeCall schema.",
+      "trigger": "RPC hhpi/nativeReceipt(request, signal)",
+      "postcondition": "Reconciles a prior native call read-only via nativeAccess.call(request, true, signal) without re-dispatching side effects, returning strict CodexCallResult.",
+      "negativeInvariant": "Rejects ungranted callers, unsupported sources, aborted signals, malformed nativeCall payloads, and mid-IO revocation.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.nativeAccess.call(request, true, signal) read-only receipt ledger lookup.",
+        "roundTripSequence": {
+          "healthy": "hhpi/nativeReceipt reconciles an existing operationId read-only and returns its recorded CodexCallResult.",
+          "transientFault": "Adapter transiently fails receipt lookup with TARGET_UNAVAILABLE; RPC rejects cleanly without mutating or re-dispatching the underlying operation.",
+          "recovered": "Adapter recovers online; retrying hhpi/nativeReceipt returns the authoritative persisted CodexCallResult with zero duplicate execution."
+        },
+        "recoverabilityInvariant": "Transient nativeReceipt failures never erase stored receipts or cause read-only reconciliation to dispatch side effects.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/nativeReply": {
+      "guard": "Authenticated HHPI v1 caller holding hhpiSource grant for sourceId; request matches strict { sourceId, operationId, requestId, result }.",
+      "trigger": "RPC hhpi/nativeReply(request)",
+      "postcondition": "Delivers reply payload to an interactive pending request on the native source and returns strict CodexCallResult after post-IO authorization recheck.",
+      "negativeInvariant": "Rejects ungranted callers, empty/NUL sourceId or requestId, empty operationId, unsupported sources, and extra properties.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.nativeAccess.reply(request) bridge to the active pending native request.",
+        "roundTripSequence": {
+          "healthy": "hhpi/nativeReply delivers the reply payload and returns accepted CodexCallResult.",
+          "transientFault": "Adapter transiently fails reply delivery with TARGET_UNAVAILABLE; SourceGateway propagates RemoteError('hhpi/source') without swallowing the pending request.",
+          "recovered": "Adapter recovers online; retrying hhpi/nativeReply with the same operationId delivers the reply cleanly."
+        },
+        "recoverabilityInvariant": "Transient nativeReply transport failures never drop pending interactive requests or poison SourceGateway nativeAccess.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/operate": {
+      "guard": "Authenticated HHPI v1 caller holding exact session grant; request matches strict operationSchema ({ sessionId, operationId, kind: send|steer|cancel|approve, files?, images?, text?, turnId?, requestId?, decision? }) within image count and base64 frame budget.",
+      "trigger": "RPC hhpi/operate(request)",
+      "postcondition": "Dispatches the idempotent operation to the owning adapter, rechecks gateway liveness, caller grant, and receipt (sessionId, operationId) match, returning strict SourceReceipt.",
+      "negativeInvariant": "Rejects unauthorized callers without invoking adapter, rejects unknown kind/non-UUID files/oversized image payloads, converts spoofed foreign receipts to hhpi/source OUTCOME_UNKNOWN (indeterminate), and withholds receipts after mid-IO revocation.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.operate(request) execution bridge, OperationLedger idempotency, and SourceGateway.markAdapterReachable catalog cooldown heal.",
+        "roundTripSequence": {
+          "healthy": "hhpi/operate executes send/steer/cancel/approve and returns verified SourceReceipt.",
+          "transientFault": "Adapter transiently throws TARGET_UNAVAILABLE (or catalog marked source offline); hhpi/operate rejects cleanly with RemoteError('hhpi/source') without poisoning OperationLedger.",
+          "recovered": "Adapter recovers online; retrying hhpi/operate with the same operationId succeeds, returns SourceReceipt, and resets any stale offline catalog cooldown so hhpi/catalog immediately heals."
+        },
+        "recoverabilityInvariant": "Transient operate failures never poison OperationLedger or leave an offline catalog cooldown blocking recovery once operate succeeds.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/read": {
+      "guard": "Authenticated HHPI v1 caller holding exact session grant; request matches strict readSchema ({ sessionId, before?, after?, around?, limit?: 1..500, epoch? }) with at most one navigation cursor.",
+      "trigger": "RPC hhpi/read(request, signal)",
+      "postcondition": "Reads the requested transcript window from the owning adapter, validates canonical session scope and post-IO authorization, and returns strict SourcePage.",
+      "negativeInvariant": "Rejects simultaneous before+after/around cursors, limit < 1 or > 500, malformed/unowned sessionId, spoofed foreign page sessions (INVALID_REQUEST), and withholds late responses when access is revoked mid-IO.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.read(request, signal) transcript index and SourceGateway.markAdapterReachable recovery heal.",
+        "roundTripSequence": {
+          "healthy": "hhpi/read returns verified SourcePage entries and session metadata.",
+          "transientFault": "Adapter transiently throws TARGET_UNAVAILABLE or HISTORY_UNAVAILABLE; hhpi/read rejects with RemoteError('hhpi/source') without caching an empty page.",
+          "recovered": "Adapter recovers online; the next hhpi/read call returns the full authoritative SourcePage and clears any stale offline catalog cooldown."
+        },
+        "recoverabilityInvariant": "Transient read errors never poison SourceEventIndex or leave SourceGateway stuck in offline refreshMs cooldown after read succeeds.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/receipt": {
+      "guard": "Authenticated HHPI v1 caller holding read-only hhpi/receipt session grant; request matches strict operationSchema.",
+      "trigger": "RPC hhpi/receipt(request, signal)",
+      "postcondition": "Reconciles an existing operation receipt without triggering execution side effects, returning the verified SourceReceipt or null when not recorded.",
+      "negativeInvariant": "Rejects unauthorized callers, never confers operate/write rights, converts mismatched foreign receipts to OUTCOME_UNKNOWN, and denies lookups after revocation.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.receipt(request, signal) read-only ledger reconciliation.",
+        "roundTripSequence": {
+          "healthy": "hhpi/receipt returns the persisted SourceReceipt for a recorded operationId (or null if absent).",
+          "transientFault": "Adapter transiently fails receipt lookup with TARGET_UNAVAILABLE; RPC rejects cleanly without mutating OperationLedger.",
+          "recovered": "Adapter recovers online; retrying hhpi/receipt immediately reconciles and returns the persisted SourceReceipt."
+        },
+        "recoverabilityInvariant": "Transient receipt lookup faults never lose committed receipts or trigger duplicate side effects.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/resolve": {
+      "guard": "Authenticated HHPI v1 caller holding exact session grant; request matches strict { sessionId } without NUL bytes.",
+      "trigger": "RPC hhpi/resolve({ sessionId }, signal)",
+      "postcondition": "Resolves live SourceSession metadata directly from the owning adapter, verifying canonical identity and post-IO authorization.",
+      "negativeInvariant": "Rejects unauthorized callers before probing adapter, rejects malformed sessionId (INVALID_REQUEST), unknown/unowned machine or source (TARGET_UNAVAILABLE), spoofed foreign identity, and mid-IO revocation.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.resolve / list, DirectAcpAdapter.catalogById vs canCreate() consistency, and SourceGateway.markAdapterReachable cooldown reset.",
+        "roundTripSequence": {
+          "healthy": "hhpi/resolve returns live SourceSession metadata with writable capabilities.",
+          "transientFault": "Adapter transiently throws TARGET_UNAVAILABLE (or canCreate flips false during outage); hhpi/resolve rejects or reports degraded capabilities without permanently poisoning catalogById.",
+          "recovered": "Adapter recovers online; hhpi/resolve immediately returns live SourceSession with restored capabilities and resets offline catalog nextRefresh cooldown so hhpi/catalog self-heals."
+        },
+        "recoverabilityInvariant": "Transient resolve outages never leave stale catalogById capabilities or trap SourceGateway catalog in offline cooldown after resolve succeeds.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/resource": {
+      "guard": "Authenticated HHPI v1 caller holding exact session grant; request matches strict { sessionId, path (1..8192) }.",
+      "trigger": "RPC hhpi/resource({ sessionId, path }, signal)",
+      "postcondition": "Reads source-owned resource bytes from the owning adapter and returns { encoding: 'base64', content, mimeType, attachment? } after post-IO authorization recheck.",
+      "negativeInvariant": "Rejects unauthorized callers, missing resources or offline/unsupported sources (hhpi/source without falling back to central Host filesystem), mid-IO revocation, and empty/NUL inputs.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.readResource(request, signal) remote/local image or attachment reader.",
+        "roundTripSequence": {
+          "healthy": "hhpi/resource returns base64-encoded resource bytes and mimeType from the owning adapter.",
+          "transientFault": "Adapter transiently throws TARGET_UNAVAILABLE during readResource; hhpi/resource rejects cleanly without falling back to Host FS or caching a negative hit.",
+          "recovered": "Adapter recovers online; retrying hhpi/resource immediately returns the exact base64 resource payload."
+        },
+        "recoverabilityInvariant": "Transient readResource errors are never negatively cached and never fall back to unauthorized central Host filesystem paths.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:hhpi/upload": {
+      "guard": "Authenticated HHPI v1 caller holding exact session grant; request matches strict { sessionId, operationId (UUID), name (<=512), data (<=8MB) }.",
+      "trigger": "RPC hhpi/upload(request, signal)",
+      "postcondition": "Stores uploaded attachment via the owning adapter and returns { receiptId (UUID), file: { attachmentId (UUID), name, bytes } } after post-IO authorization recheck.",
+      "negativeInvariant": "Rejects unauthorized callers, non-UUID operationId, NUL sessionId, oversized >8MB payload, unsupported sources, and mid-IO revocation.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.upload(request, signal) attachment storage and UUID operationId idempotency.",
+        "roundTripSequence": {
+          "healthy": "hhpi/upload persists the attachment on the owning adapter and returns { receiptId, file }.",
+          "transientFault": "Adapter transiently fails upload with TARGET_UNAVAILABLE; hhpi/upload rejects cleanly without creating a corrupt receipt.",
+          "recovered": "Adapter recovers online; retrying hhpi/upload with the same UUID operationId succeeds and returns a valid upload receipt."
+        },
+        "recoverabilityInvariant": "Transient adapter upload errors never corrupt attachment storage or block idempotent retry on recovery.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceAliases/resolve": {
+      "guard": "Authenticated application connection; request matches strict { reference: legacySourceReferenceSchema } without NUL bytes and signal is live.",
+      "trigger": "RPC sourceAliases/resolve(request, signal)",
+      "postcondition": "Reads private offline alias JSON without contacting any retired Hub: returns 'unmapped' if absent/unknown, 'scope-invalid' on account/origin mismatch, 'ambiguous' when multiple distinct targets match, 'unavailable' (with empty recovery when unauthorized) if source access/location fails, or 'resolved' with via='alias' after dual pre/post-location authorization.",
+      "negativeInvariant": "Rejects unauthenticated direct calls and unauthorized peers, rejects aborted signals and corrupted alias JSON, never leaks recovery references for unauthorized sources, and never falls back to online Hub discovery.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Fresh readFile of source-aliases.json plus live context.authorizeSource / locate(source) against SourceGateway.",
+        "roundTripSequence": {
+          "healthy": "sourceAliases/resolve reads alias JSON, authorizes and locates the target source, and returns status: 'resolved'.",
+          "transientFault": "Target source is transiently offline (locate/authorize fails with TARGET_UNAVAILABLE); resolve returns status: 'unavailable' without caching failure.",
+          "recovered": "Target source recovers online; the next sourceAliases/resolve re-reads disk and locates the target returning status: 'resolved'."
+        },
+        "recoverabilityInvariant": "SourceAliasService holds no negative resolution cache, so transient source unavailability heals immediately on the next call.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceNavigation/locatePosition": {
+      "guard": "Authenticated carrier holding exact session grant; request matches strict { sessionId, position: { turnId, itemId? } }.",
+      "trigger": "RPC sourceNavigation/locatePosition(request, signal)",
+      "postcondition": "Resolves native turn/item coordinates via the owning adapter into exact reading coordinates { epoch, seq }, rechecking authorization and signal after IO.",
+      "negativeInvariant": "Rejects unauthorized callers (remote-access/denied), preserves adapter SourceError codes (e.g. STALE_VERSION / UNSUPPORTED) as RemoteError('hhpi/source'), and rejects empty sessionId/turnId or extra fields.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.locatePosition(sessionId, position, signal) transcript index lookup.",
+        "roundTripSequence": {
+          "healthy": "sourceNavigation/locatePosition returns exact { epoch, seq } coordinates for turnId/itemId.",
+          "transientFault": "Adapter transiently throws STALE_VERSION or TARGET_UNAVAILABLE; SourceNavigationService maps it to RemoteError('hhpi/source') without caching the error.",
+          "recovered": "Adapter index catches up and recovers; retrying locatePosition returns the exact { epoch, seq } coordinates."
+        },
+        "recoverabilityInvariant": "Transient STALE_VERSION or TARGET_UNAVAILABLE errors never poison coordinate resolution on subsequent retries.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceNavigation/resumeContext": {
+      "guard": "Authenticated carrier holding BOTH exact session grant AND hhpiSource grant; request matches strict { sessionId } with no ASCII control characters (0x00-0x1f, 0x7f).",
+      "trigger": "RPC sourceNavigation/resumeContext({ sessionId }, signal)",
+      "postcondition": "Returns verified CLI resume metadata { sessionId, machineId, sourceId, engine, nativeId, cwd, codexHome?, platformOs, platformFamily } matching canonical sessionId after pre- and post-IO dual-grant checks.",
+      "negativeInvariant": "Rejects session-only grants lacking hhpiSource permission (never reveals source store metadata), rejects spoofed foreign sessionId returned by adapter, rejects control chars or malformed non-hhpi sessionId, and rejects aborted signals or mid-IO revocation.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.resumeContext(sessionId, signal) live session resolution and dual session+source authorization.",
+        "roundTripSequence": {
+          "healthy": "sourceNavigation/resumeContext returns verified CLI resume metadata matching canonical sessionId.",
+          "transientFault": "Adapter transiently fails resumeContext with TARGET_UNAVAILABLE; SourceNavigationService throws RemoteError('hhpi/source') without caching failure.",
+          "recovered": "Adapter recovers online; retrying resumeContext immediately returns verified CLI resume metadata."
+        },
+        "recoverabilityInvariant": "Transient adapter outages during resumeContext never negatively cache missing metadata or bypass post-IO dual-grant checks.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceTerminal/attach": {
+      "guard": "Authenticated sourceTerminal caller holding session terminal grant; sessionId and terminalId exist on the source workspace with bidirectional uplink stream.",
+      "trigger": "Stream RPC sourceTerminal/attach(sessionId, id, signal) with TerminalInput uplink",
+      "postcondition": "Streams initial terminal snapshot followed by live output and write acknowledgements, validating authorization before opening and across both downlink frames and uplink input chunks while watching remoteAccess revocations.",
+      "negativeInvariant": "Rejects ungranted callers, missing terminalId, unconfigured terminal providers, and terminates cleanly on AbortSignal or mid-stream permission revocation without killing the underlying terminal.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution, SourceTerminalOwners PTY controller, and bidirectional stream lifetime.",
+        "roundTripSequence": {
+          "healthy": "sourceTerminal/attach streams initial snapshot, accepts uplink write input, and emits live output + ack frames.",
+          "transientFault": "Caller signal aborts or backing source temporarily fails workspace resolution; attach stream detaches cleanly without killing the running PTY or poisoning SourceTerminalOwners.",
+          "recovered": "After reconnect/recovery, re-attaching to the same terminalId receives a fresh snapshot and resumes interactive I/O."
+        },
+        "recoverabilityInvariant": "Transient attach disconnects or workspace resolution failures never kill healthy PTYs or leave dead streams wedged in SourceTerminalOwners.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceTerminal/close": {
+      "guard": "Authenticated sourceTerminal caller holding session terminal grant; sessionId and terminalId pass strict codecs.",
+      "trigger": "RPC sourceTerminal/close(sessionId, id)",
+      "postcondition": "Closes and removes the authorized source-owned terminal from the workspace terminal registry.",
+      "negativeInvariant": "Rejects ungranted callers, unknown terminalId, and malformed sessionId/id arguments.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace -> SourceGateway.resolve and SourceTerminalOwners controller lookup.",
+        "roundTripSequence": {
+          "healthy": "sourceTerminal/close terminates the PTY and removes it from sourceTerminal/list.",
+          "transientFault": "Backing source adapter transiently fails workspace resolution with TARGET_UNAVAILABLE; close throws terminal/unavailable without corrupting owner registry.",
+          "recovered": "Adapter recovers online; retrying sourceTerminal/close cleanly terminates and removes the terminal."
+        },
+        "recoverabilityInvariant": "Transient resolution failures during terminal close never poison SourceTerminalOwners or orphan the PTY beyond retry.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceTerminal/create": {
+      "guard": "Authenticated sourceTerminal caller holding session terminal grant; sessionId and TerminalCreateRequest pass strict codecs.",
+      "trigger": "RPC sourceTerminal/create(sessionId, request, signal)",
+      "postcondition": "Creates a source-owned terminal anchored at the workspace root directory and returns its running WebTerminalInfo descriptor.",
+      "negativeInvariant": "Rejects ungranted callers, duplicate terminalId, unconfigured terminal providers, invalid geometry/shell inputs, and aborted signals.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution, SourceTerminalOwners fiber mount cache (evicted on failure), and PTY subprocess spawn.",
+        "roundTripSequence": {
+          "healthy": "sourceTerminal/create resolves workspace, mounts terminal owner, spawns PTY, and returns running WebTerminalInfo.",
+          "transientFault": "Backing source transiently fails workspace resolution (or fiber mount rejects); SourceTerminalOwners evicts the failed entry and rejects cleanly.",
+          "recovered": "Backing source recovers online; retrying sourceTerminal/create spawns the PTY cleanly without duplicate-id or dead-fiber poison."
+        },
+        "recoverabilityInvariant": "Failed terminal owner mounts or transient workspace resolution errors are evicted from SourceTerminalOwners.owners immediately.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceTerminal/environment": {
+      "guard": "Authenticated sourceTerminal caller holding session terminal grant; sessionId passes strict codec.",
+      "trigger": "RPC sourceTerminal/environment(sessionId, signal)",
+      "postcondition": "Returns source terminal environment metadata (platform, cwd matching workspace root, defaultShell) after pre- and post-call authorization.",
+      "negativeInvariant": "Rejects ungranted callers, unconfigured/missing session workspaces, and invalid sessionId types.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution and SourceTerminalOwners environment probe.",
+        "roundTripSequence": {
+          "healthy": "sourceTerminal/environment returns platform, workspace root cwd, and defaultShell.",
+          "transientFault": "Backing source transiently fails resolve with TARGET_UNAVAILABLE; RPC rejects with terminal/unavailable without caching failure.",
+          "recovered": "Backing source recovers online; retrying sourceTerminal/environment returns the exact workspace cwd and shell metadata."
+        },
+        "recoverabilityInvariant": "Transient workspace resolution failures never negatively cache terminal environment availability.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceTerminal/list": {
+      "guard": "Authenticated sourceTerminal caller holding session terminal grant; sessionId passes strict codec.",
+      "trigger": "RPC sourceTerminal/list(sessionId)",
+      "postcondition": "Returns current list of active source-owned terminals for sessionId, reflecting creations, renames, and closures.",
+      "negativeInvariant": "Rejects ungranted callers, missing/unconfigured source workspaces, and invalid sessionId types.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution and live SourceTerminalOwners PTY registry.",
+        "roundTripSequence": {
+          "healthy": "sourceTerminal/list returns all active PTY descriptors for sessionId.",
+          "transientFault": "Backing source transiently fails resolve with TARGET_UNAVAILABLE; list rejects cleanly while active PTYs remain intact.",
+          "recovered": "Backing source recovers online; sourceTerminal/list immediately returns the live PTY list without losing running terminals."
+        },
+        "recoverabilityInvariant": "Transient adapter resolution outages during list never dispose healthy terminal owners or drop active PTY entries.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceTerminal/rename": {
+      "guard": "Authenticated sourceTerminal caller holding session terminal grant; sessionId, terminalId, and title pass strict codecs.",
+      "trigger": "RPC sourceTerminal/rename(sessionId, id, title)",
+      "postcondition": "Updates the terminal's title in the source terminal owner so subsequent list/attach snapshots reflect the new title.",
+      "negativeInvariant": "Rejects ungranted callers, unknown terminalId, and malformed arguments.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution and SourceTerminalOwners PTY title registry.",
+        "roundTripSequence": {
+          "healthy": "sourceTerminal/rename updates the PTY title reflected by subsequent sourceTerminal/list calls.",
+          "transientFault": "Backing source transiently fails workspace resolution; rename rejects cleanly leaving the prior title intact.",
+          "recovered": "Backing source recovers online; retrying sourceTerminal/rename applies the new title cleanly."
+        },
+        "recoverabilityInvariant": "Transient workspace resolution failures during rename leave existing terminal metadata uncorrupted and retryable.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceTerminal/retain": {
+      "guard": "Authenticated sourceTerminal caller holding session terminal grant; sessionId and terminalId exist on the source workspace.",
+      "trigger": "Stream RPC sourceTerminal/retain(sessionId, id, signal)",
+      "postcondition": "Opens a retention lease stream yielding TerminalRetentionFrame state while monitoring AbortSignal and live remoteAccess revocations.",
+      "negativeInvariant": "Rejects ungranted callers, unknown terminalId, and closes cleanly on AbortSignal or permission revocation.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution and SourceTerminalOwners retention lease stream.",
+        "roundTripSequence": {
+          "healthy": "sourceTerminal/retain yields live TerminalRetentionFrame lease state for the terminal.",
+          "transientFault": "Caller signal aborts or workspace resolution transiently fails; retain stream exits cleanly releasing its lease observer.",
+          "recovered": "After recovery, re-opening sourceTerminal/retain immediately establishes a new retention lease stream."
+        },
+        "recoverabilityInvariant": "Aborted or failed retention streams never leak lease handles or block re-subscribing to the same terminalId.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceTerminal/shells": {
+      "guard": "Authenticated sourceTerminal caller holding session terminal grant; sessionId passes strict codec.",
+      "trigger": "RPC sourceTerminal/shells(sessionId, signal)",
+      "postcondition": "Returns available shell descriptors on the authorized source host.",
+      "negativeInvariant": "Rejects ungranted callers, unconfigured workspaces, and invalid sessionId types.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution and SourceTerminalOwners shell discovery.",
+        "roundTripSequence": {
+          "healthy": "sourceTerminal/shells returns discovered shell descriptors for the authorized source.",
+          "transientFault": "Backing source transiently fails resolve with TARGET_UNAVAILABLE; RPC rejects cleanly without negative caching.",
+          "recovered": "Backing source recovers online; retrying sourceTerminal/shells immediately returns the available shells."
+        },
+        "recoverabilityInvariant": "Transient workspace resolution outages never poison shell discovery on recovery.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/appendUpload": {
+      "guard": "Owner principal only; request matches strict sourceUploadChunk ({ target, uploadId, offset >= 0, canonical base64 within chunk budget }) matching an active 'uploading' transfer.",
+      "trigger": "RPC sourceWorkspace/appendUpload(request, signal)",
+      "postcondition": "Under per-transfer file lock, truncates to durable offset, writes and fsyncs exact bytes, updates SQLite receivedBytes, and returns { receivedBytes }.",
+      "negativeInvariant": "Rejects non-owner principals, mismatched target.hostId/sessionId, stale/non-contiguous offsets, non-canonical base64, chunks exceeding declared transfer bytes or chunk budget, and unknown/cancelled/finished uploadIds.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution, per-transfer file lock, staging file offset, and SourceUploads SQLite receivedBytes.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/appendUpload writes and fsyncs chunk bytes and advances receivedBytes.",
+          "transientFault": "Backing source transiently fails resolve (or chunk write fails mid-flight); file lock releases and durable receivedBytes remains at the last committed offset.",
+          "recovered": "After recovery, querying uploadStatus and retrying appendUpload from receivedBytes completes the transfer cleanly."
+        },
+        "recoverabilityInvariant": "Transient append faults never leave a stuck per-transfer lock or advance SQLite receivedBytes ahead of fsynced staging bytes.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/beginUpload": {
+      "guard": "Owner principal only; request matches strict workspaceUploadStartSchema within maxBytes, with UUID operationId required for attachment destinations.",
+      "trigger": "RPC sourceWorkspace/beginUpload(request, signal)",
+      "postcondition": "Persists a durable resumable transfer row in SQLite keyed by (scope, binding, operationId) and returns WorkspaceUploadTransfer; replays idempotently when operationId matches identical request arguments.",
+      "negativeInvariant": "Rejects non-owner principals, mismatched target.hostId/sessionId, bytes > maxBytes, non-UUID operationId for attachments, reused operationId with different request payload, and unconfigured upload providers.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution and SourceUploads SQLite transfer table keyed by (scope, binding, operationId).",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/beginUpload creates a durable transfer row and returns WorkspaceUploadTransfer.",
+          "transientFault": "Backing source transiently fails workspace resolution with TARGET_UNAVAILABLE; beginUpload rejects without inserting a broken row.",
+          "recovered": "Backing source recovers online; retrying beginUpload with the same operationId creates or idempotently replays the valid transfer."
+        },
+        "recoverabilityInvariant": "Transient workspace resolution failures never corrupt the operationId ledger or block idempotent beginUpload retries.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/cancelUpload": {
+      "guard": "Owner principal only; request matches strict { target, uploadId } for an existing transfer in the caller's scope.",
+      "trigger": "RPC sourceWorkspace/cancelUpload(request, signal)",
+      "postcondition": "Under file lock, transitions an 'uploading' transfer to 'cancelled' and deletes its staging bytes; preserves terminal status if already finished or cancelled.",
+      "negativeInvariant": "Rejects non-owner principals, unknown uploadId, mismatched target.hostId/sessionId, and extra properties.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution, per-transfer file lock, and SourceUploads SQLite status transition.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/cancelUpload transitions the transfer to cancelled and deletes staging bytes.",
+          "transientFault": "Backing source transiently fails workspace resolution; cancelUpload rejects cleanly without stranding transfer locks.",
+          "recovered": "Backing source recovers online; retrying cancelUpload transitions the transfer to cancelled idempotently."
+        },
+        "recoverabilityInvariant": "Transient outages during cancelUpload leave locks released and allow idempotent cancellation on retry.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/changes": {
+      "guard": "Authenticated sourceWorkspace caller holding watch grant on sessionId; sessionId and watch path pass strict official Files codecs.",
+      "trigger": "Stream RPC sourceWorkspace/changes(sessionId, path, signal)",
+      "postcondition": "Streams workspace file watch frames from the source file owner, verifying AbortSignal and active watch authorization before releasing every frame.",
+      "negativeInvariant": "Rejects unauthorized callers, stops cleanly on AbortSignal, and denies further frames immediately after mid-stream permission revocation.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution and LocalSourceFileOwner filesystem watcher stream.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/changes streams live file watch frames for modifications inside the workspace.",
+          "transientFault": "Backing source transiently fails workspace resolution (or caller aborts stream); watcher cleans up handles without poisoning LocalSourceFileOwner.",
+          "recovered": "After recovery, re-subscribing to sourceWorkspace/changes resumes emitting live workspace file change frames."
+        },
+        "recoverabilityInvariant": "Transient watch stream failures or aborts never leak FS watchers or block subsequent sourceWorkspace/changes subscriptions.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/directories": {
+      "guard": "Authenticated caller holding hhpiSource grant for sourceId; request matches strict { machineId, sourceId, engine, path? } without NUL bytes.",
+      "trigger": "RPC sourceWorkspace/directories(request, signal)",
+      "postcondition": "Returns read-only directory listing and bounded roots (<= 27) directly from the registered source directory browser after pre- and post-IO authorization checks.",
+      "negativeInvariant": "Rejects session-only grants lacking hhpiSource permission, relative traversal paths, mismatched machineId/engine (source-mismatch), unregistered sources (never falls back to serving-Host filesystem), and mid-IO revocation or owner replacement.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.directories registration in SourceWorkspaceRegistry and underlying directory browser reachability.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/directories returns roots and entries for the registered source.",
+          "transientFault": "Directory browser transiently rejects (or AbortSignal fires); SourceGateway propagates the error without negatively caching unavailable status.",
+          "recovered": "Once browser/signal recovers, retrying sourceWorkspace/directories immediately returns live roots and directory entries."
+        },
+        "recoverabilityInvariant": "Transient directory listing failures are never cached and never fall back to the central Host filesystem.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/finishUpload": {
+      "guard": "Owner principal only; request matches strict { target, uploadId } whose receivedBytes equals declared bytes and state is not cancelled.",
+      "trigger": "RPC sourceWorkspace/finishUpload(request, signal)",
+      "postcondition": "Atomically commits staged bytes to the declared file or attachment destination, persists the mutation receipt, removes staging bytes, and returns WorkspaceMutationResult<WorkspaceUploadReceipt>; subsequent calls reconcile idempotently without replay.",
+      "negativeInvariant": "Rejects non-owner principals, incomplete uploads (receivedBytes < bytes), cancelled transfers, unknown uploadId, and mismatched target.hostId/sessionId.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution, per-transfer lock, atomic commit of staging bytes, and durable SQLite receipt.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/finishUpload commits staged bytes atomically, stores the receipt, and returns status: 'applied'.",
+          "transientFault": "Backing source transiently fails workspace resolution before commit; staging bytes remain intact and lock is released.",
+          "recovered": "Backing source recovers online; retrying finishUpload commits cleanly and returns the identical idempotent WorkspaceMutationResult on replay."
+        },
+        "recoverabilityInvariant": "Transient outages before or after finishUpload commit never lose staged bytes prematurely or duplicate committed files on retry.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/git": {
+      "guard": "Authenticated sourceWorkspace caller holding read grant on sessionId; request matches strict { sessionId, kind: status|numstat|diff, path?, staged? } without NUL bytes.",
+      "trigger": "RPC sourceWorkspace/git(request, signal)",
+      "postcondition": "Confines any optional path strictly inside workspace root and executes read-only git inspection with --no-optional-locks returning { stdout, stderr, exitCode }.",
+      "negativeInvariant": "Rejects unauthorized callers, path traversal outside workspace root, unknown git kind, NUL bytes, and extra properties.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution and read-only git subprocess execution with --no-optional-locks.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/git returns { stdout, stderr, exitCode: 0 } reflecting live git status/diff.",
+          "transientFault": "Backing source transiently fails workspace resolution with TARGET_UNAVAILABLE; git RPC rejects cleanly without caching failure or creating git index locks.",
+          "recovered": "Backing source recovers online; retrying sourceWorkspace/git immediately returns accurate git output."
+        },
+        "recoverabilityInvariant": "Transient resolution failures never cache git errors or leave repository locks behind.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/inspect": {
+      "guard": "Authenticated sourceWorkspace caller holding read grant on sessionId; request matches strict { sessionId, path } without NUL bytes.",
+      "trigger": "RPC sourceWorkspace/inspect({ sessionId, path }, signal)",
+      "postcondition": "Returns WorkspaceEntry metadata (including entryCount for directories) or null when the entry does not exist.",
+      "negativeInvariant": "Rejects unauthorized callers, special/non-document files (unsupported), NUL bytes in sessionId/path, and extra fields.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace -> SourceGateway.resolve and LocalSourceFileOwner filesystem stat.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/inspect returns authoritative WorkspaceEntry metadata for the requested path.",
+          "transientFault": "Backing source transiently fails resolve with TARGET_UNAVAILABLE; inspect rejects cleanly without caching null.",
+          "recovered": "Backing source recovers online; retrying sourceWorkspace/inspect returns the live WorkspaceEntry metadata."
+        },
+        "recoverabilityInvariant": "Transient workspace resolution faults never cache null or stale file versions for inspect.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/list": {
+      "guard": "Authenticated sourceWorkspace caller holding list grant on sessionId; sessionId and path pass strict official Files codecs.",
+      "trigger": "RPC sourceWorkspace/list(sessionId, path, signal)",
+      "postcondition": "Lists directory entries confined strictly within the workspace root returning official Files listing output.",
+      "negativeInvariant": "Rejects unauthorized callers, path traversal escaping the workspace root (workspace-file/outside-workspace), and invalid sessionId/path types.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace -> SourceGateway.resolve and LocalSourceFileOwner directory listing.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/list returns the directory entries confined within workspace root.",
+          "transientFault": "Backing source adapter transiently fails resolve with TARGET_UNAVAILABLE; list rejects cleanly without poisoning workspace provider cache.",
+          "recovered": "Backing source adapter recovers online; retrying sourceWorkspace/list immediately returns the full directory listing."
+        },
+        "recoverabilityInvariant": "Transient adapter outages never leave a poisoned workspace listing cache or broken SourceWorkspaceRegistry binding.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/manage": {
+      "guard": "Authenticated sourceWorkspace caller holding manage grant on target.sessionId; request matches strict workspaceFileManageRequestSchema with target.hostId matching the local source binding.",
+      "trigger": "RPC sourceWorkspace/manage(request, signal)",
+      "postcondition": "Executes serialized, durable-receipt filesystem operation (create-file, create-directory, copy, rename, move, delete) confined inside workspace root with expectedVersion CAS and symlink-escape verification, returning WorkspaceMutationResult<WorkspaceEntry | null>.",
+      "negativeInvariant": "Rejects unauthorized callers, foreign hostId/sessionId targets, stale expectedVersion (status: 'conflict'), missing targets (status: 'rejected', code: 'not-found'), path traversal/workspace-root deletion/symlink escapes (status: 'rejected', code: 'denied'), and reused operationId with different arguments.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution, serialized mutation queue, expectedVersion CAS, and durable SQLite receipt ledger.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/manage executes create/copy/move/delete atomically and records its receipt.",
+          "transientFault": "Backing source transiently fails workspace resolution with TARGET_UNAVAILABLE; manage rejects before mutating disk or writing a poisoned receipt.",
+          "recovered": "Backing source recovers online; retrying sourceWorkspace/manage with the same operationId applies cleanly and records its durable receipt."
+        },
+        "recoverabilityInvariant": "Transient resolution failures never wedge the file mutation queue or consume operationId without applying the mutation.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/openDocument": {
+      "guard": "Authenticated sourceWorkspace caller holding read grant on sessionId; request matches strict { sessionId, document: workspaceDocumentRefSchema }.",
+      "trigger": "RPC sourceWorkspace/openDocument(request, signal)",
+      "postcondition": "Reads document metadata and decoded UTF-8 text (or null for binary/oversized files) with optimistic version consistency, advertising writable: true ONLY when text is editable, path is confined inside workspace root, OS-writable, AND caller holds explicit sourceWorkspace/save grant.",
+      "negativeInvariant": "Rejects unauthorized callers, unregistered artifact kinds, and missing files; never advertises writable: true for out-of-workspace files or read-only principals lacking save grant.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution and LocalSourceFileOwner optimistic-version document read.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/openDocument returns decoded UTF-8 text, optimistic version, and accurate writable flag.",
+          "transientFault": "Backing source transiently fails resolve with TARGET_UNAVAILABLE; openDocument rejects cleanly without caching a read-only or empty document.",
+          "recovered": "Backing source recovers online; retrying openDocument immediately returns the fresh text, version, and writable flag."
+        },
+        "recoverabilityInvariant": "Transient resolution outages never downgrade writable metadata permanently or cache stale document versions.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/read": {
+      "guard": "Authenticated sourceWorkspace caller holding read grant on sessionId; sessionId, path, and range pass strict official Files codecs.",
+      "trigger": "RPC sourceWorkspace/read(sessionId, path, range, signal)",
+      "postcondition": "Reads text slice via official WorkspaceFiles with pre- and post-IO authorization and AbortSignal checks.",
+      "negativeInvariant": "Rejects unauthorized callers, missing files, aborted signals, mid-IO permission revocation, and invalid argument types.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace -> SourceGateway.resolve and WorkspaceFiles text slice read.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/read returns the exact requested text range from the workspace file.",
+          "transientFault": "Backing source transiently fails resolve with TARGET_UNAVAILABLE; read rejects cleanly without caching an error.",
+          "recovered": "Backing source recovers online; retrying sourceWorkspace/read immediately returns the exact file slice."
+        },
+        "recoverabilityInvariant": "Transient workspace resolution errors never leave poisoned file handles or negative read caches.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/readBytes": {
+      "guard": "Authenticated sourceWorkspace caller holding read grant on sessionId; sessionId, path, and options pass strict official Files codecs.",
+      "trigger": "RPC sourceWorkspace/readBytes(sessionId, path, options, signal)",
+      "postcondition": "Reads bounded binary slice returning WorkspaceFileBytes after pre- and post-IO authorization.",
+      "negativeInvariant": "Rejects unauthorized callers, missing files, invalid range/options types, and mid-IO permission revocation.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace -> SourceGateway.resolve and WorkspaceFiles binary slice reader.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/readBytes returns the exact bounded binary slice.",
+          "transientFault": "Backing source transiently fails resolve with TARGET_UNAVAILABLE; readBytes rejects cleanly.",
+          "recovered": "Backing source recovers online; retrying sourceWorkspace/readBytes returns the exact binary payload."
+        },
+        "recoverabilityInvariant": "Transient source resolution outages never corrupt or negatively cache binary file reads.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/readDocumentBytes": {
+      "guard": "Authenticated sourceWorkspace caller holding read grant on sessionId; request matches strict { sessionId, document, options: { range?, baseFile? } }.",
+      "trigger": "RPC sourceWorkspace/readDocumentBytes(request, signal)",
+      "postcondition": "Resolves referenced file/attachment document and returns bounded binary WorkspaceFileBytes.",
+      "negativeInvariant": "Rejects unauthorized callers, unregistered artifact document refs, invalid byte ranges, NUL paths, and unknown fields.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution and LocalSourceFileOwner document/attachment byte reader.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/readDocumentBytes returns bounded binary bytes for the referenced document.",
+          "transientFault": "Backing source transiently fails resolve with TARGET_UNAVAILABLE; readDocumentBytes rejects cleanly.",
+          "recovered": "Backing source recovers online; retrying readDocumentBytes returns the exact document bytes."
+        },
+        "recoverabilityInvariant": "Transient source resolution failures never negatively cache missing document bytes.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/receipt": {
+      "guard": "Authenticated sourceWorkspace caller holding read grant on sessionId; request matches strict { sessionId, operationId } without NUL bytes.",
+      "trigger": "RPC sourceWorkspace/receipt({ sessionId, operationId }, signal)",
+      "postcondition": "Looks up the durable SQLite file mutation receipt scoped to (caller scope, workspace binding, operationId), returning WorkspaceMutationResult or null if absent.",
+      "negativeInvariant": "Rejects unauthorized callers, unconfigured mutation providers, empty/NUL identifiers, and never returns receipts belonging to another account scope.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution and durable SQLite file mutation receipt store.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/receipt returns the persisted WorkspaceMutationResult for operationId.",
+          "transientFault": "Backing source transiently fails resolve with TARGET_UNAVAILABLE; receipt lookup rejects cleanly without erasing the SQLite receipt.",
+          "recovered": "Backing source recovers online; retrying sourceWorkspace/receipt returns the exact persisted mutation receipt."
+        },
+        "recoverabilityInvariant": "Transient workspace resolution failures never lose or negatively cache durable file mutation receipts.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/resolve": {
+      "guard": "Authenticated sourceWorkspace caller holding read grant on sessionId; request matches strict { sessionId } without NUL bytes.",
+      "trigger": "RPC sourceWorkspace/resolve({ sessionId }, signal)",
+      "postcondition": "Resolves canonical WorkspaceBinding and actual provider capabilities ({ files: true, documents: true, mutations, uploads, terminals }), setting registered.uploads to true ONLY for owner principals.",
+      "negativeInvariant": "Rejects unauthorized callers, unregistered/unconfigured source workspaces (workspace-service/unavailable), and never advertises uploads to non-owner principals.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace -> SourceGateway.resolve(sessionId) and SourceWorkspaceRegistry provider lookup.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/resolve returns canonical WorkspaceBinding and registered provider capabilities.",
+          "transientFault": "Backing source adapter transiently fails resolve with TARGET_UNAVAILABLE; sourceWorkspace/resolve rejects with RemoteError('hhpi/source') without corrupting SourceWorkspaceRegistry.",
+          "recovered": "Backing source adapter recovers online; retrying sourceWorkspace/resolve immediately returns the canonical binding and registered capabilities."
+        },
+        "recoverabilityInvariant": "Transient adapter offline faults never deregister or negatively cache a healthy SourceWorkspaceRegistry provider.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/save": {
+      "guard": "Authenticated sourceWorkspace caller holding save grant on target.sessionId; request matches strict workspaceFileSaveRequestSchema (<= 4 MiB editable text) with target.hostId matching local source binding.",
+      "trigger": "RPC sourceWorkspace/save(request, signal)",
+      "postcondition": "Under serialized mutation queue and durable receipt ledger, enforces workspace confinement and baseline CAS (absent or exact version), writes atomically preserving BOM/EOL, and returns WorkspaceMutationResult<WorkspaceFileStat>; replays idempotently by operationId.",
+      "negativeInvariant": "Rejects unauthorized callers, foreign hostId/sessionId targets, stale baseline versions (status: 'conflict' without overwriting newer content), path traversal or symlink escapes outside workspace (status: 'rejected', code: 'denied'), >4 MiB text (too-large), and reused operationId with different arguments.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution, serialized file mutation queue, baseline CAS, and durable SQLite receipt ledger.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/save writes file atomically under baseline CAS and returns status: 'applied' with new WorkspaceFileStat.",
+          "transientFault": "Backing source transiently fails workspace resolution with TARGET_UNAVAILABLE; save rejects without writing partial bytes or poisoning the operationId ledger.",
+          "recovered": "Backing source recovers online; retrying sourceWorkspace/save with the same operationId and baseline commits atomically and replays idempotently."
+        },
+        "recoverabilityInvariant": "Transient outages during save never wedge the mutation queue or leave unapplied operationIds poisoned in SQLite.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/search": {
+      "guard": "Authenticated sourceWorkspace caller holding read grant on sessionId; request matches strict { sessionId, query (<=4096), limit (1..1000) }.",
+      "trigger": "RPC sourceWorkspace/search({ sessionId, query, limit }, signal)",
+      "postcondition": "Performs bounded breadth-first filename search inside workspace root (skipping node_modules/.git/.pnpm/.next and checking authorization per directory), returning <= limit WorkspaceEntry matches.",
+      "negativeInvariant": "Rejects unauthorized callers, limit < 1 or > 1000, overlong query (>4096), NUL sessionId, and extra fields.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution and bounded BFS filesystem walk.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/search returns matching WorkspaceEntry items inside workspace root.",
+          "transientFault": "Backing source transiently fails resolve (or AbortSignal aborts walk); search rejects cleanly without caching empty matches.",
+          "recovered": "Backing source recovers online; retrying sourceWorkspace/search immediately returns matching workspace entries."
+        },
+        "recoverabilityInvariant": "Transient workspace resolution faults or aborts never leave negative filename search caches.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/stat": {
+      "guard": "Authenticated sourceWorkspace caller holding read grant on sessionId; sessionId and path pass strict official Files codecs.",
+      "trigger": "RPC sourceWorkspace/stat(sessionId, path, signal)",
+      "postcondition": "Returns authoritative official WorkspaceFileStat (absolutePath, version, bytes) for the requested path after pre- and post-IO authorization.",
+      "negativeInvariant": "Rejects unauthorized callers, non-existent paths, aborted signals, and invalid sessionId/path types.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace -> SourceGateway.resolve and official WorkspaceFiles stat.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/stat returns authoritative { absolutePath, version, bytes }.",
+          "transientFault": "Backing source transiently fails resolve with TARGET_UNAVAILABLE; stat rejects cleanly without caching missing status.",
+          "recovered": "Backing source recovers online; retrying sourceWorkspace/stat immediately returns current WorkspaceFileStat."
+        },
+        "recoverabilityInvariant": "Transient resolution outages never negatively cache file stat metadata.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/uploadInputs": {
+      "guard": "Authenticated sourceWorkspace caller holding read grant on sessionId; request matches strict { sessionId, receiptIds (<=100 UUIDs), clientUserMessageId? }.",
+      "trigger": "RPC sourceWorkspace/uploadInputs(request, signal)",
+      "postcondition": "Resolves source-owned upload receipt IDs to native prompt inputs ({ input: Array<text | localImage> }) after pre- and post-IO authorization without uploading files or dispatching a turn.",
+      "negativeInvariant": "Rejects unauthorized callers, non-UUID receiptIds, >100 receiptIds, unsupported adapters (hhpi/source UNSUPPORTED), NUL sessionId, and unknown fields.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Owning SourceAdapter.uploadInputs(sessionId, receiptIds, signal) receipt resolution.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/uploadInputs resolves stored upload receiptIds into native prompt input items.",
+          "transientFault": "Adapter transiently fails uploadInputs with TARGET_UNAVAILABLE; RPC rejects cleanly without invalidating stored upload receipts.",
+          "recovered": "Adapter recovers online; retrying sourceWorkspace/uploadInputs returns the exact native prompt input array."
+        },
+        "recoverabilityInvariant": "Transient adapter outages never delete upload receipts or negatively cache receipt resolution.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/uploadStatus": {
+      "guard": "Owner principal only; request matches strict { target, uploadId }.",
+      "trigger": "RPC sourceWorkspace/uploadStatus(request, signal)",
+      "postcondition": "Reconciles and returns current durable transfer state ({ state: 'uploading', transfer } | { state: 'finished', result } | { state: 'cancelled' }) without committing any file.",
+      "negativeInvariant": "Rejects non-owner principals, unknown uploadId, mismatched target.hostId/sessionId, and extra properties.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution and SourceUploads SQLite transfer status table.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/uploadStatus returns exact durable { state, transfer|result } for uploadId.",
+          "transientFault": "Backing source transiently fails workspace resolution with TARGET_UNAVAILABLE; uploadStatus rejects cleanly while preserving transfer state in SQLite.",
+          "recovered": "Backing source recovers online; retrying sourceWorkspace/uploadStatus returns the authoritative resumable receivedBytes offset or terminal receipt."
+        },
+        "recoverabilityInvariant": "Transient outages during uploadStatus never mutate or lose resumable transfer progress in SQLite.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceTerminal/handBack": {
+      "guard": "Authenticated session terminal grant and a visible source terminal.",
+      "trigger": "handBack(sessionId, id, confirmed)",
+      "postcondition": "Returns unavailable for a user-owned terminal without an agent.",
+      "negativeInvariant": "Reject unknown ids and unauthorized callers without changing ownership.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Source terminal list and access grant.",
+        "roundTripSequence": {
+          "healthy": "Returns unavailable for a user-owned terminal without an agent.",
+          "transientFault": "An invisible terminal id or a revoked grant rejects the call.",
+          "recovered": "The same terminal remains user-controlled and a valid request returns unavailable."
+        },
+        "recoverabilityInvariant": "Reject unknown ids and unauthorized callers without changing ownership. The same terminal remains user-controlled and a valid request returns unavailable.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceTerminal/watch": {
+      "guard": "Authenticated caller with terminal access to the addressed session.",
+      "trigger": "watch(sessionId, signal)",
+      "postcondition": "Streams source terminal lists to the authorized observer.",
+      "negativeInvariant": "Deny ungranted access and detach aborted observers.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Source terminal service and observer lifetime.",
+        "roundTripSequence": {
+          "healthy": "Streams source terminal lists to the authorized observer.",
+          "transientFault": "Loss of access or an abort ends the observer.",
+          "recovered": "A newly authorized observer receives the current list."
+        },
+        "recoverabilityInvariant": "Deny ungranted access and detach aborted observers. A newly authorized observer receives the current list.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/searchFiles": {
+      "guard": "Authenticated caller with read access to the source workspace.",
+      "trigger": "searchFiles(sessionId, request, signal)",
+      "postcondition": "Returns matches within the registered workspace and honors exclusions.",
+      "negativeInvariant": "Unauthorized searches cannot read files from the source or fall back to host directories.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Source file search and session grant.",
+        "roundTripSequence": {
+          "healthy": "Returns matches within the registered workspace and honors exclusions.",
+          "transientFault": "A denied read returns an error without caching the failure.",
+          "recovered": "A valid read can find files again in the same workspace."
+        },
+        "recoverabilityInvariant": "Unauthorized searches cannot read files from the source or fall back to host directories. A valid read can find files again in the same workspace.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    },
+    "hub:sourceWorkspace/repositories": {
+      "guard": "Owner of the bound source workspace",
+      "trigger": "RPC sourceWorkspace/repositories(request, signal)",
+      "postcondition": "Return the checkout root or nested repositories in the session directory.",
+      "negativeInvariant": "Reject caller-specified search paths. Never write the index or change the session directory.",
+      "testFile": "tests/utg-hub-real-handlers.spec.test.ts",
+      "codecTestFile": "tests/utg-all-hub-rpcs.spec.test.ts",
+      "verificationMode": "executable_contract",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "SourceGateway.workspace resolution and read-only git subprocess execution with --no-optional-locks.",
+        "roundTripSequence": {
+          "healthy": "sourceWorkspace/git returns { stdout, stderr, exitCode: 0 } reflecting live git status/diff.",
+          "transientFault": "Backing source transiently fails workspace resolution with TARGET_UNAVAILABLE; git RPC rejects cleanly without caching failure or creating git index locks.",
+          "recovered": "Backing source recovers online; retrying sourceWorkspace/git immediately returns accurate git output."
+        },
+        "recoverabilityInvariant": "Transient resolution failures never cache git errors or leave repository locks behind.",
+        "reproTestFile": "tests/utg-hub-real-handlers.spec.test.ts"
+      }
+    }
+  }
+}

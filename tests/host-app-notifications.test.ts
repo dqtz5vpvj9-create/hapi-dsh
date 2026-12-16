@@ -5,7 +5,8 @@ import { once } from 'node:events';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session';
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { SessionId } from '@deepseek-ai/dsh-session';
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry';
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access';
@@ -99,10 +100,14 @@ test('foreground delivery without Push remains clickable and rejects another dev
     const denied = new WebSocket(origin.replace('http:', 'ws:') + '/hapi-dsh/notifications?deviceId=anonymous');
     const rejection = await new Promise<number>(resolve => { denied.once('unexpected-response', (request, response) => { resolve(response.statusCode!); request.destroy(); }); denied.on('error', () => {}); });
     assert.equal(rejection, 401);
+    t.mock.timers.enable({ apis: ['setInterval'] });
     const socket = new WebSocket(origin.replace('http:', 'ws:') + '/hapi-dsh/notifications?deviceId=foreground', { headers: { cookie: 'fixture=authorized' } });
     t.after(() => socket.terminate());
     const frames: unknown[] = []; socket.on('message', value => frames.push(JSON.parse(value.toString())));
     await once(socket, 'open'); socket.send(JSON.stringify({ type: 'presence', visibility: 'visible' }));
+    const serverPing = once(socket, 'ping', { signal: AbortSignal.timeout(3000) });
+    t.mock.timers.tick(25_000);
+    await serverPing;
     const pong = once(socket, 'pong', { signal: AbortSignal.timeout(3000) }); socket.ping(); await pong;
     const context = host.context({ kind: 'owner' });
     // Feed the actual registered native event hook. This synthetic source has

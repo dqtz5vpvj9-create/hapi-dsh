@@ -21,12 +21,20 @@ async function fixture(t: TestContext) {
         renderIndex(html) { return html.replace('</head>', '<script src="official.js"></script></head>'); },
     }, connection: {
         browserPeer: { principal: { kind: 'owner' } } as import('@deepseek-ai/dsh-typert-protocol').PeerScope,
+        interceptIndex(handler) {
+            routes.set('/', async (req, res) => {
+                if (this.requestRejection(req) === 403) { res.writeHead(403); res.end(); return; }
+                await handler(req, res);
+            });
+            return () => { routes.delete('/'); };
+        },
+        requestPeer() { return this.browserPeer; },
         requestRejection(req) {
             const headers = req.headers as Record<string, string | undefined>;
             return headers.host?.startsWith('127.0.0.1:') ? headers.cookie === 'official=accepted' ? undefined : 401 : 403;
         },
         authenticatedUrl(base) { const url = new URL(base); url.searchParams.set('token', 'fixture-launch-secret'); return url.href; },
-        authorizeIndex(req, res) {
+        async authorizeIndex(req, res) {
             if (req.url?.includes('token=fixture-launch-secret')) {
                 exchanges++; res.writeHead(303, { location: './', 'set-cookie': 'official=accepted; Max-Age=86400; Path=/; Expires=Wed, 01 Jan 2031 00:00:00 GMT; HttpOnly; SameSite=Strict' }); res.end(); return false;
             }
@@ -62,7 +70,10 @@ test('anonymous index shows only the password form while protected endpoints sta
 
 test('incorrect password never exchanges a credential and the page offers another attempt', async t => {
     const env = await fixture(t), response = await env.post('/login', 'password=incorrect');
-    assert.equal(response.status, 401); assert.match(await response.text(), /role="alert"/);
+    assert.equal(response.status, 401);
+    const page = await response.text();
+    assert.match(page, /<p role="alert" class="hapi-login-error" id="password-error">/);
+    assert.match(page, /<input[^>]*type="password"[^>]*aria-invalid="true"[^>]*aria-describedby="password-error"/);
     assert.equal(response.headers.get('set-cookie'), null); assert.equal(env.exchanges, 0);
 });
 

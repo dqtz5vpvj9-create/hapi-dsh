@@ -16,7 +16,7 @@ let downloadSourceFile: Actions['downloadSourceFile'], guardedPathAction: Action
 before(async () => {
     const root = resolve(import.meta.dirname, '..'), module = { exports: {} as Actions }
     const result = await build({ entryPoints: [resolve(root, 'src/client/source-path-actions.tsx')],
-        alias: { '@deepseek-ai/dsh-client-ui-primitives': resolve(root, 'tests/fixtures/source-path-primitives.tsx') },
+        alias: { '@deepseek-ai/dsh-client-ui-primitives/client': resolve(root, 'tests/fixtures/source-path-primitives.tsx') },
         bundle: true, packages: 'external', platform: 'node', format: 'cjs', target: 'node24', write: false, logLevel: 'silent' })
     new Function('require', 'module', 'exports', result.outputFiles[0]!.text)(createRequire(import.meta.url), module, module.exports)
     ;({ downloadSourceFile, guardedPathAction, sourceOpenShortcutMatches } = module.exports)

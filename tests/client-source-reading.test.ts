@@ -6,7 +6,8 @@ import { Context } from '@deepseek-ai/cordis'
 import type { SessionReference } from '@deepseek-ai/dsh-api-session-controller/client'
 import type { ConversationNodeAssembler } from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type { SessionEventLikeEntry } from '@deepseek-ai/dsh-api-session-controller/client'
-import { Session, SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
+import { newTestSession } from './rc2-session.ts'
+import { SessionId, type SessionEvent } from '@deepseek-ai/dsh-session'
 import { createAssistantMessage, createToolResultMessage, createUserMessage, ToolCallId, type LlmAttemptId } from '@deepseek-ai/dsh-llm'
 import type { WorkspacePaneNavigation } from '../src/client/pane-navigation.ts'
 import type { PaneReadingIntent } from '../src/client/reading-intent.ts'
@@ -38,7 +39,7 @@ class Events {
 async function microtasks() { for (let i = 0; i < 12; i++) await Promise.resolve() }
 
 function nativeWindow(kind: 'tool' | 'assistant', warm: boolean, result = false) {
-    const native = Session.create(SessionId('session')), chat = officialChat(), entries: SessionEventLikeEntry[] = []
+    const native = newTestSession(SessionId('session')), chat = officialChat(), entries: SessionEventLikeEntry[] = []
     const assembler = chat.assembler as unknown as Pick<ConversationNodeAssembler, 'append' | 'flush'>
     chat.assembler.replaceWindow([], false); chat.assembler.activateTarget('chat'); chat.assembler.flush()
     const append = (entry: SessionEventLikeEntry) => { entries.push(entry); assembler.append(entry); assembler.flush() }

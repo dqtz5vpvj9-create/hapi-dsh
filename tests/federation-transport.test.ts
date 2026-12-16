@@ -75,6 +75,9 @@ async function transportFixture(t: TestContext, options: { httpIdleTimeoutMs?: n
             response.once('close', () => { compressedStreamClosed = true; clearInterval(timer); });
             return;
         }
+        if (request.url === '/open-in-app/icon/unknown') { response.writeHead(404); response.end('missing'); return; }
+        if (request.url === '/api/settings/describe') { response.writeHead(502); response.end(); return; }
+        if (request.url === '/api/hhpi/catalog' || request.url === '/api/hhpi/read?hang=1' || request.url === '/api/hhpi/nativeCall?hang=1') return; // Half-open transport or slow RPC with no response headers.
         if (request.url === '/api/mutate') {
             void (async () => { for await (const _part of request) { /* consume request before committing */ } mutationCount++; })();
             return;
@@ -461,13 +464,58 @@ test('FederationHub caches immutable rev= GET plugin bundles per machine without
 test('an offline Remote-only host stays addressable with HTTP 503 until unbound', async t => {
     const f = await transportFixture(t);
     const hostId = 'remote-only';
-    const unbind = f.hub.bindRemote({ serverUrl: 'https://remote.fixture', hosts: [{ hostId, deviceId: 'device', identityKey: 'key' }] }, {
+    const bind = () => f.hub.bindRemote({ serverUrl: 'https://remote.fixture', hosts: [{ hostId, deviceId: 'device', identityKey: 'key' }] }, {
         async authorizeThroughHost() {}, async webForHost() { throw new Error('Remote offline'); },
     });
     const read = async () => {
         const response = await fetch(f.base + '/hapi-dsh/machine/' + hostId + '/api/read', { headers: f.headers });
         await response.body?.cancel(); return response.status;
     };
-    try { assert.equal(await read(), 503); } finally { unbind(); }
+    const old = bind();
+    old();
+    const current = bind();
+    try {
+        old();
+        assert.equal(await read(), 503);
+        assert.throws(bind, /already bound/);
+    } finally { current(); }
     assert.equal(await read(), 404);
+});
+
+
+test('a half-open catalog trips the machine breaker across routes until a fresh Runner connects', async t => {
+    const f = await transportFixture(t, { httpIdleTimeoutMs: 100 });
+    const call = (path: string) => fetch(`${f.base}/hapi-dsh/machine/${f.id}/api/${path}`, { headers: f.headers });
+    assert.equal((await call('hhpi/catalog')).status, 504);
+    const before = f.upstreamHeaders.length;
+    const refused = await Promise.all(['hhpi/read', 'settings/describe', 'session/list'].map(call));
+    assert.deepEqual(refused.map(reply => reply.status), [503, 503, 503]);
+    assert.equal(f.upstreamHeaders.length, before, 'blocked requests must not reach the tunnel');
+    await f.runner.stop();
+    await until(() => !f.hub.listMachines()[0]?.online, 'Runner did not disconnect');
+    await f.connectRunner();
+    assert.equal((await call('hhpi/read')).status, 200);
+});
+
+
+test('a missing proxied icon has a generic badge and an upstream 502 trips the same circuit as a timeout', async t => {
+    const f = await transportFixture(t);
+    const call = (path: string) => fetch(`${f.base}/hapi-dsh/machine/${f.id}/${path}`, { headers: f.headers });
+    const icon = await call('open-in-app/icon/unknown');
+    assert.equal(icon.status, 200);
+    assert.equal(icon.headers.get('content-type'), 'image/svg+xml');
+    assert.match(await icon.text(), /<svg/);
+    assert.equal((await call('api/settings/describe')).status, 502);
+    const before = f.upstreamHeaders.length;
+    assert.equal((await call('api/session/list')).status, 503);
+    assert.equal(f.upstreamHeaders.length, before);
+});
+
+
+test('a slow hhpi/read or hhpi/nativeCall 504 does not trip the machine-wide 503 breaker for other routes', async t => {
+    const f = await transportFixture(t, { httpIdleTimeoutMs: 100 });
+    const call = (path: string) => fetch(`${f.base}/hapi-dsh/machine/${f.id}/api/${path}`, { headers: f.headers });
+    assert.equal((await call('hhpi/read?hang=1')).status, 504);
+    assert.equal((await call('hhpi/nativeCall?hang=1')).status, 504);
+    assert.equal((await call('session/list')).status, 200);
 });

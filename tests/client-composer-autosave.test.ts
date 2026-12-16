@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { createSnapshotStore } from '@deepseek-ai/dsh-client-store'
 import type { CommandClaim, InputActions, InputState, SessionInput } from '@deepseek-ai/dsh-client-ui-conversation/client'
-import { ComposerAutosaves, composerDraftKey, accountComposerDraftKey, composerDraftSnapshot, copySourceRouteDraft, readComposerRecoveries, writeComposerRecoveries, hasStoredComposerAttachments } from '../src/client/composer-autosave.ts'
+import { ComposerAutosaves, composerDraftKey, accountComposerDraftKey, composerDraftSnapshot, copySourceRouteDraft, hasStoredComposerAttachments } from '../src/client/composer-autosave.ts'
 
 test('catalog omission preserves an attachment-only account draft or unknown storage with one readonly exact-key read', async () => {
     const key = accountComposerDraftKey('account', 'original-host', 'native-session'), modes: string[] = [], keys: string[] = []
@@ -234,13 +234,13 @@ test('a pending submission neither restores another draft nor erases its backup 
     stop()
 })
 
-test('storage failure keeps live text, reports once, and the next edit can save after recovery', () => {
+test('storage failure keeps live text in memory, and the next edit can save after recovery', () => {
     const s = setup(), input = fixture(), original = s.storage.setItem
     const stop = s.bind(input)
     s.storage.setItem = () => { throw new Error('quota') }
     input.edit('unsaved'); input.edit('still here')
     assert.equal(input.composer.state.getSnapshot().draft, 'still here')
-    assert.equal(s.errors.length, 1)
+    assert.equal(s.errors.length, 0)
     s.storage.setItem = original
     input.edit('saved after recovery')
     assert.equal(s.saved().text, 'saved after recovery')
@@ -259,17 +259,13 @@ test('update checkpoint rejects storage failure without dropping text and saves 
     } finally { s.storage.setItem = setItem; stop() }
 })
 
-test('update preserves every conflicting live generation and another browser backup without overwriting them', () => {
-    const s = setup(), first = fixture('first'), firstStop = s.bind(first), second = fixture('second initial'), secondStop = s.bind(second)
-    try {
-        second.edit('new generation'); first.edit('older editor still has local changes')
-        s.data.set(s.key, JSON.stringify({ version: 1, draft: { text: 'another browser', references: [] } }))
-        s.manager.checkpoint()
-        assert.equal(s.saved().text, 'another browser')
-        assert.deepEqual(readComposerRecoveries(s.storage, s.key).map(value => value.text), ['first', 'older editor still has local changes', 'new generation'])
-        s.manager.checkpoint()
-        assert.equal(readComposerRecoveries(s.storage, s.key).length, 3, 'repeat preparation does not duplicate recovery copies')
-    } finally { secondStop(); firstStop() }
+test('only the current composer persists a draft', async () => {
+    const s = setup(), old = fixture('first'), stopOld = s.bind(old), current = fixture('second'), stopCurrent = s.bind(current)
+    old.edit('late edit')
+    await s.manager.checkpoint()
+    assert.equal(s.saved().text, 'second')
+    assert.equal(s.data.size, 1)
+    stopCurrent(); stopOld()
 })
 
 test('update cannot overwrite a reclaimed backup or proceed during submission or damaged recovery', () => {
@@ -277,7 +273,6 @@ test('update cannot overwrite a reclaimed backup or proceed during submission or
     next.edit('latest original backup'); nextStop()
     try {
         s.manager.checkpoint(); assert.equal(s.saved().text, 'latest original backup')
-        assert.ok(readComposerRecoveries(s.storage, s.key).some(value => value.text === 'older'))
         first.composer.state.set({ ...first.composer.state.getSnapshot(), phase: 'submitting' })
         assert.throws(() => s.manager.checkpoint(), /submission to settle/)
         first.composer.state.set({ ...first.composer.state.getSnapshot(), phase: 'plain' })
@@ -293,22 +288,6 @@ test('checkpoint revisions track editor membership and forbid one input crossing
     assert.notEqual(s.manager.revision(), previous)
     assert.throws(() => s.bind(first, { key: 'another-source' }), /earlier authenticated draft/)
     secondClose(); close()
-})
-
-
-test('ordinary recovery and checkpoint preserve optional dictation ownership without replacing another saved copy', () => {
-    const s = setup(), original = { text: 'Original recovery', references: [] }
-    const transcript = { text: 'Retained words', references: [], retention: { kind: 'dictation' as const, id: 'original-run', insertedDraft: 'Original retained words' } }
-    writeComposerRecoveries(s.storage, s.key, [original, transcript])
-    const input = fixture('Current draft'), close = s.bind(input)
-    try {
-        s.data.set(s.key, JSON.stringify({ version: 1, draft: { text: 'Another tab draft', references: [] } }))
-        s.manager.checkpoint()
-        const copies = readComposerRecoveries(s.storage, s.key)
-        assert.deepEqual(copies.slice(0, 2), [original, transcript])
-        assert.equal(copies[2]?.text, 'Current draft')
-        assert.equal(s.saved().text, 'Another tab draft')
-    } finally { close() }
 })
 
 
@@ -330,7 +309,76 @@ test('same-native route draft copy uses exact authenticated keys and never overw
     s.data.set(source, another)
     assert.equal(copySourceRouteDraft(s.storage, source, target, draft), false)
     assert.equal(s.data.get(source), another)
-    s.data.set(source, raw); writeComposerRecoveries(s.storage, source, [{ text: 'Retained unsent copy', references: [] }])
-    assert.equal(copySourceRouteDraft(s.storage, source, target, draft), false)
     assert.deepEqual(s.errors, [])
+})
+
+test('large edits coalesce and releasing the composer flushes the latest draft', t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] })
+    const s = setup(), input = fixture(), stop = s.bind(input), text = 'a'.repeat(50001)
+    input.edit(text)
+    t.mock.timers.tick(100)
+    input.edit(text + 'b')
+    t.mock.timers.tick(149)
+    assert.equal(s.saved().text, '')
+    t.mock.timers.tick(1)
+    assert.equal(s.saved().text, text + 'b')
+    input.edit(text + 'c')
+    stop()
+    assert.equal(s.saved().text, text + 'c')
+})
+
+test('upgrade hydration imports a legacy :recovered draft into IndexedDB before removing legacy keys', async () => {
+    const { draftStore } = await import('../src/client/composer-autosave.ts')
+    const key = accountComposerDraftKey('account', 'local', 'recovered-only')
+    const recoveredRaw = JSON.stringify({ version: 1, draft: { text: 'important unsent thesis note', references: [] } })
+    const legacyData = new Map<string, string>([[key + ':recovered', recoveredRaw]])
+    const legacyStorage = {
+        getItem: (k: string) => legacyData.get(k) ?? null,
+        setItem: (k: string, v: string) => { legacyData.set(k, v) },
+        removeItem: (k: string) => { legacyData.delete(k) },
+    }
+    const idbRows = new Map<string, string>()
+    const database = {
+        objectStoreNames: { contains: (name: string) => name === 'drafts' },
+        close() {},
+        transaction() {
+            const tx = { oncomplete: undefined as (() => void) | undefined, onabort: undefined as (() => void) | undefined, error: null, abort() {},
+                objectStore() {
+                    return {
+                        get(k: string) {
+                            const req = { result: idbRows.get(k), onsuccess: undefined as (() => void) | undefined, onerror: undefined as (() => void) | undefined }
+                            queueMicrotask(() => req.onsuccess?.())
+                            return req
+                        },
+                        put(v: string, k: string) {
+                            idbRows.set(k, v)
+                            queueMicrotask(() => tx.oncomplete?.())
+                        },
+                    }
+                } }
+            return tx
+        },
+    }
+    const prevIdb = globalThis.indexedDB
+    Object.defineProperty(globalThis, 'indexedDB', {
+        configurable: true,
+        value: {
+            databases: async () => [{ name: 'hapi-dsh-composer-drafts' }],
+            open() {
+                const req = { result: database, onsuccess: undefined as (() => void) | undefined, onerror: undefined as (() => void) | undefined, onupgradeneeded: undefined as (() => void) | undefined }
+                queueMicrotask(() => req.onsuccess?.())
+                return req
+            },
+        },
+    })
+    try {
+        const store = draftStore(legacyStorage)
+        assert.equal(store.get(key), recoveredRaw)
+        await store.hydrate(key, true)
+        assert.equal(idbRows.get(key), recoveredRaw)
+        assert.equal(store.get(key), recoveredRaw)
+        assert.equal(legacyData.has(key + ':recovered'), false)
+    } finally {
+        Object.defineProperty(globalThis, 'indexedDB', { configurable: true, value: prevIdb })
+    }
 })

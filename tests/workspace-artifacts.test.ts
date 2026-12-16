@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import type { Context } from '@deepseek-ai/cordis'
 import type {} from '@deepseek-ai/dsh-client-ui-renderer/client'
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/src/client/index.ts'
 import { parseFileAddress, sessionFileAddress } from '@deepseek-ai/dsh-util-workspace-path'
 import { artifactResourceAddress, documentPaneTarget, parseArtifactResourceAddress, sessionFileArtifactPath, generatedMediaResourceAddress,
     parseGeneratedMediaResourceAddress, parseSourceDocumentResourceAddress, type ArtifactReference, type GeneratedMediaReference } from '../src/workspace/artifacts.ts'
@@ -62,7 +62,12 @@ test('source Markdown media never resolves against Hub filesystem or invents an 
     assert.deepEqual(request, { source: reference.source, document: { kind: 'file', path: '/repo/assets/chart one.png', machineId: 'machine-alpha' } })
     assert.equal(sourceDocumentImageUrl(reference.source, './chart.png', base), undefined)
     assert.equal(sourceDocumentPath('https://elsewhere.test/photo.png', '/repo/doc.md'), undefined)
-    assert.equal(sourceDocumentPath('file:///etc/passwd', '/repo/doc.md'), undefined)
+    assert.equal(sourceDocumentPath('file://another-host/etc/passwd', '/repo/doc.md'), undefined)
+    const localFile = sourceDocumentImageUrl(reference.source, 'file:///repo/assets/图.png', base)!
+    assert.equal(new URL(localFile).origin, new URL(base).origin)
+    assert.deepEqual(JSON.parse(new URL(localFile).searchParams.get('request')!), {
+        source: reference.source, document: { kind: 'file', path: '/repo/assets/图.png', machineId: 'machine-alpha' },
+    })
     assert.equal(sourceDocumentPath('%00wrong', '/repo/doc.md'), undefined)
     assert.equal(sourceDocumentPath('%xx', '/repo/doc.md'), undefined)
     assert.equal(sourceDocumentPath('../../../../chart.png', '/repo/docs/document.md'), '/chart.png')

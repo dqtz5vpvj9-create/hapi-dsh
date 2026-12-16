@@ -115,3 +115,16 @@ test('the source composer preserves native injected attachment ownership and ret
   expect(bridge.captureFiles(owner.sessionId!, ['fixture'])[0]?.file).toBe(file)
   view.unmount(); bridge.dispose()
 })
+
+test('an image-ineligible source reports a selected image before upload and keeps eligible files', () => {
+  const onAddFiles = vi.fn()
+  const ctx = { locale: { getSnapshot: () => ({ active: 'zh-CN' }) }, conversation: { input: { for: () => ({ focus() {} }) } } } as unknown as Context
+  const props = { canAcceptDrop: true, inputActions: {}, onAddFiles,
+    sessionBinding: { session: { metadata: { getSnapshot: () => ({ capabilities: { images: false } }), subscribe: () => () => {} } } } } as unknown as ComposerAttachmentsProps
+  const view = render(<CompactAttachmentButton ctx={ctx} props={props}/>)
+  expect(screen.getByRole('button')).toHaveAttribute('title', '当前会话不支持图片附件。')
+  const file = new File(['note'], 'note.txt', { type: 'text/plain' })
+  fireEvent.change(view.container.querySelector('input')!, { target: { files: [new File(['pic'], 'pic.png', { type: 'image/png' }), file] } })
+  expect(onAddFiles).toHaveBeenCalledWith([file])
+  expect(screen.getByRole('alert')).toHaveTextContent('当前会话不支持图片附件。')
+})

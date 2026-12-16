@@ -4,7 +4,7 @@ import test from 'node:test'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots'
+import { SlotCore } from '@deepseek-ai/dsh-client-ui-slots/src/client/index.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import { prepareOfficialBrowserLibrary, resolveOfficialBrowserDependency } from './contracts/official-browser-library.ts'
 

@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createPaneBootGate, shouldBootPane } from '../src/client/surface/lazy-pane.ts'
+import { createPaneStop } from '../src/client/pane-retention.ts'
 import { HostBootQueue } from '../src/client/surface/host-boot-queue.ts'
 import { prefetchPaneArtifacts } from '../src/client/surface/prefetch.ts'
 
@@ -133,4 +134,26 @@ test('restored resource graphs wait for coherent foreground/idle; explicit focus
         assert.deepEqual(started, ['file3', 'file1', 'file4'])
         releases.get('file4')!()
     } finally { queue.dispose(); for (const release of releases.values()) release() }
+})
+
+test('createPaneStop retires synchronously before React unmount cleanup updates, and defers root unmount to microtask', async () => {
+    let retired = false, unmounted = false, renderCallsAfterStop = 0
+    const stop = createPaneStop(() => { retired = true }, async () => { unmounted = true })
+    const update = () => {
+        if (retired || unmounted) return
+        if (unmounted) throw new Error('React #409: Cannot update an unmounted root.')
+        renderCallsAfterStop++
+    }
+    // 1. Synchronous store subscriber (`reconcilePanes`) calls `stop()`
+    const stopping = stop()
+    assert.equal(retired, true, 'retire runs synchronously so same-commit layout effect cleanup sees retired=true')
+    assert.equal(unmounted, false, 'root unmount is deferred out of the synchronous React commit stack')
+    // 2. Same-commit `<RemoteSession>` useLayoutEffect cleanup calls `view.update(...)`
+    update()
+    assert.equal(renderCallsAfterStop, 0, 'retired pane ignores post-close cleanup update instead of rendering on unmounted root')
+    // 3. Microtask completes root unmount exactly once
+    await stopping
+    assert.equal(unmounted, true)
+    await stop()
+    assert.equal(unmounted, true)
 })

@@ -21,7 +21,7 @@ async function seed(access: SourceStorage, ...records: NativeActionRecord[]): Pr
       JSON.stringify({ version: 1, sessionId: record.sessionId, intent: record.intent })))
   }
 }
-function controlledOwner(access: SourceStorage) {
+function controlledOwner(access: SourceStorage, pauseAtRead = 1) {
   const gate = Promise.withResolvers<void>(), entered = Promise.withResolvers<void>()
   let reads = 0, calls = 0, receipts = 0
   const owner = new NativeActionOwner({ async call() { calls++; throw new Error('Restore must not send') }, async receipt() { receipts++; throw new Error('Restore must not query native receipts') } },
@@ -29,7 +29,7 @@ function controlledOwner(access: SourceStorage) {
       const ledger = new RemoteOperationLedger(target)
       return { transition: (id, update, mirror) => ledger.transition(id, update, mirror), async read(id) {
         const raw = await ledger.read(id)
-        if (target.scope === access.scope) { reads++; entered.resolve(); await gate.promise }
+        if (target.scope === access.scope && ++reads === pauseAtRead) { entered.resolve(); await gate.promise }
         return raw
       } }
     } })
@@ -100,7 +100,7 @@ test('a revoked target cannot reappear from a previously read accepted plan whil
   const other = { ...plan('plan:other'), sessionId: 'hhpi:machine:source:codex:other',
     request: { ...plan('plan:other').request, params: { threadId: 'other' } } }
   await seed(access, revoked, other)
-  const f = controlledOwner(access); t.after(() => f.owner.dispose()); f.owner.setStorage(access)
+  const f = controlledOwner(access, 2); t.after(() => f.owner.dispose()); f.owner.setStorage(access)
   await f.entered.promise
   const pending = f.owner.restore()
   await f.owner.revokeSession(sessionId)
@@ -109,5 +109,22 @@ test('a revoked target cannot reappear from a previously read accepted plan whil
   assert.equal(f.owner.get(other.sessionId, other.intent)?.phase, 'accepted')
   assert.equal(await new RemoteOperationLedger(access).read(nativeActionKey(sessionId, revoked.intent)), null)
   await assert.rejects(f.owner.submit({ sessionId, intent: revoked.intent, kind: 'plan', request: revoked.request }), /was revoked/)
+  assert.equal(f.counts().calls + f.counts().receipts, 0)
+})
+
+test('restore rechecks an absent operation under the writer lock before retiring an index left by another tab', async t => {
+  const access = { storage: new BrowserStorage(), scope: 'raced-restore' }, record = plan('plan:other-tab')
+  const id = nativeActionKey(record.sessionId, record.intent)
+  const key = nativeActionStoragePrefix(access.scope) + encodeURIComponent(id)
+  access.storage.setItem(key, JSON.stringify({ version: 1, sessionId, intent: record.intent }))
+  const f = controlledOwner(access)
+  t.after(() => f.owner.dispose())
+  f.owner.setStorage(access)
+  await f.entered.promise
+  await seed(access, record)
+  f.gate.resolve()
+  await new Promise<void>(resolve => f.owner.subscribe(resolve))
+  assert.deepEqual(f.owner.get(sessionId, record.intent), record)
+  assert.ok(access.storage.getItem(key))
   assert.equal(f.counts().calls + f.counts().receipts, 0)
 })

@@ -94,3 +94,29 @@ test('upload checkpoint waits for the originating input commit and its durable s
     save.resolve(); await act(async () => { await upload; }); expect(completed).toBe(true);
     stopLeft(); stopRight(); view.unmount(); bridge.dispose(); expect(provided.has('sourceComposer')).toBe(false);
 });
+
+test('remote-path images retain the original preview and wait for the official staged receipt', () => {
+    const original = { component: () => null, options: {} };
+    let Seat!: ComponentType<ComposerAttachmentsProps>;
+    const sessionId = 'hhpi:machine:source:pi:thread' as SessionId;
+    const metadata = { subscribe: () => () => {}, getSnapshot: () => ({ capabilities: { images: true, imageDelivery: 'remote-path' } }) };
+    const staged: Record<string, unknown> = {};
+    const rebind = vi.fn(() => { staged.photo = { status: 'uploading' }; });
+    const ctx = { slots: { entries: () => [original], subscribe: () => () => {},
+        register: (_options: unknown, component: typeof Seat) => { Seat = component; return () => {}; } },
+        reflect: { provide: () => () => {} }, locale: { getSnapshot: () => ({ active: 'en' }) },
+        conversation: { fileUploads: { getSnapshot: () => staged }, rebindDraftFiles: rebind },
+    } as unknown as Context;
+    const bridge = installSourceComposerBridge(ctx), file = new File(['fixture'], 'photo.png', { type: 'image/png' });
+    const props = { sessionId, sessionBinding: { session: { metadata } }, inputActions: {}, canAcceptDrop: true,
+        attachments: [{ id: 'photo', kind: 'image', previewUrl: 'blob:original', file }], uploads: {},
+        onAddFiles() {}, onRemoveAttachment() {} } as unknown as ComposerAttachmentsProps;
+    const ids = ['photo' as ComposerAttachment['id']];
+    const view = render(<Seat {...props}/>);
+    expect(rebind).toHaveBeenCalledExactlyOnceWith(sessionId, ids, true);
+    expect(bridge.inspectSubmission(sessionId, props.inputActions!, ids)).toBe('uploading');
+    view.rerender(<Seat {...props} uploads={{ photo: { status: 'ready', receiptId: 'staged' as never } }}/>);
+    expect(bridge.inspectSubmission(sessionId, props.inputActions!, ids)).toBe('ready');
+    expect(bridge.captureFiles(sessionId, ids, props.inputActions!)[0]).toBe(props.attachments[0]);
+    view.unmount(); bridge.dispose();
+});

@@ -30,11 +30,11 @@ async function fixture(path: string, context: () => AppServiceContext) {
     const controller = new AppServicesController(ctx, { context, notifications, readStatePath: path })
     const invoke = <K extends 'appReadState' | 'appReadStates' | 'appReadStateWrite'>(method: K, request: AppServiceRequest<K>, signal?: AbortSignal) =>
         gateway.invoke({ peer: connection.browserPeer, namespace: 'appServices', method, args: { request }, ...(signal ? { signal } : {}) }) as Promise<AppServiceResponse<K>>
-    return { ctx, controller, invoke, async close() { await ctx.fiber.dispose(); await notifications.close() } }
+    return { ctx, controller, invoke, gateway, connection, async close() { await ctx.fiber.dispose(); await notifications.close() } }
 }
 
 test('owned application read state is private, survives Controller disposal, and accepts only server-derived account/origin/source scope', async () => {
-    const directory = await mkdtemp('/mnt/cache/data-cache/hhpi-read-controller-'), path = join(directory, 'read.sqlite')
+    const directory = await mkdtemp(join(process.env.TMPDIR ?? '/mnt/cache/data-cache', 'hhpi-read-controller-')), path = join(directory, 'read.sqlite')
     let current = scope, denied = false
     const context = (): AppServiceContext => ({ scope: current, authorizeSource(route) { if (denied || route.hostId !== 'local') throw new Error('Original source grant revoked') } })
     let f = await fixture(path, context)
@@ -61,7 +61,7 @@ test('owned application read state is private, survives Controller disposal, and
 
 test('caller cancellation and service disposal during original authorization cannot commit a late read intent', async () => {
     for (const stop of ['caller', 'service'] as const) {
-        const directory = await mkdtemp('/mnt/cache/data-cache/hhpi-read-cancel-'), path = join(directory, 'read.sqlite')
+        const directory = await mkdtemp(join(process.env.TMPDIR ?? '/mnt/cache/data-cache', 'hhpi-read-cancel-')), path = join(directory, 'read.sqlite')
         const entered = Promise.withResolvers<void>(), release = Promise.withResolvers<void>(), caller = new AbortController()
         const f = await fixture(path, () => ({ scope, async authorizeSource() { entered.resolve(); await release.promise } }))
         try {
@@ -76,3 +76,19 @@ test('caller cancellation and service disposal during original authorization can
         } finally { release.resolve(); await f.close(); await rm(directory, { recursive: true }) }
     }
 })
+
+
+test('the installed gateway admits flat and named read-state arguments with the same source authorization', async t => {
+    const seen: AppSourceRoute[] = [];
+    const f = await fixture(':memory:', () => ({ scope, authorizeSource(value) { seen.push(value); } }));
+    t.after(() => f.close());
+    const read = (method: string, args: Record<string, unknown>) => f.gateway.invoke({
+        peer: f.connection.browserPeer, namespace: 'appServices', method, args,
+    });
+    for (const args of [{ sources: [source] }, { request: { sources: [source] } }]) {
+        assert.deepEqual(await read('appReadStates', args), [null]);
+    }
+    assert.equal(await read('appReadState', { source }), null);
+    assert.deepEqual(seen, [source, source, source]);
+    await assert.rejects(read('appReadStates', { sources: [], request: { sources: [source] } }));
+});

@@ -50,6 +50,8 @@ test('cancelled staging releases observers and can be parked and reused without 
         requestAnimationFrame(callback: () => void) { const id = ++sequence; frames.set(id, callback); return id },
         cancelAnimationFrame(id: number) { frames.delete(id) },
         setTimeout(callback: () => void) { const id = ++sequence; timers.set(id, callback); return id },
+        setInterval(callback: () => void) { const id = ++sequence; timers.set(id, callback); return id },
+        clearInterval(id: number) { timers.delete(id) },
         clearTimeout(id: number) { timers.delete(id) },
     }
     const surface = (): HTMLElement => ({ inert: false, dataset: {}, ownerDocument: { defaultView: window },

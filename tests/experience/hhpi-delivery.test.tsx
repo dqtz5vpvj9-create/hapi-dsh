@@ -8,6 +8,8 @@ import type { SessionRequestId } from '@deepseek-ai/dsh-api-session-controller/t
 import { SourceDeliveryStatus } from '../../src/client/remote-controls.tsx'
 import { memoryOperations } from '../fixtures/operation-transactions.ts'
 import { RemoteOutbox } from '../../src/client/remote-outbox.ts'
+import { SourceDirectories } from '../../src/client/source-capabilities.ts'
+import { CODEX_SKILL_REFERENCE, nativeReferencePart } from '../../src/client/remote-structured-input.ts'
 import { RemoteSourceSession } from '../../src/client/remote-sessions.ts'
 import { RemotePaneSession } from '../../src/client/remote-reading-session.ts'
 import { RemoteSourceHistory } from '../../src/client/remote-history.ts'
@@ -23,6 +25,31 @@ vi.mock('@deepseek-ai/dsh-client-ui-primitives', async () => (await import('../f
 afterEach(cleanup)
 const metadata: SourceSession = { id: 'hhpi:machine:source:codex:thread', machineId: 'machine', sourceId: 'source', engine: 'codex', nativeId: 'thread', title: 'Synthetic source',
   cwd: '/synthetic', updatedAt: 1, status: 'idle', activeTurnId: null, pendingRequests: [], capabilities: { send: true, steer: false, cancel: false, approve: false, files: false } }
+
+test('client-owned skill prompts resolve the catalog of the selected source before sending', async () => {
+  const source: SourceSession = { ...metadata, id: 'hhpi:machine:agy:antigravity:thread', sourceId: 'agy', engine: 'antigravity',
+    capabilities: { ...metadata.capabilities, queueOwner: 'client' } }
+  const page = { session: source, epoch: 'epoch', version: 1, entries: [], before: null, after: null, hasBefore: false, hasAfter: false, context: [] }
+  const history = new RemoteSourceHistory(source.id, { read: async () => page, async *changes() {} })
+  const ref = '/synthetic/skills/review/SKILL.md'
+  const nativeCall = vi.fn(async () => ({ ok: true, value: { status: 'accepted', result: {
+    data: [{ skills: [{ name: 'review', path: ref, enabled: true }] }],
+  } } }))
+  const operate = vi.fn(async (op: SourceOperation) => ({ ok: true, value: { sessionId: source.id, operationId: op.operationId, status: 'accepted' } }))
+  const api = { nativeCall, nativeCapabilities: async () => ({ ok: true, value: { methods: { 'skills/list': 'read' } } }),
+    operate, read: async () => ({ ok: true, value: page }) } as unknown as HhpiRemoteApi
+  const directories = new SourceDirectories(api, source.machineId, 'account', 1)
+  const owner = new RemoteSourceSession(source.id as SessionId, source, history, api, undefined, directories)
+  try {
+    await owner.ready
+    const skill = nativeReferencePart({ source: CODEX_SKILL_REFERENCE, ref, name: 'review', label: 'Review', description: '' })
+    const content = [skill, { type: 'text' as const, text: 'please' }]
+    const { requestId } = owner.beginSubmission({ content, text: 'Review please', mode: 'queue', attachments: [] })
+    expect(await owner.prompt(content, 'queue', undefined, requestId)).toMatchObject({ ok: true })
+    expect(nativeCall).toHaveBeenCalledWith({ sourceId: 'agy', method: 'skills/list', params: { cwds: [source.cwd] } }, expect.any(AbortSignal))
+    expect(operate).toHaveBeenCalledWith(expect.objectContaining({ sessionId: source.id, operationId: requestId, text: '/review please' }))
+  } finally { owner.dispose(); history.dispose(); directories.dispose() }
+})
 
 test('accepted delivery stays silent in the status bar while outbox retains it until its message is observed', async () => {
   const receipt = Promise.withResolvers<SourceReceipt>(), operation = { sessionId: metadata.id, operationId: 'receipt-wait', kind: 'send' as const, text: 'Synthetic saved text' }
@@ -54,7 +81,7 @@ test('a refused saved message explains its outcome and can be explicitly dismiss
   try {
     render(<SourceDeliveryStatus session={{ deliveries: outbox.view(metadata.id), discardSubmission: id => outbox.discard(id) }} zh/>)
     outbox.enqueue(operation); outbox.start(operation.operationId); outbox.acceptCatalog([metadata])
-    expect(await screen.findByRole('alert')).toHaveTextContent('Synthetic permission refused')
+    expect(await screen.findByRole('alert')).toHaveTextContent('暂时无法确认消息发送状态。')
     expect(screen.getByRole('alert')).toHaveTextContent(`「${operation.text}」`)
     await userEvent.click(screen.getByRole('button', { name: '移除' }))
     expect(screen.queryByRole('alert')).not.toBeInTheDocument(); expect(calls).toBe(1)
@@ -96,7 +123,7 @@ test('an indeterminate message shows the Chinese delivery explanation and indepe
   const resendSubmission = vi.fn(async () => {}), discardSubmission = vi.fn()
   const session = { deliveries: { getSnapshot: () => rows, subscribe: () => () => {} }, resendSubmission, discardSubmission }
   const ui = render(<SourceDeliveryStatus session={session} zh/>)
-  expect(screen.getByRole('status')).toHaveTextContent('上一条消息发送中断，未确认是否已送达（不会阻塞新消息发送）。')
+  expect(screen.getByRole('status')).toHaveTextContent('尚未确认上一条消息是否送达，你仍可发送新消息。')
   expect(screen.getByRole('status')).toHaveTextContent('「' + '甲'.repeat(39) + '🙂…」')
   expect(screen.getByRole('status')).not.toHaveTextContent('截断内容')
   expect(screen.queryByText(rows[0]!.message)).not.toBeInTheDocument()
@@ -106,7 +133,7 @@ test('an indeterminate message shows the Chinese delivery explanation and indepe
   await userEvent.click(screen.getByRole('button', { name: '移除' }))
   expect(discardSubmission).toHaveBeenCalledExactlyOnceWith(operation.operationId)
   ui.rerender(<SourceDeliveryStatus session={session} zh={false}/>)
-  expect(screen.getByRole('status')).toHaveTextContent(rows[0]!.message)
+  expect(screen.getByRole('status')).toHaveTextContent('Delivery is unconfirmed. You can still send new messages.')
   expect(screen.getByRole('button', { name: 'Resend' })).toBeEnabled()
 })
 

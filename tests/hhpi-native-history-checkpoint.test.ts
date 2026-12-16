@@ -37,8 +37,9 @@ async function fixture(turns = 200, active = false) {
     let rejectedTurn: string | undefined;
     let beforeBody: ((turn: string) => Promise<void>) | undefined;
     let beforeRead: (() => void) | undefined;
+    let generation = 1;
     const make = () => {
-        const rpc = { online: true, currentGeneration: 1, connect: async () => ({ codexHome: home }), dispose: async () => {},
+        const rpc = { online: true, get currentGeneration() { return generation; }, connect: async () => ({ codexHome: home }), dispose: async () => {},
             onNotification: (listener: (frame: NativeNotification) => void) => { notifications.add(listener); return () => { notifications.delete(listener); }; }, onRequest: () => () => {}, onDisconnect: () => () => {},
             request: async (method: string, params: Record<string, unknown>) => {
                 calls.push({ method, params });
@@ -57,7 +58,7 @@ async function fixture(turns = 200, active = false) {
         } as unknown as CodexRpc;
         return new DirectCodexAdapter({ id: source.sourceId, machineId: source.machineId, engine: source.engine }, join(home, 'projection'), { rpc, pollMs: 60_000 });
     };
-    return { home, db, native, calls, make, answers, notify: (frame: NativeNotification) => { for (const listener of notifications) listener(frame); }, bodyCalls: () => calls.filter(call => call.method === 'thread/items/list'),
+    return { home, db, native, calls, make, answers, reconnect: () => { generation++; }, notify: (frame: NativeNotification) => { for (const listener of notifications) listener(frame); }, bodyCalls: () => calls.filter(call => call.method === 'thread/items/list'),
         rejectTurn: (turn: string | undefined) => { rejectedTurn = turn; },
         beforeRead: (hook: () => void) => { beforeRead = hook; },
         beforeBody: (hook: (turn: string) => Promise<void>) => { beforeBody = hook; },
@@ -217,14 +218,30 @@ for (const rewrite of [false, true]) test(`native locate ${rewrite ? 'rejects an
 });
 
 
+test('timestamp-only header refresh does not restart a cold native locate', async () => {
+    const f = await fixture(40), adapter = f.make();
+    let headers = 0;
+    f.beforeRead(() => {
+        if (++headers === 2) {
+            f.native.updatedAt++;
+            f.notify({ method: 'thread/started', params: { thread: { ...f.native } } });
+        }
+    });
+    try {
+        const location = await adapter.locatePosition(sourceId, { turnId: 'turn-3', itemId: 'item-1' });
+        assert.equal(headers, 2);
+        assert.equal(location.seq, (3 * 4 + 3) * 8 + 1);
+    } finally { await adapter.dispose(); await f.dispose(); }
+});
+
 test('a cold native locate reobserves superseded shared preparation before resolving its original position', async () => {
     const f = await fixture(40), adapter = f.make();
     let headers = 0;
     f.beforeRead(() => {
         headers++;
         if (headers === 2 || headers === 3) {
-            f.native.updatedAt++;
-            f.notify({ method: 'thread/started', params: { thread: { ...f.native } } });
+            // A new connection invalidates in-flight history reads even for the same thread.
+            f.reconnect();
         }
     });
     try {

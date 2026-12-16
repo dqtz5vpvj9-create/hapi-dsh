@@ -35,7 +35,8 @@ test('independent official Client graph stores persist the same keys without tou
     assert.equal(storageB.getItem('dsh.sessions.current'), '{"sessionId":"source-b"}')
     const restoredA = createGraphStore(graphStorage(storage, 'runner', 'pane-a'), source)
         .createSnapshotStore({}, { persist: { name: 'dsh.sessions.current' } })
-    assert.deepEqual(restoredA.getSnapshot(), { sessionId: 'source-a' })
+    assert.deepEqual(restoredA.getSnapshot(), {})
+    assert.equal(data.size, 1)
     storageA.clear()
     assert.equal(storageA.getItem('dsh.sessions.current'), null)
     assert.equal(storageB.getItem('dsh.sessions.current'), '{"sessionId":"source-b"}')
@@ -51,14 +52,14 @@ test('reload checkpoints detect failed or overwritten plugin writes without inte
         clear: () => { data.clear() }, key: index => [...data.keys()][index] ?? null,
         get length() { return data.size },
     }
-    const pane = graphStorage(storage, 'machine', 'pane');
+    const pane = graphStorage(storage, 'machine', 'shared');
     pane.setItem('opaque-plugin-draft', 'first'); pane.checkpoint();
     deny = true;
     // Matches an upstream consumer swallowing a browser quota exception.
     try { pane.setItem('opaque-plugin-draft', 'new unsaved text') } catch { /* plugin owns the exception */ }
     assert.throws(() => pane.checkpoint(), /did not reach browser storage/u);
     deny = false; pane.setItem('opaque-plugin-draft', 'new unsaved text'); pane.checkpoint();
-    storage.setItem('hapi-dsh:host:machine:pane:pane:opaque-plugin-draft', 'another browser tab');
+    storage.setItem('hapi-dsh:host:machine:shared:opaque-plugin-draft', 'another browser tab');
     assert.throws(() => pane.checkpoint(), /did not reach browser storage/u);
     pane.removeItem('opaque-plugin-draft'); pane.checkpoint();
 });

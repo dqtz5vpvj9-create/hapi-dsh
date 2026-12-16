@@ -9,7 +9,8 @@ import { Socket } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Duplex } from 'node:stream';
 import { Context } from '@deepseek-ai/cordis';
-import SessionStore, { SessionId } from '@deepseek-ai/dsh-session';
+import SessionStore from '@deepseek-ai/dsh-session-store'
+import { SessionId } from '@deepseek-ai/dsh-session';
 import { createUserMessage, createAssistantMessage, ToolCallId } from '@deepseek-ai/dsh-llm';
 import { ApprovalRequestId } from '@deepseek-ai/dsh-user-approval/types';
 import { FederationHub, type FederationMount } from '../src/hub/federation.ts';
@@ -287,6 +288,8 @@ test('application body/path/channel limits fail locally and release capacity wit
     await assert.rejects(f.hub.readApplication(machineId, `${SOURCE_ATTENTION_PATH}/catalog`, f.lifetime.signal), /channel limit/);
     for (const controller of controllers) controller.abort();
     assert.ok((await settled).every(result => result.status === 'rejected'));
+    await until(() => f.activePolls.size === 0, 'Aborted application polls did not release Runner channels');
+    await delay(25);
     f.hold(false); assert.equal((await f.client.listSources(machineId, f.lifetime.signal)).length, 4);
     assert.ok(f.upstreamRequests.every(request => request.method === 'GET'));
 })
@@ -296,3 +299,36 @@ test('malformed source event identities and expired Runner authentication never 
     await iterator.next(); f.publish('wrong-source', 'hhpi:another-machine:another-source:codex:thread'); await assert.rejects(iterator.next(), /502/);
     f.denyConnection(); await assert.rejects(f.client.listSources(machineId, f.lifetime.signal), /401/);
 })
+
+
+test('attention breaker shares a transient refusal across operations and expires without caching a missing source', async t => {
+    t.mock.timers.enable({ apis: ['Date'], now: 1000 });
+    let status = 504, calls = 0;
+    const client = createSourceAttentionClient({ async readApplication() {
+        calls++; return { status, body: new Uint8Array() };
+    } });
+    const signal = new AbortController().signal;
+    await assert.rejects(client.authorize(machineId, sourceRoute(), signal), /504/);
+    status = 404;
+    await assert.rejects(client.locate(machineId, sourceRoute(), signal), /503/);
+    assert.equal(calls, 1);
+    t.mock.timers.tick(15_000);
+    assert.equal(await client.locate(machineId, sourceRoute(), signal), null);
+    await assert.rejects(client.authorize(machineId, sourceRoute(), signal), /404/);
+    assert.equal(calls, 3);
+});
+
+test('a stalled foreground attention read cancels the carrier at its deadline', async t => {
+    t.mock.timers.enable({ apis: ['Date', 'setTimeout'], now: 1000 });
+    let calls = 0;
+    const client = createSourceAttentionClient({ readApplication(_host, _path, signal) {
+        calls++;
+        return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    } });
+    const signal = new AbortController().signal;
+    const result = assert.rejects(client.authorizeMany!(machineId, [sourceRoute()], signal), /503/);
+    t.mock.timers.tick(2500);
+    await result;
+    await assert.rejects(client.requestState(machineId, requestTarget(), signal), /503/);
+    assert.equal(calls, 1);
+});

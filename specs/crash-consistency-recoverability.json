@@ -1,0 +1,338 @@
+{
+  "specVersion": 1,
+  "title": "HHPI Crash Consistency & Crash Recoverability Specification",
+  "purpose": "Mandates crash consistency (fault isolation, atomic durable writes, no torn state) and crash recoverability (no silent infinite hang, no opaque meaningless error codes, bounded self-healing, and atomic deploy rollback) across ds-harness-remote, hapi-dsh Web, and dsh-Go Android.",
+  "invariants": [
+    {
+      "id": "C1.auxiliary_projection_fault_isolation",
+      "category": "crash_consistency",
+      "requirement": "Core transcript hydration/snapshot commit (events, hydrated, staleHistory, blank, syncSessionCache) MUST precede and remain isolated from auxiliary projections (reconcileAntigravityNativeGoal, cacheImageAttachments, applyPromptTitle). Auxiliary faults MUST be caught, logged, tracked in session.auxiliaryFaults, and automatically cleared on the next healthy pass. Native terminal control state is authoritative runtime input, not auxiliary transcript enrichment.",
+      "codeAssertions": [
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+          "pattern": "private runAuxiliaryProjection\\(session: AcpSessionState, stage: string, fn: \\(\\) => void\\)",
+          "description": "Fault isolation boundary helper exists in AcpVirtualHarness"
+        },
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+          "pattern": "runAuxiliaryProjection\\(session, 'reconcileAntigravityNativeGoal'",
+          "description": "Native goal reconciliation runs inside auxiliary fault boundary"
+        }
+      ],
+      "executableTest": {
+        "runner": "plugin-vitest",
+        "file": "ds-harness-remote/packages/plugin/tests/crash-consistency-recoverability.test.ts",
+        "testName": "C1: auxiliary projection crash in reconcileAntigravityNativeGoal is isolated without bricking session reads and self-heals on next healthy read"
+      }
+    },
+    {
+      "id": "C2.durable_state_atomic_and_corrupt_self_heal",
+      "category": "crash_consistency",
+      "requirement": "Durable state files MUST be written atomically (temp file + rename) and MUST quarantine corrupt persisted JSON on load so subsequent atomic saves self-heal disk state without crashing session load.",
+      "codeAssertions": [
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/acp-ledger-db.ts",
+          "pattern": "renameSync\\(tmp, this\\.path\\)",
+          "description": "Atomic temp-file + rename persistence alongside SQLite WAL in AcpLedgerDb"
+        },
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/acp-ledger-db.ts",
+          "pattern": "renameSync\\(this\\.jsonPath, this\\.jsonPath \\+ '\\.corrupt-'",
+          "description": "Corrupt persisted JSON mirror quarantine and SQLite self-heal on load"
+        }
+      ],
+      "executableTest": {
+        "runner": "plugin-vitest",
+        "file": "ds-harness-remote/packages/plugin/tests/crash-consistency-recoverability.test.ts",
+        "testName": "C2: AcpDurableStateStore quarantines corrupt persisted JSON on load and self-heals on subsequent atomic save"
+      }
+    },
+    {
+      "id": "C3.programming_crash_semantic_separation",
+      "category": "crash_recoverability",
+      "requirement": "Deterministic runtime crashes (ReferenceError, TypeError, SyntaxError, RangeError, EvalError, URIError, INTERNAL_ERROR) MUST NEVER be disguised as retryable HISTORY_UNAVAILABLE; remoteError() MUST classify them as sourceCode='INTERNAL_ERROR', retryable=false, with structured recoveryAction and human-readable recoveryHint.",
+      "codeAssertions": [
+        {
+          "file": "ds-harness-remote/packages/native-runtime/src/remote/errors.ts",
+          "pattern": "export function isProgrammingCrash\\(",
+          "description": "Programming crash classifier exists in native-runtime errors"
+        },
+        {
+          "file": "ds-harness-remote/packages/native-runtime/src/remote/errors.ts",
+          "pattern": "export function describeSourceRecovery\\(",
+          "description": "Structured recovery descriptor helper exists"
+        },
+        {
+          "file": "ds-harness-remote/packages/native-runtime/src/remote/service.ts",
+          "pattern": "const programmingCrash = isProgrammingCrash\\(error\\)",
+          "description": "remoteError unconditionally detects deterministic programming crashes (including wrapped SourceError causes)"
+        }
+      ],
+      "executableTest": {
+        "runner": "native-runtime-tsx",
+        "file": "ds-harness-remote/packages/native-runtime/tests/crash-consistency-recoverability.test.ts",
+        "testName": "C3: deterministic programming crashes map to non-retryable INTERNAL_ERROR with actionable recoveryHint, never HISTORY_UNAVAILABLE"
+      }
+    },
+    {
+      "id": "C4.web_no_silent_death_no_opaque_code",
+      "category": "no_silent_death",
+      "requirement": "Web client MUST fail fast on INTERNAL_ERROR / non-retryable runtime crashes (never silently retry forever), translate them into actionable localized recovery guidance (never raw opaque error codes), and recover seamlessly on the next read once healthy.",
+      "codeAssertions": [
+        {
+          "file": "hapi-dsh/src/client/remote-read-recovery.ts",
+          "pattern": "if \\(isNonRetryableInternalCrash\\(error\\)\\) return false",
+          "description": "Web recoverableSourceRead refuses to blindly retry INTERNAL_ERROR crashes"
+        },
+        {
+          "file": "hapi-dsh/src/client/error-policy.ts",
+          "pattern": "INTERNAL_ERROR\\\\b\\|ReferenceError",
+          "description": "Web error policy translates INTERNAL_ERROR into actionable recovery guidance"
+        }
+      ],
+      "executableTest": {
+        "runner": "hapi-tsx",
+        "file": "hapi-dsh/tests/crash-consistency-recoverability.test.ts",
+        "testName": "C4 Web: INTERNAL_ERROR fails fast without silent infinite retry, produces actionable human copy, and recovers cleanly once host heals"
+      }
+    },
+    {
+      "id": "C5.go_no_silent_death_and_bounded_sync_visibility",
+      "category": "no_silent_death",
+      "requirement": "Android dsh-Go client MUST fail fast on INTERNAL_ERROR with localized recovery copy + Resync action, and on persistent transient HISTORY_UNAVAILABLE (>= 3 retries) MUST surface a diagnostic SessionErrorEvent in the sync banner while keeping background self-healing active.",
+      "codeAssertions": [
+        {
+          "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart",
+          "pattern": "bool _isNonRetryableCrash\\(DshRemoteException error\\)",
+          "description": "dsh-Go hhpi_client rejects non-retryable crashes from transient retry loop"
+        },
+        {
+          "file": "dsh-Go/packages/dsh_client/lib/src/hhpi_client.dart",
+          "pattern": "if \\(failures == 3\\)",
+          "description": "dsh-Go hhpi_client surfaces diagnostic SessionErrorEvent on persistent sync failure"
+        },
+        {
+          "file": "dsh-Go/app/lib/state/engine_error_text.dart",
+          "pattern": "DshRemoteException\\(details: \\{'sourceCode': 'INTERNAL_ERROR'\\}\\)",
+          "description": "dsh-Go engine_error_text translates INTERNAL_ERROR into actionable localized guidance"
+        }
+      ],
+      "executableTest": {
+        "runner": "dsh-go-dart",
+        "file": "dsh-Go/packages/dsh_client/test/hhpi_reconnect_test.dart",
+        "testName": "C4 Go: INTERNAL_ERROR fails fast without silent infinite retry"
+      }
+    },
+    {
+      "id": "C6.pipeline_typecheck_and_atomic_deploy_rollback",
+      "category": "pipeline_safety",
+      "requirement": "Sync/deploy scripts MUST unconditionally typecheck packages/plugin via tsc --noEmit (never bypassed by --skip-gate), snapshot the previous known-good live dist before overwriting, verify live session reads + zero new INTERNAL_ERROR anomalies after restart, and automatically roll back on failure.",
+      "codeAssertions": [
+        {
+          "file": "hapi-dsh/scripts/fast-sync-live.mjs",
+          "pattern": "tscBin, '-p', 'tsconfig\\.json', '--noEmit'",
+          "description": "fast-sync-live unconditionally typechecks packages/plugin"
+        },
+        {
+          "file": "hapi-dsh/scripts/win-ops.mjs",
+          "pattern": "tscBin, '-p', 'tsconfig\\.json', '--noEmit'",
+          "description": "win-ops unconditionally typechecks packages/plugin"
+        },
+        {
+          "file": "hapi-dsh/scripts/fast-sync-live.mjs",
+          "pattern": "hapi-last-good-release",
+          "description": "fast-sync-live snapshots previous known-good live dist for automatic rollback"
+        },
+        {
+          "file": "hapi-dsh/scripts/fast-sync-live.mjs",
+          "pattern": "runPostDeploySmokeAndRollback",
+          "description": "fast-sync-live runs post-deploy live read + anomaly smoke check with auto-rollback"
+        }
+      ]
+    },
+    {
+      "id": "C7.failed_turn_error_durability",
+      "category": "no_silent_death",
+      "requirement": "Upstream turn errors (e.g. HTTP 429 quota exhausted via prompt_failed) MUST be durably recorded in AcpDurableStateStore (lastTurnError) and reconciled onto disk-hydrated synthetic aborted/system turns even after USER_INPUT lands on disk or the host/runner restarts, clearing automatically once a newer healthy turn completes.",
+      "codeAssertions": [
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-live.ts",
+          "pattern": "session\\.lastTurnError\\s*=\\s*\\{",
+          "description": "virtual-live persists lastTurnError on prompt_failed outcome"
+        },
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+          "pattern": "const isSyntheticSystemAbort = endReason\\.kind === 'aborted' && record\\(endReason\\.reason\\)\\.kind === 'system'",
+          "description": "restorePromptHistory upgrades synthetic aborted/system turns using durable lastTurnError"
+        },
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-state-machine.ts",
+          "pattern": "lastTurnError\\?: AcpSessionState\\['lastTurnError'\\]",
+          "description": "PersistedAcpSessionState includes durable lastTurnError"
+        }
+      ],
+      "executableTest": {
+        "runner": "plugin-vitest",
+        "file": "ds-harness-remote/packages/plugin/tests/crash-consistency-recoverability.test.ts",
+        "testName": "C7: upstream prompt_failed error survives disk USER_INPUT hydration and host restart without degrading into silent system-aborted 0s turn"
+      }
+    },
+    {
+      "id": "C8.resumable_pipelined_file_download",
+      "category": "crash_consistency_and_recoverability",
+      "requirement": "Large remote file downloads MUST survive transient network drops, HTTP 5xx, user cancellation, widget disposal, and process crashes via atomic version-keyed checkpoints (.resume.part + .resume.meta) with per-window retry, ordered pipelined prefetch, explicit cancellation, and per-channel non-blocking tunnel sliding windows.",
+      "codeAssertions": [
+        {
+          "file": "hapi-dsh/src/runner/tunnel.ts",
+          "pattern": "receiveChains\\s*=\\s*new Map",
+          "description": "Tunnel isolates receive chains per channel id to prevent head-of-line blocking"
+        },
+        {
+          "file": "hapi-dsh/src/runner/tunnel.ts",
+          "pattern": "createDataWindow\\(",
+          "description": "Tunnel provides bounded sliding-window data transmission instead of 1-frame stop-and-wait"
+        },
+        {
+          "file": "dsh-Go/packages/dsh_client/lib/src/files_api.dart",
+          "pattern": "int startOffset = 0",
+          "description": "dsh_client readFile supports resumable startOffset, per-window retry, concurrency, and abort"
+        },
+        {
+          "file": "dsh-Go/app/lib/state/artifact_files.dart",
+          "pattern": "_writeResumeCheckpointAtomic",
+          "description": "ArtifactFiles atomically persists version-bound resumable download checkpoints"
+        },
+        {
+          "file": "dsh-Go/app/lib/ui/chat/widgets/artifact_card.dart",
+          "pattern": "cancelDownload\\(",
+          "description": "ArtifactTile reads widget-independent download state and exposes explicit cancellation"
+        }
+      ],
+      "executableTest": {
+        "runner": "hapi-tsx",
+        "file": "hapi-dsh/tests/crash-consistency-recoverability.test.ts",
+        "testName": "C8 Tunnel: per-channel receiveChains prevent slow download channel from head-of-line blocking sibling RPCs while sliding window pipelines chunks"
+      }
+    },
+    {
+      "id": "C9.queued_item_survives_failed_queue_start",
+      "category": "crash_consistency_and_recoverability",
+      "requirement": "Explicitly starting a queued ACP item via thread/queue/start MUST NOT silently lose the item if startPrompt / client.prompt fails; on dispatch failure the exact queued item (id, requestId, content, references, attachments) MUST remain durably recoverable for deterministic retry.",
+      "codeAssertions": [
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+          "pattern": "private async startQueueItem\\(request: JsonRecord, signal: AbortSignal\\)",
+          "description": "startQueueItem boundary exists in AcpVirtualHarness"
+        },
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+          "pattern": "action: 'start_item'",
+          "description": "startQueueItem delegates atomic item reservation and pre-write rollback to unified SQLite SessionExecutor"
+        }
+      ],
+      "executableTest": {
+        "runner": "hapi-tsx",
+        "file": "hapi-dsh/tests/acp-cross-layer-contract.test.ts",
+        "testName": "C9: failed thread/queue/start preserves queued item durability contract"
+      }
+    },
+    {
+      "id": "C10.cleared_antigravity_goal_stays_cleared_after_reload",
+      "category": "crash_consistency_and_recoverability",
+      "requirement": "thread/goal/clear MUST enforce optional expectedRevision CAS (rejecting stale clears with conflict without cancelling or deleting a newer goal) and MUST persist a durable cleared watermark (goalClearedAtSeq / goalClearedAt) so reloading an Antigravity transcript containing an earlier '/goal' message never resurrects the cleared goal.",
+      "codeAssertions": [
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts",
+          "pattern": "typeof request\\.expectedRevision === 'number' && request\\.expectedRevision !== \\(prior\\.revision \\?\\? 1\\)",
+          "description": "thread/goal/clear checks expectedRevision CAS before clearing"
+        },
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts",
+          "pattern": "session\\.goalClearedAtSeq = Math\\.max",
+          "description": "thread/goal/clear records durable goalClearedAtSeq tombstone"
+        },
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+          "pattern": "const clearedAtSeq = session\\.goalClearedAtSeq \\?\\? -1",
+          "description": "reconcileAntigravityNativeGoal respects durable goalClearedAtSeq across transcript reloads"
+        },
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-state-machine.ts",
+          "pattern": "goalClearedAtSeq\\?: number",
+          "description": "PersistedAcpSessionState persists durable goalClearedAtSeq"
+        }
+      ],
+      "executableTest": {
+        "runner": "hapi-tsx",
+        "file": "hapi-dsh/tests/acp-cross-layer-contract.test.ts",
+        "testName": "C10: cleared Antigravity goal honors expectedRevision and stays cleared after transcript reload"
+      }
+    },
+    {
+      "id": "C11.reopened_acp_fork_preserves_context_prelude",
+      "category": "crash_consistency_and_recoverability",
+      "requirement": "thread/fork on ACP MUST persist forkedFromNativeId and forkContextPrelude in AcpDurableStateStore so a cold-reopened forked session retains its fork origin and delivers inherited parent conversation context on the child engine's first native prompt.",
+      "codeAssertions": [
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-primitives.ts",
+          "pattern": "if \\(prelude\\) forked\\.forkContextPrelude = prelude",
+          "description": "thread/fork populates forkContextPrelude from cloned parent turns"
+        },
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-harness.ts",
+          "pattern": "forkContextPrelude: session\\.forkContextPrelude",
+          "description": "AcpVirtualHarness persists forkContextPrelude into durable state"
+        },
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-state-machine.ts",
+          "pattern": "forkContextPrelude\\?: string",
+          "description": "PersistedAcpSessionState schema includes forkContextPrelude"
+        }
+      ],
+      "executableTest": {
+        "runner": "hapi-tsx",
+        "file": "hapi-dsh/tests/acp-cross-layer-contract.test.ts",
+        "testName": "C11: reopened ACP fork preserves forkedFromNativeId and forkContextPrelude across cold reopen"
+      }
+    },
+    {
+      "id": "C12.failed_acp_approval_reply_preserves_pending_handle",
+      "category": "crash_recoverability",
+      "requirement": "AcpEventCarrier.answerRemoteEvent MUST await upstream client.respond(...) BEFORE removing the entry from pendingApprovals so any transient reply failure preserves the pending approval handle for retry rather than stranding the session waiting forever.",
+      "codeAssertions": [
+        {
+          "file": "ds-harness-remote/packages/plugin/src/acp/virtual-event-carrier.ts",
+          "pattern": "await this\\.context\\.client\\.respond\\(pending\\.requestHandle, decision, result, signal\\)[\\s\\S]{0,160}this\\.context\\.pendingApprovals\\.delete\\(eventId\\)",
+          "description": "pendingApprovals deletion happens strictly after awaited upstream respond succeeds"
+        }
+      ],
+      "executableTest": {
+        "runner": "hapi-tsx",
+        "file": "hapi-dsh/tests/acp-cross-layer-contract.test.ts",
+        "testName": "C12: failed ACP approval reply preserves pending approval handle for retry"
+      }
+    },
+    {
+      "id": "C13.model_picker_refresh_preserves_confirming_settings_write",
+      "category": "crash_consistency_and_recoverability",
+      "requirement": "Refreshing the Web ACP model picker MUST NOT unconditionally abandon an in-flight prepared/dispatching/confirming 'settings' write record in NativeActionOwner; only terminal 'rejected' records may be cleared on refresh so recovery handles for /model, /effort, and /plan remain intact.",
+      "codeAssertions": [
+        {
+          "file": "hapi-dsh/src/client/remote-codex-controls.tsx",
+          "pattern": "if \\(existingSettings && existingSettings\\.phase === 'rejected'\\)",
+          "description": "AcpControls refresh only abandons terminal rejected settings records"
+        },
+        {
+          "file": "hapi-dsh/src/client/remote-native-actions.ts",
+          "pattern": "async abandon\\(sessionId: string, intent: string\\)",
+          "description": "NativeActionOwner abandon boundary exists for explicit terminal cleanup"
+        }
+      ],
+      "executableTest": {
+        "runner": "hapi-tsx",
+        "file": "hapi-dsh/tests/acp-cross-layer-contract.test.ts",
+        "testName": "C13: model picker refresh preserves in-flight confirming settings write"
+      }
+    }
+  ]
+}

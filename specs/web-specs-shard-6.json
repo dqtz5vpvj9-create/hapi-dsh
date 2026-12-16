@@ -1,0 +1,1272 @@
+{
+  "schemaVersion": 1,
+  "domain": "web",
+  "shard": 6,
+  "description": "Hand-authored product and adversarial QA behavioral specs for Web Shard 6 (27 files, 80 cataloged JSX actions).",
+  "totalActions": 75,
+  "specs": {
+    "web:src/client/app-download-settings.tsx::Section::button::onClick@0": {
+      "guard": "Rendered only when info?.available !== false; operates on the resolved downloadHref (info?.downloadPath ?? '/download/dsh-go-latest.apk') against window.location.origin.",
+      "trigger": "Trigger onClick on <button> (Copy download link / 复制下载链接) inside Section (src/client/app-download-settings.tsx:174).",
+      "postcondition": "Resolves the full download URL (falling back to APP_DOWNLOAD_FILE_PATH if info.downloadPath is malformed), writes it via navigator.clipboard.writeText with execCommand('copy') fallback, switches button text to 'Link copied' / '已复制下载链接' for 2500 ms (resetting any prior timer), and reverts cleanly.",
+      "negativeInvariant": "When info?.available === false the button is not rendered; if both clipboard API and execCommand reject or return false, 'Link copied' is never falsely displayed and no unhandled rejection escapes; if info.downloadPath is an invalid URL string, fallback URL is copied without throwing; unmounting before the 2500 ms timer fires clears the timer without updating unmounted state.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Browser clipboard write (`navigator.clipboard.writeText` or `document.execCommand('copy')`) succeeds while `info?.available !== false` and the settings section remains mounted.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Copy download link' resolves the APK URL against `window.location.origin`, writes it to the clipboard, and displays 'Link copied' for 2500 ms.",
+          "transientFault": "When `navigator.clipboard.writeText` transiently rejects (permission denied / unfocused document) and `execCommand('copy')` returns `false`, `copied` stays `false`, the button remains enabled on 'Copy download link', and no unhandled rejection escapes.",
+          "recovered": "Once clipboard permission/availability is restored, clicking 'Copy download link' again writes the resolved URL cleanly and transitions the button label to 'Link copied'."
+        },
+        "recoverabilityInvariant": "A failed clipboard write never latches `copied` or disables the Copy download link button, so retrying immediately succeeds once clipboard access recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/app-download-settings.tsx::Section::button::onClick@1": {
+      "guard": "Control is enabled when !(loading) and no refresh fetch is currently in flight (loadingRef.current is false).",
+      "trigger": "Trigger onClick on <button> (Refresh / 刷新) inside Section (src/client/app-download-settings.tsx:178).",
+      "postcondition": "Aborts any stale fetch controller, clears prior error, enters loading state ('Refreshing…'), performs a no-store GET to /api/hapi-dsh/app-download/info, updates package metadata on HTTP 2xx JSON success, or surfaces a localized role='alert' fallback message while preserving direct APK download availability on network/HTTP/JSON failure.",
+      "negativeInvariant": "When (loading) is truthy or a manual refresh is already in flight, <button> is disabled and rapid double-clicks do not issue duplicate fetches; AbortError on unmount is silently swallowed without setting error state or mutating unmounted component state.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "GET `/api/hapi-dsh/app-download/info` returns HTTP 2xx JSON while `loadingRef.current` and `loading` are cleared in `finally`.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Refresh' fetches `/api/hapi-dsh/app-download/info`, updates the displayed APK version/size/timestamp, and returns the button to enabled 'Refresh'.",
+          "transientFault": "When `/api/hapi-dsh/app-download/info` transiently fails with HTTP 500 or network error, `role=\"alert\"` is shown while preserving the direct APK download link, and `finally` resets `loadingRef.current = false` and `loading = false`.",
+          "recovered": "When the endpoint returns HTTP 200 JSON again, clicking 'Refresh' clears the stale `role=\"alert\"`, loads the fresh APK version metadata, and re-enables normally."
+        },
+        "recoverabilityInvariant": "A transient HTTP/network failure in `loadInfo` must never leave `loadingRef.current` or `disabled={loading}` stuck true or retain a stale error banner after a subsequent successful refresh.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/appearance/index.tsx::Section::input::onChange@0": {
+      "guard": "Mounted Section renders the master 'Customize workspace appearance' checkbox reflecting value.enabled.",
+      "trigger": "Trigger onChange on <input> (type='checkbox', Customize workspace appearance) inside Section (src/client/appearance/index.tsx:40).",
+      "postcondition": "Persists String(checked) to preference key 'hapi-dsh-appearance-enabled', enabling or disabling the downstream colors/typography <fieldset> and syncing workspace theme tokens.",
+      "negativeInvariant": "If preference storage throws on write, the change still applies in memory and surfaces a localized role='alert' saveError banner without crashing or losing sibling appearance settings.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`owner.hapiWorkspaceUi.preferences.setItem('hapi-dsh-appearance-enabled', ...)` succeeds without throwing storage quota/security errors.",
+        "roundTripSequence": {
+          "healthy": "Toggling the master appearance checkbox writes `'hapi-dsh-appearance-enabled'`, updates the downstream `<fieldset>` disabled state, and displays no `role=\"alert\"`.",
+          "transientFault": "When preference storage transiently throws `QuotaExceededError`, `AppearanceState.write` catches it and publishes `saveError` as a `role=\"alert\"` banner without crashing or locking the checkbox.",
+          "recovered": "Once preference storage accepts writes again, toggling the master checkbox persists `'hapi-dsh-appearance-enabled'`, updates the fieldset state, and clears `saveError` so the alert disappears."
+        },
+        "recoverabilityInvariant": "A transient preference-storage write throw on the master toggle never permanently locks `saveError` or breaks subsequent toggle writes once storage recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/appearance/index.tsx::Section::select::onChange@0": {
+      "guard": "Enclosing <fieldset> is enabled when value.enabled is true (not disabled by !value.enabled).",
+      "trigger": "Trigger onChange on <select> (Appearance / 显示模式: system/light/dark/oled) inside Section (src/client/appearance/index.tsx:45).",
+      "postcondition": "Writes selected mode to 'hapi-appearance', updating live theme mode and reflecting the selection in the store snapshot.",
+      "negativeInvariant": "When !value.enabled is true, the enclosing <fieldset> disables the selector so user interaction has no effect; if storage persistence fails, saveError is surfaced as role='alert' without corrupting other preference keys.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`preferences.setItem('hapi-appearance', mode)` succeeds and `value.enabled` keeps the enclosing `<fieldset>` enabled.",
+        "roundTripSequence": {
+          "healthy": "Selecting a theme mode (`dark`, `light`, `oled`, `system`) persists `'hapi-appearance'` and syncs the active workspace theme without alert.",
+          "transientFault": "When storage transiently throws on write, `saveError` renders as `role=\"alert\"` while keeping the Appearance `<select>` interactive.",
+          "recovered": "Once storage recovers, selecting a mode persists `'hapi-appearance'`, updates `value.mode`, and clears the `role=\"alert\"` banner."
+        },
+        "recoverabilityInvariant": "Transient storage write rejection on the Appearance mode selector never leaves `saveError` permanently pinned or prevents persisting a subsequent mode selection.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/appearance/index.tsx::Section::select::onChange@1": {
+      "guard": "Enclosing <fieldset> is enabled when value.enabled is true.",
+      "trigger": "Trigger onChange on <select> (Color palette / 色板) inside Section (src/client/appearance/index.tsx:49).",
+      "postcondition": "Writes chosen palette ID to 'hapi-color-theme' and updates derived color tokens for the workspace.",
+      "negativeInvariant": "When !value.enabled is true, the <select> is disabled via fieldset and cannot mutate theme preferences; storage write errors surface via value.saveError without throwing.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`preferences.setItem('hapi-color-theme', palette)` succeeds while `value.enabled` is true.",
+        "roundTripSequence": {
+          "healthy": "Choosing a palette persists `'hapi-color-theme'` and recomputes workspace color tokens cleanly.",
+          "transientFault": "When storage throws transiently during palette change, `saveError` is displayed in `role=\"alert\"` without corrupting sibling preferences.",
+          "recovered": "After storage recovers, choosing a palette writes `'hapi-color-theme'`, updates the selected option, and clears `saveError`."
+        },
+        "recoverabilityInvariant": "Palette selection stays retryable after a storage write failure and clears the degraded alert on the first subsequent successful write.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/appearance/index.tsx::Section::select::onChange@2": {
+      "guard": "Enclosing <fieldset> is enabled when value.enabled is true.",
+      "trigger": "Trigger onChange on <select> (Font scale / 字体缩放) inside Section (src/client/appearance/index.tsx:52).",
+      "postcondition": "Writes the chosen scale string to 'hapi-font-scale', or removes the preference (writes null) when selecting the default '1' (100%) scale.",
+      "negativeInvariant": "Selecting '1' clears the stored override instead of storing redundant default strings; when !value.enabled is true, control is disabled by fieldset and storage failures report via role='alert' without crashing.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`preferences.setItem` / `removeItem` for `'hapi-font-scale'` succeeds while `value.enabled` is true.",
+        "roundTripSequence": {
+          "healthy": "Changing Font scale writes `'hapi-font-scale'` (or removes it when `'1'` is chosen) with no alert banner.",
+          "transientFault": "When storage throws on `setItem`/`removeItem`, `AppearanceState` catches the error and displays `role=\"alert\"` while leaving the selector enabled.",
+          "recovered": "Once storage recovers, selecting a font scale persists (or removes for `'1'`) `'hapi-font-scale'` and dismisses the `role=\"alert\"` banner."
+        },
+        "recoverabilityInvariant": "A transient storage error during font scale update never corrupts `'hapi-font-scale'` or blocks clearing `saveError` on subsequent writes.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/appearance/index.tsx::Section::select::onChange@3": {
+      "guard": "Enclosing <fieldset> is enabled when value.enabled is true.",
+      "trigger": "Trigger onChange on <select> (Terminal font size / 终端字号) inside Section (src/client/appearance/index.tsx:55).",
+      "postcondition": "Writes the selected numeric px string to 'hapi-terminal-font-size', or clears it with null when selecting '' ('Follow DSH').",
+      "negativeInvariant": "Empty value always maps to null removal rather than empty-string corruption; disabled when !value.enabled; storage failures are caught and displayed in role='alert'.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`preferences.setItem` / `removeItem` for `'hapi-terminal-font-size'` succeeds while `value.enabled` is true.",
+        "roundTripSequence": {
+          "healthy": "Selecting a terminal font size persists `'hapi-terminal-font-size'` (or removes it for `''`) without error.",
+          "transientFault": "When storage transiently rejects writes/removals, `saveError` surfaces in `role=\"alert\"` without throwing or locking the selector.",
+          "recovered": "Once storage recovers, picking a terminal font size or `'Follow DSH'` persists cleanly and removes the `role=\"alert\"` banner."
+        },
+        "recoverabilityInvariant": "Transient storage failure on terminal font size changes never leaves `saveError` latched or prevents restoring the `'Follow DSH'` default.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/appearance/index.tsx::Section::select::onChange@4": {
+      "guard": "Enclosing <fieldset> is enabled when value.enabled is true.",
+      "trigger": "Trigger onChange on <select> (Customize this scheme / 编辑此模式的颜色: light/dark/oled) inside Section (src/client/appearance/index.tsx:61).",
+      "postcondition": "Switches local editing scheme state (setScheme) so the 6 color inputs and per-scheme reset controls target the newly selected scheme without writing to storage.",
+      "negativeInvariant": "Switching the edited scheme never mutates stored preferences or overwrites another scheme's custom colors; disabled when !value.enabled.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The 'Customize this scheme' `<select>` only calls local React `setScheme(event.currentTarget.value as ColorScheme)` to choose which palette slot is shown in the color pickers; it performs no preference storage I/O, RPC, or async lock."
+      }
+    },
+    "web:src/client/appearance/index.tsx::Section::input::onChange@1": {
+      "guard": "Enclosing <fieldset> is enabled when value.enabled is true; renders one color picker per COLOR_KEYS entry.",
+      "trigger": "Trigger onChange on <input> (type='color', Custom <color key>) inside Section (src/client/appearance/index.tsx:65).",
+      "postcondition": "Clones value.colors[scheme], assigns the new hex value to updated[scheme][key], and persists JSON under 'hapi-theme-colors', enabling the corresponding per-key Reset button.",
+      "negativeInvariant": "Editing one color key in the active scheme never mutates sibling color keys or other schemes; disabled when !value.enabled; storage write failures display saveError without crashing.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`preferences.setItem('hapi-theme-colors', JSON.stringify(updated))` succeeds while `value.enabled` is true.",
+        "roundTripSequence": {
+          "healthy": "Picking a custom hex color writes `'hapi-theme-colors'`, updates the active scheme color token, and enables that key's Reset button.",
+          "transientFault": "When preference storage transiently throws `QuotaExceededError`, `saveError` renders as `role=\"alert\"` while preserving existing custom colors for other keys and schemes.",
+          "recovered": "Once storage accepts writes again, picking a custom hex color persists `'hapi-theme-colors'`, enables its Reset button, and clears `saveError`."
+        },
+        "recoverabilityInvariant": "A transient storage failure while setting a custom color never corrupts `'hapi-theme-colors'` JSON or blocks saving subsequent color picks.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/appearance/index.tsx::Section::button::onClick@0": {
+      "guard": "Control is enabled when !(!value.colors[scheme]?.[key]) and enclosing <fieldset> is enabled (value.enabled is true).",
+      "trigger": "Trigger onClick on <button> (Reset <color key>) inside Section (src/client/appearance/index.tsx:66).",
+      "postcondition": "Deletes updated[scheme][key] via setColor(key, null) and writes the updated JSON to 'hapi-theme-colors', restoring that token to its palette default and re-disabling the Reset button.",
+      "negativeInvariant": "When (!value.colors[scheme]?.[key]) is truthy or !value.enabled is true, <button> is disabled and clicking produces no storage write or sibling color mutation.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`preferences.setItem('hapi-theme-colors', JSON.stringify(updated))` succeeds while `value.colors[scheme]?.[key]` is set and `value.enabled` is true.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Reset <color key>' removes that single token override from `'hapi-theme-colors'` and disables the Reset button.",
+          "transientFault": "When storage transiently throws on write, `saveError` appears as `role=\"alert\"` and the override remains present so the Reset button stays enabled for retry.",
+          "recovered": "After storage recovers, clicking 'Reset <color key>' again removes the key override, clears `saveError`, and transitions the button to disabled."
+        },
+        "recoverabilityInvariant": "A transient storage write failure during per-key color reset leaves the Reset button retryable and clears `saveError` once the retry persists.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/appearance/index.tsx::Section::button::onClick@1": {
+      "guard": "Enclosing <fieldset> is enabled when value.enabled is true.",
+      "trigger": "Trigger onClick on <button> (Reset colors for this scheme / 重置此模式的自定义颜色) inside Section (src/client/appearance/index.tsx:68).",
+      "postcondition": "Deletes only colors[scheme] from a shallow copy of value.colors and persists the remaining schemes under 'hapi-theme-colors'.",
+      "negativeInvariant": "Resetting one scheme (e.g., dark) preserves custom colors saved for other schemes (e.g., light/oled); disabled when !value.enabled; handles already-empty scheme cleanly.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`preferences.setItem('hapi-theme-colors', JSON.stringify(colors))` succeeds while `value.enabled` is true.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Reset colors for this scheme' strips only the edited scheme from `'hapi-theme-colors'` while retaining sibling schemes.",
+          "transientFault": "When storage throws transiently on write, `saveError` renders as `role=\"alert\"` without mutating stored sibling schemes.",
+          "recovered": "Once storage recovers, clicking 'Reset colors for this scheme' persists the stripped `'hapi-theme-colors'` JSON and clears `saveError`."
+        },
+        "recoverabilityInvariant": "Scheme-wide color reset recovers cleanly from transient storage throws without dropping sibling schemes or latching `saveError`.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/appearance/index.tsx::Section::input::onChange@2": {
+      "guard": "Mounted Section renders conversation header metadata checkboxes independently of value.enabled.",
+      "trigger": "Trigger onChange on <input> (type='checkbox', header metadata field toggle) inside Section (src/client/appearance/index.tsx:72).",
+      "postcondition": "Persists updated header visibility map under 'hapi-session-header-metadata' with only the toggled field updated.",
+      "negativeInvariant": "Remains interactive even when value.enabled is false; toggling one field never resets sibling header fields; storage errors surface via value.saveError without throwing.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`preferences.setItem('hapi-session-header-metadata', ...)` succeeds without throwing.",
+        "roundTripSequence": {
+          "healthy": "Toggling a header metadata checkbox persists `'hapi-session-header-metadata'` with only that field changed.",
+          "transientFault": "When preference storage throws transiently, `saveError` renders as `role=\"alert\"` while keeping all header checkboxes interactive.",
+          "recovered": "Once storage recovers, toggling a header checkbox persists the updated visibility map and clears `saveError`."
+        },
+        "recoverabilityInvariant": "Transient storage write failures on conversation header toggles never lose sibling field flags or prevent clearing `saveError` on retry.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/appearance/index.tsx::Section::button::onClick@2": {
+      "guard": "Mounted Section renders 'Reset header fields' independently of value.enabled.",
+      "trigger": "Trigger onClick on <button> (Reset header fields / 重置页头字段) inside Section (src/client/appearance/index.tsx:73).",
+      "postcondition": "Writes null to 'hapi-session-header-metadata' to restore default conversation header fields.",
+      "negativeInvariant": "Does not alter color, font, or mode preferences; safe to click repeatedly even when header metadata is already at default or storage throws.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`preferences.removeItem('hapi-session-header-metadata')` succeeds without throwing.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Reset header fields' removes `'hapi-session-header-metadata'` and restores default header fields.",
+          "transientFault": "When `removeItem` transiently throws, `saveError` appears in `role=\"alert\"` without crashing or altering theme keys.",
+          "recovered": "Once storage recovers, clicking 'Reset header fields' again removes `'hapi-session-header-metadata'` and clears `saveError`."
+        },
+        "recoverabilityInvariant": "Transient storage errors during header field reset never lock the button or leave `saveError` uncleared once storage accepts removals again.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/codex-review-display.tsx::Tail::button::onClick@0": {
+      "guard": "Rendered only when records is non-empty and the finding has a non-empty finding.filePath (sourceLocation !== null).",
+      "trigger": "Trigger onClick on <button> (Open file <filePath:lineRange>) inside Tail (src/client/codex-review-display.tsx:39).",
+      "postcondition": "Calls props.openFile(finding.filePath) with the exact raw filePath (excluding display line range suffix) to open the referenced file in the workspace.",
+      "negativeInvariant": "When records is empty/undefined, Tail returns null; when finding.filePath is empty/missing, a non-interactive 'No location' <span> is rendered instead of a <button>, preventing undefined path opens.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The Codex review finding location button in `Tail` is a pure synchronous prop forwarder (`onClick={() => props.openFile(finding.filePath!)}`) over immutable turn review annotations with no RPC, async lock, cache, or degraded error state."
+      }
+    },
+    "web:src/client/compact-composer.tsx::CompactComposerTools::button::onClick@0": {
+      "guard": "Rendered only when canSteer is true: isSourceSessionId(sessionId), session is running, metadata.capabilities.steer is true, !sourceIsOffline(metadata), effectiveTurnId is non-null, input.phase === 'plain', and draft has non-whitespace text or at least one attachment.",
+      "trigger": "Trigger onClick on <button> (data-agent-id='dsh.web.composer.steer', Steer / 插话) inside CompactComposerTools (src/client/compact-composer.tsx:76).",
+      "postcondition": "Invokes ctx.conversation.input.for(binding.ctx).submit('steer', 'click') when binding exists to interrupt the running turn with the current composer input.",
+      "negativeInvariant": "Not rendered when offline, idle, non-source session, non-plain phase, empty whitespace-only draft without attachments, or missing effectiveTurnId; if binding resolves to undefined at click time, safely no-ops without throwing.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Subscribed `session.metadata` store reports `!sourceIsOffline(metadata)`, `capabilities.steer === true`, and non-null `effectiveTurnId`, while `running` is true and `input.phase === 'plain'`.",
+        "roundTripSequence": {
+          "healthy": "While the source session is online, running, and `input.phase === 'plain'` with draft content, the inline Steer button renders and submits `'steer'` on click.",
+          "transientFault": "When `session.metadata` transitions to `connection.state === 'offline'` (or `input.phase` enters `'submitting'`), `useSyncExternalStore` re-renders `CompactComposerTools` and hides the inline Steer button so no offline interruption can fire.",
+          "recovered": "When `session.metadata` emits `connection.state === 'online'` (and `input.phase` returns to `'plain'`), the live subscription re-renders `CompactComposerTools`, restores the inline Steer button without requiring a parent rerender, and clicking submits `'steer'`."
+        },
+        "recoverabilityInvariant": "Because `CompactComposerTools` subscribes to `session.metadata` via `useSyncExternalStore`, a transient source disconnect never leaves inline Steer permanently hidden after connectivity recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/compact-composer.tsx::CompactComposerTools::button::onClick@1": {
+      "guard": "Control is enabled when !(locked), where locked is (input.phase !== 'plain' && input.phase !== 'claimed').",
+      "trigger": "Trigger onClick on <button> (data-agent-id='dsh.web.composer.mention', '@') inside CompactComposerTools (src/client/compact-composer.tsx:80).",
+      "postcondition": "Inserts '@' at the pointerdown-captured insertion point (or freshly captured insertion point if no pointerdown occurred), clears insertion.current, and returns focus to the active composer binding.",
+      "negativeInvariant": "When (locked) is truthy (e.g. phase === 'submitting' or 'adjudicating'), <button> is disabled and onClick does not insert text or call focus; missing binding during focus() safely no-ops.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Composer input state `input.phase` is `'plain'` or `'claimed'` (`locked === false`) so file-mention insertion is unlocked.",
+        "roundTripSequence": {
+          "healthy": "When `input.phase === 'plain'`, clicking `@` inserts `'@'` at the captured caret position and focuses the composer.",
+          "transientFault": "During a transient submit/adjudication stall (`input.phase === 'submitting'` or `'adjudicating'`), `locked` disables the `@` button so clicks cannot mutate the in-flight draft.",
+          "recovered": "Once the send settles or fails back to `input.phase === 'plain'`, `locked` becomes `false`, re-enabling the `@` button so clicking inserts `'@'` and restores focus."
+        },
+        "recoverabilityInvariant": "Leaving a transient `'submitting'`/`'adjudicating'` phase immediately re-enables the `@` mention trigger with no stale captured `insertion.current` leak.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/compact-composer.tsx::CompactComposerTools::button::onClick@2": {
+      "guard": "Mounted CompactComposerTools renders the expand/collapse editor toggle with aria-pressed={expanded}.",
+      "trigger": "Trigger onClick on <button> (data-agent-id='dsh.web.composer.expand', Expand/Collapse editor) inside CompactComposerTools (src/client/compact-composer.tsx:82).",
+      "postcondition": "Toggles expanded state, updates aria-pressed and accessible label, toggles data-hapi-composer-expanded on the nearest [data-composer-card] ancestor, and refocuses the composer input.",
+      "negativeInvariant": "When no [data-composer-card] ancestor exists or binding is absent, toggling does not throw; unmounting removes data-hapi-composer-expanded cleanly from the card element.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The inline Expand/Collapse editor button only toggles local React boolean `expanded`, flips the DOM attribute `data-hapi-composer-expanded`, and calls local `focus()`, with zero network, storage, or async fault dependencies."
+      }
+    },
+    "web:src/client/compact-composer.tsx::CompactComposerTools::button::onClick@3": {
+      "guard": "Rendered via createPortal only when the overflow container prop is a non-null HTMLElement.",
+      "trigger": "Trigger onClick on <button> (data-agent-id='dsh.web.composer.expand-more', portaled Expand/Collapse editor) inside CompactComposerTools (src/client/compact-composer.tsx:86).",
+      "postcondition": "Shares toggleExpanded with the inline expand trigger: flips expanded state, synchronizes aria-pressed and data-hapi-composer-expanded, and focuses the composer.",
+      "negativeInvariant": "When overflow is null/undefined, no portal button is mounted; clicking when binding or [data-composer-card] is absent produces no exception.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The portaled overflow Expand/Collapse button invokes the same synchronous local `toggleExpanded` state toggle as the inline button and performs no RPC, storage write, or async locking."
+      }
+    },
+    "web:src/client/compact-composer.tsx::ComposerSteerAction::button::onClick@0": {
+      "guard": "Rendered only for source sessions where metadata?.capabilities.steer && running; control is enabled when !(sourceIsOffline(metadata) || input.phase !== 'plain' || (!input.draft.trim() && !input.attachmentIds.length) || !effectiveTurnId).",
+      "trigger": "Trigger onClick on <button> (data-agent-id='dsh.web.composer.steer.menu', Send as an interruption) inside ComposerSteerAction (src/client/compact-composer.tsx:101).",
+      "postcondition": "Submits the composer input with mode 'steer' ('click') on binding.ctx and invokes close() to dismiss the menu.",
+      "negativeInvariant": "When (sourceIsOffline(metadata) || input.phase !== 'plain' || (!input.draft.trim() && !input.attachmentIds.length) || !effectiveTurnId) is truthy, <button> is disabled and clicking does not submit or call close(); non-source sessions or non-running turns render null.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Subscribed `session.metadata` reports `!sourceIsOffline(metadata)`, `capabilities.steer === true`, and non-null `effectiveTurnId`, while `input.phase === 'plain'` and draft/attachments are non-empty.",
+        "roundTripSequence": {
+          "healthy": "When source metadata is connected and composer input is `'plain'` with content, 'Send as an interruption' is enabled and clicking submits `'steer'` and calls `close()`.",
+          "transientFault": "When `session.metadata` transitions to `connection.state === 'offline'` (or `input.phase` enters `'submitting'`), `ComposerSteerAction` re-renders via `useSyncExternalStore` with `disabled === true`, blocking clicks.",
+          "recovered": "When `session.metadata` emits `connection.state === 'online'` (and `input.phase` returns to `'plain'`), the button re-enables immediately without external rerender and clicking submits `'steer'` and calls `close()`."
+        },
+        "recoverabilityInvariant": "Live `useSyncExternalStore` subscription on `session.metadata` guarantees that a transient disconnect disables 'Send as an interruption' and reconnect re-enables it cleanly without permanent lockout.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/diagnostics/overlay.tsx::DiagnosticsOverlay::button::onClick@0": {
+      "guard": "Rendered inline inside footerSlot portal when available, or as floating chip when !snapshot.drawerOpen.",
+      "trigger": "Trigger onClick on <button> (data-hapi-diagnostics-chip, Diagnostics chip) inside DiagnosticsOverlay (src/client/diagnostics/overlay.tsx:495).",
+      "postcondition": "Calls core.openDrawer(!snapshot.drawerOpen) to toggle the diagnostics dialog open or closed and updates aria-expanded.",
+      "negativeInvariant": "Rapid toggling never duplicates dialog nodes; transient connection.changed entries that already recovered to 'connected' do not inflate the chip badge count.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The diagnostics chip button only invokes the synchronous in-memory `core.openDrawer(!snapshot.drawerOpen)` boolean toggle on `DiagnosticsCore`; it performs no network, storage, clipboard, or async locking work."
+      }
+    },
+    "web:src/client/diagnostics/overlay.tsx::DiagnosticsOverlay::button::onClick@1": {
+      "guard": "Rendered when snapshot.drawerOpen is true inside the diagnostics dialog header.",
+      "trigger": "Trigger onClick on <button> (data-hapi-diagnostics-flag, Flag issue / 标记异常) inside DiagnosticsOverlay (src/client/diagnostics/overlay.tsx:503).",
+      "postcondition": "Captures causal trace via runtime.flagRecent('overlay_button'), copies reference ID to clipboard, shows 'syncing' status banner, and updates status to 'recorded' or 'will sync when online' once runtime.flagWritten(reference) settles.",
+      "negativeInvariant": "When causalTraceRuntime() is absent, click safely no-ops without crashing; if runtime.flagWritten(reference) rejects, no unhandled rejection escapes and status degrades gracefully to flagQueued; if unmounted or superseded by a newer flag before flagWritten settles, stale promise never mutates status.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`causalTraceRuntime()` is present and async `runtime.flagWritten(reference)` resolves `true` while this flag remains `latestFlag.current`.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Flag issue' records a trace reference via `flagRecent('overlay_button')`, shows 'syncing', and settles to 'Issue recorded (<ref>)' when `flagWritten` resolves `true`.",
+          "transientFault": "When `runtime.flagWritten(reference)` transiently rejects (network drop / backend 503) or `causalTraceRuntime()` is briefly unavailable, status degrades cleanly to 'will sync when online' (or safely no-ops) without locking `Flag issue`.",
+          "recovered": "Once trace sync recovers so `flagWritten` resolves `true`, clicking 'Flag issue' updates `latestFlag.current`, supersedes any stale pending promise, and settles cleanly to 'Issue recorded (<ref>)'."
+        },
+        "recoverabilityInvariant": "Transient `flagWritten` rejection or absent runtime never leaves 'Flag issue' permanently stuck in 'syncing' or blocks subsequent flag uploads once sync recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/diagnostics/overlay.tsx::DiagnosticsOverlay::button::onClick@2": {
+      "guard": "Rendered when snapshot.drawerOpen is true inside the diagnostics dialog header.",
+      "trigger": "Trigger onClick on <button> (data-hapi-diagnostics-feedback-toggle, Add note / 附说明/截图) inside DiagnosticsOverlay (src/client/diagnostics/overlay.tsx:504).",
+      "postcondition": "When opening the feedback form, snapshots current scene via runtime.captureSceneSnapshot() (if runtime exists) and toggles the feedback panel open/closed.",
+      "negativeInvariant": "When causalTraceRuntime() is absent, toggling the feedback panel still works without throwing; closing and reopening preserves clean scene capture.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The 'Add note' button only flips local React state `feedbackOpen` and optionally reads a synchronous `captureSceneSnapshot()` string in memory, with no network call, persistent storage write, or async lock."
+      }
+    },
+    "web:src/client/diagnostics/overlay.tsx::DiagnosticsOverlay::button::onClick@3": {
+      "guard": "Rendered when snapshot.drawerOpen is true inside the diagnostics dialog header.",
+      "trigger": "Trigger onClick on <button> (data-hapi-diagnostics-copy, Copy all / 复制全部) inside DiagnosticsOverlay (src/client/diagnostics/overlay.tsx:505).",
+      "postcondition": "Formats the diagnostics buffer via core.format(), copies via clipboard API with textarea execCommand fallback, and flashes 'Copied full diagnostics report' on success or 'Copy failed; select the text manually' on failure.",
+      "negativeInvariant": "When both navigator.clipboard.writeText and document.execCommand fail or reject, no unhandled rejection escapes and copyFailed feedback is shown; if unmounted while copy promise is pending, flash() is skipped and no 3s status timer leaks.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Browser clipboard write (`navigator.clipboard.writeText` or `document.execCommand('copy')`) succeeds while `DiagnosticsOverlay` stays mounted.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Copy all' copies `core.format()` to the clipboard and flashes 'Copied full diagnostics report'.",
+          "transientFault": "When both `navigator.clipboard.writeText` and `document.execCommand('copy')` fail transiently, the status banner flashes 'Copy failed; select the text manually' with no unhandled rejection and keeps 'Copy all' enabled.",
+          "recovered": "Once clipboard access recovers, clicking 'Copy all' copies the formatted diagnostics text and replaces the failure banner with 'Copied full diagnostics report'."
+        },
+        "recoverabilityInvariant": "A transient clipboard failure never latches `copyFailed` permanently or prevents subsequent 'Copy all' clicks from succeeding once clipboard access returns.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/diagnostics/overlay.tsx::DiagnosticsOverlay::button::onClick@4": {
+      "guard": "Rendered when snapshot.drawerOpen is true inside the diagnostics dialog header.",
+      "trigger": "Trigger onClick on <button> (data-hapi-diagnostics-clear, Clear / 清空) inside DiagnosticsOverlay (src/client/diagnostics/overlay.tsx:506).",
+      "postcondition": "Calls core.clear() to empty recorded entries, renders the healthyEmpty message, and flashes 'Cleared diagnostics'.",
+      "negativeInvariant": "Clearing an already-empty diagnostics buffer is idempotent and does not throw or break subsequent logging.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The diagnostics Clear button synchronously empties the in-memory `DiagnosticsCore` ring buffer (`core.clear()`) and displays a local 3s status flash, without touching network, disk, or async locks."
+      }
+    },
+    "web:src/client/diagnostics/overlay.tsx::DiagnosticsOverlay::button::onClick@5": {
+      "guard": "Rendered when snapshot.drawerOpen is true inside the diagnostics dialog header.",
+      "trigger": "Trigger onClick on <button> (data-hapi-diagnostics-close, Close / 关闭) inside DiagnosticsOverlay (src/client/diagnostics/overlay.tsx:507).",
+      "postcondition": "Calls core.openDrawer(false) to dismiss the diagnostics dialog.",
+      "negativeInvariant": "Closing does not clear buffered diagnostic entries or leak keydown/timer listeners.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The diagnostics header Close button only calls synchronous `core.openDrawer(false)` to hide the overlay dialog; it owns no RPC, cache, storage write, or degraded fault state."
+      }
+    },
+    "web:src/client/diagnostics/overlay.tsx::DiagnosticsOverlay::textarea::onChange@0": {
+      "guard": "Rendered when snapshot.drawerOpen && feedbackOpen are both true.",
+      "trigger": "Trigger onChange on <textarea> (feedback note input) inside DiagnosticsOverlay (src/client/diagnostics/overlay.tsx:514).",
+      "postcondition": "Updates local controlled note state so subsequent 'Submit feedback' includes the trimmed userNote.",
+      "negativeInvariant": "Typing or clearing whitespace-only text never triggers premature flag submission or crashes when causalTraceRuntime() is unavailable.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The feedback note `<textarea>` only binds controlled React state (`setNote(event.currentTarget.value)`) in local memory with no external I/O, RPC, or async lock."
+      }
+    },
+    "web:src/client/diagnostics/overlay.tsx::DiagnosticsOverlay::button::onClick@6": {
+      "guard": "Rendered inside feedback panel only when shots.length > 0 (one remove button per attached screenshot).",
+      "trigger": "Trigger onClick on <button> (Remove screenshot / 移除截图, '×') inside DiagnosticsOverlay (src/client/diagnostics/overlay.tsx:522).",
+      "postcondition": "Removes only the screenshot at index idx from shots state while preserving all remaining screenshots.",
+      "negativeInvariant": "Removing the last screenshot cleanly hides the thumbnail strip without leaving stale indices or throwing on rapid clicks.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The screenshot thumbnail remove `'×'` button executes a pure local array filter (`setShots(prev => prev.filter((_, i) => i !== idx))`) over in-memory previews with no external dependency or fault state."
+      }
+    },
+    "web:src/client/diagnostics/overlay.tsx::DiagnosticsOverlay::input::onChange@0": {
+      "guard": "Rendered inside feedback panel when snapshot.drawerOpen && feedbackOpen are both true.",
+      "trigger": "Trigger onChange on <input> (type='file', accept='image/png,image/jpeg,image/webp') inside DiagnosticsOverlay (src/client/diagnostics/overlay.tsx:530).",
+      "postcondition": "Reads allowed PNG/JPEG/WebP files via FileReader as base64 data URLs, appends up to 4 valid screenshots (<= 4 MiB base64 each) into shots, and resets input.value to '' so the same file can be re-selected.",
+      "negativeInvariant": "Unsupported MIME types (e.g. text/plain, image/svg+xml), empty file lists, oversize payloads (> 4 MiB base64), and screenshots beyond the 4-image cap are silently rejected without corrupting shots; unmounting mid-FileReader load does not call setShots.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Selected `File` has an allowed image MIME (`image/png`, `image/jpeg`, `image/webp`), base64 length <= 4 MiB, `shots.length < 4`, and async `FileReader.readAsDataURL` completes while mounted.",
+        "roundTripSequence": {
+          "healthy": "Selecting a valid PNG/JPEG/WebP file reads it via `FileReader`, appends its thumbnail to `shots`, and resets `input.value` to `''`.",
+          "transientFault": "When an invalid MIME file (e.g. `text/plain`) or oversize/corrupted payload is transiently chosen, `appendImageFile` rejects it without mutating `shots` and resets `input.value` to `''`.",
+          "recovered": "Immediately selecting a valid PNG/JPEG/WebP file afterwards completes `FileReader.onload` cleanly and appends the screenshot thumbnail to `shots`."
+        },
+        "recoverabilityInvariant": "Rejecting a bad or oversize file selection never wedges the hidden file `<input>` or corrupts the `shots` list for subsequent valid image picks.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/diagnostics/overlay.tsx::DiagnosticsOverlay::button::onClick@7": {
+      "guard": "Rendered inside feedback panel when snapshot.drawerOpen && feedbackOpen are both true.",
+      "trigger": "Trigger onClick on <button> (data-hapi-diagnostics-feedback-submit, Submit feedback / 提交反馈) inside DiagnosticsOverlay (src/client/diagnostics/overlay.tsx:533).",
+      "postcondition": "Calls runtime.flagRecent({ noteCode: 'user_feedback', userNote?, sceneSnapshot?, screenshots? }), resets note/shots/capturedScene, closes feedback panel, copies reference, displays pending status, and resolves status on flagWritten.",
+      "negativeInvariant": "When causalTraceRuntime() is absent, click safely no-ops without clearing user's typed note; when flagWritten rejects, no unhandled rejection escapes and status settles to flagQueued.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`causalTraceRuntime()` is available and `runtime.flagWritten(reference)` resolves `true` for the submitted user feedback.",
+        "roundTripSequence": {
+          "healthy": "Submitting feedback calls `flagRecent({ noteCode: 'user_feedback', ... })`, closes the feedback form, clears `note`/`shots`, and settles status to 'Issue recorded (<ref>)'.",
+          "transientFault": "When `causalTraceRuntime()` is transiently unavailable, clicking 'Submit feedback' preserves the user's typed `note` intact; when `flagWritten` transiently rejects, status settles cleanly to 'will sync when online'.",
+          "recovered": "Once `causalTraceRuntime()` is restored and `flagWritten` resolves `true`, submitting feedback succeeds, resets the form, and flashes 'Issue recorded (<ref>)'."
+        },
+        "recoverabilityInvariant": "Transient runtime absence preserves the user's feedback draft and transient `flagWritten` rejection never prevents subsequent feedback submissions from recording cleanly.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/document-selection.tsx::DocumentSelectionButton::Button::onClick@0": {
+      "guard": "Control is enabled when !(busy) and busyRef.current is false; requires a non-collapsed window selection contained inside .hapi-artifact or [data-sidebar-right-panel].",
+      "trigger": "Trigger onClick on <Button> (Quote selection / 引用选区) inside DocumentSelectionButton (src/client/document-selection.tsx:53).",
+      "postcondition": "Verifies workspace access, account scope, sessionId/hostId ownership, and absence of an unretried retained selection; persists quoted text in localStorage, calls pane.focusConversation() and handoffs.appendText(...), clears the retained key on exact match, and shows confirmation status.",
+      "negativeInvariant": "When (busy) is truthy or busyRef.current is true, rapid double-clicks are ignored and never trigger duplicate appendText RPCs or spurious retention errors; collapsed/external selection shows 'Select text in this document first'; mismatched scope/host/session or existing retained selection or localStorage failure refuses mutation and reports status; if handoffs.appendText rejects, the retained quote stays in localStorage for Retry; abort/unmount suppresses stale state updates.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`ctx.sourceFiles.resolve` yields `owner`, `localStorage` accepts retention writes, `captureWorkspaceAccess` matches owner scope/host/session, and `handoffs.appendText` resolves while `busyRef.current` is false.",
+        "roundTripSequence": {
+          "healthy": "Selecting document text and clicking 'Quote selection' stores the quote in `localStorage`, calls `pane.focusConversation()` and `handoffs.appendText(...)`, removes the retention key, and displays confirmation status.",
+          "transientFault": "When `ctx.sourceFiles.resolve` transiently fails in `BoundAction`, or `handoffs.appendText` / `localStorage` transiently rejects, `busyRef.current` and `busy` reset in `finally`, error status is shown, and any persisted quote remains retained for Retry.",
+          "recovered": "Once network (`online` event for `BoundAction`) or `handoffs.appendText` / `localStorage` recovers, quoting or retrying succeeds, clears the retention key, and displays 'Added to the original conversation draft.'."
+        },
+        "recoverabilityInvariant": "Transient `sourceFiles.resolve` or `handoffs.appendText` failures never permanently hide `DocumentSelectionButton` or wedge `busyRef.current`/`busy` true after recovery.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/document-selection.tsx::DocumentSelectionButton::button::onClick@0": {
+      "guard": "Rendered only when pending (retained selection in localStorage) is non-null; control is enabled when !(busy) and busyRef.current is false.",
+      "trigger": "Trigger onClick on <button> (Retry saved selection / 重试保留的选区) inside DocumentSelectionButton (src/client/document-selection.tsx:69).",
+      "postcondition": "Re-validates that localStorage still holds the exact pending text, checks workspace access/ownership/pane/application availability, calls handoffs.appendText(...), and clears localStorage and pending state on success.",
+      "negativeInvariant": "When (busy) is truthy or busyRef.current is true, rapid double-clicks cannot double-append the saved selection; if another view changed or removed the localStorage entry, throws conflict message without calling appendText; if pane or application is unavailable or RPC rejects, error message is shown and pending selection remains intact.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`localStorage.getItem(key)` still equals `pending`, workspace access/pane/application are valid, and async `handoffs.appendText(...)` resolves while `busyRef.current` is unlocked.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Retry saved selection' delivers the retained quote via `handoffs.appendText(...)`, deletes the `localStorage` key, hides the Retry button, and displays confirmation.",
+          "transientFault": "When `handoffs.appendText(...)` transiently rejects (composer unavailable / timeout), `busyRef.current` and `busy` unlock in `finally`, the error status appears, and the retained quote remains intact in `localStorage` with Retry still enabled.",
+          "recovered": "Once `handoffs.appendText(...)` recovers, clicking 'Retry saved selection' appends the retained quote cleanly, removes the `localStorage` entry, and hides the Retry button."
+        },
+        "recoverabilityInvariant": "Repeated transient rejections of `handoffs.appendText` preserve the retained selection in `localStorage` and keep the Retry button unlockable until delivery succeeds.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/pane-files-state.tsx::PaneFilesState::button::onClick@0": {
+      "guard": "Rendered only after phase transitions to 'failed' (either when a failed/no-workspace/boot-failed marker appears while online, or after the 8000 ms boot timeout elapses while visible and online).",
+      "trigger": "Trigger onClick on <button> (Close pane / 关闭窗格) inside PaneFilesState (src/client/pane-files-state.tsx:55).",
+      "postcondition": "Invokes the close() callback to dismiss the failed files pane.",
+      "negativeInvariant": "While phase is 'opening' or 'ready', the failure alert and Close pane button are not rendered; when navigator.onLine is false, neither boot-failed markers nor the 8000 ms timer prematurely force 'failed' state; unmounting clears the timer and MutationObserver cleanly.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Browser online status (`navigator.onLine` + `window` `'online'` event) and the mounted files subtree rendering `[data-files-body] [data-files-entry]` or `[data-files-row=\"empty\"]`.",
+        "roundTripSequence": {
+          "healthy": "When the files pane mounts with healthy entries (`[data-files-row=\"empty\"]` or `[data-files-entry]`), `phase` transitions to `'ready'` and no failure alert or Close pane button appears.",
+          "transientFault": "When an online boot timeout (8000 ms) or transient `[data-files-row=\"failed\"]` marker occurs, `phase` enters `'failed'`, rendering `role=\"alert\"` and the 'Close pane' button while keeping a `window` `'online'` listener active even though `body.current` is unmounted.",
+          "recovered": "When connectivity recovers (`window.dispatchEvent(new Event('online'))`), `PaneFilesState` transitions `'failed' -> 'opening'`, remounts `<div ref={body}>{children}</div>`, observes healthy entries, and transitions to `'ready'`, automatically retiring the alert and Close pane button."
+        },
+        "recoverabilityInvariant": "Entering `phase === 'failed'` must still keep the `window` `'online'` recovery listener attached while visible so network recovery exits `'failed'` back to `'opening'`/`'ready'` rather than latching permanently.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/pane-open-error.tsx::PaneOpenError::button::onClick@0": {
+      "guard": "Rendered only when lease.retryable !== false.",
+      "trigger": "Trigger onClick on <button> (data-hapi-trace-retry, Retry / 重试) inside PaneOpenError (src/client/pane-open-error.tsx:91).",
+      "postcondition": "Calls the retry() callback immediately to re-attempt opening the pane session.",
+      "negativeInvariant": "When lease.retryable === false, the Retry button is not rendered and transient auto-reconnect timers/listeners are never armed; unmounting clears all backoff timers and window/document listeners.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`lease.retryable !== false` and remote host/transport recovers so `retry()` (triggered manually or via `online`/`focus`/`pageshow`/`visibilitychange`/backoff timer) re-establishes the pane lease.",
+        "roundTripSequence": {
+          "healthy": "Before a pane open failure (or after `retry()` succeeds), the parent renders the active pane without `PaneOpenError`.",
+          "transientFault": "When opening fails with a transient lease error (`reason: 'source-offline'` or HTTP 503/network error, `retryable !== false`), `PaneOpenError` renders `role=\"status\"` ('Waiting for connection…'), arms backoff + `online`/`focus`/`visibilitychange` listeners, and exposes the Retry button.",
+          "recovered": "When `window` fires `'online'` (or the user clicks Retry) after connectivity returns, `retry()` is invoked cleanly, backoff resets (`attempt = 0`), and the recovered pane unmounts `PaneOpenError` without leaking timers or listeners."
+        },
+        "recoverabilityInvariant": "Transient pane open failures must re-invoke `retry()` both on manual click and on `online`/`focus`/`visibilitychange` recovery events, and clean up every listener/timer on unmount.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/pane-open-error.tsx::PaneOpenError::button::onClick@1": {
+      "guard": "Rendered only when the optional close prop is provided.",
+      "trigger": "Trigger onClick on <button> (Close pane / 关闭窗格) inside PaneOpenError (src/client/pane-open-error.tsx:92).",
+      "postcondition": "Calls close() to dismiss the failed pane.",
+      "negativeInvariant": "When close is omitted/undefined, the button is not rendered; malformed sessionId in lease.sessionId never throws while formatting missing-owner diagnostics.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The 'Close pane' button in `PaneOpenError` is never disabled and synchronously invokes the parent `close()` prop to remove the pane, performing no RPC, retry timer, or async locking."
+      }
+    },
+    "web:src/client/pane-source-status.tsx::PaneSourceStatus::Button::onClick@0": {
+      "guard": "Rendered inside the portaled <details> panel only when target is a non-null HTMLElement.",
+      "trigger": "Trigger onClick on <Button> (Open diagnostics / 打开诊断) inside PaneSourceStatus (src/client/pane-source-status.tsx:33).",
+      "postcondition": "Calls openDiagnostics() to reveal the global diagnostics drawer.",
+      "negativeInvariant": "When target is null, PaneSourceStatus returns null and registers no document listeners; pressing Escape or clicking outside closes <details>, and unmounting removes both document listeners.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The 'Open diagnostics' button inside `PaneSourceStatus` synchronously invokes `openDiagnostics()` on the page-global in-memory `DiagnosticsCore` store without issuing any RPC, storage write, or async lock."
+      }
+    },
+    "web:src/client/remote-background-tasks-dock.tsx::BackgroundTasksDockCard::button::onClick@0": {
+      "guard": "Rendered only when tasks.length > 0 (active running or interrupted background tasks).",
+      "trigger": "Trigger onClick on <button> (hhpi-bg-tasks-pill summary bar) inside BackgroundTasksDockCard (src/client/remote-background-tasks-dock.tsx:415).",
+      "postcondition": "Toggles expanded state and aria-expanded to reveal or collapse the detailed list of running/interrupted background task cards.",
+      "negativeInvariant": "When tasks is empty, capabilities lack thread/backgroundTerminals/list === 'read' and no backgroundActivity exists, or payload items are malformed, the dock returns null and renders no pill.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`session.sourceDirectory().capabilities()` resolves with `methods['thread/backgroundTerminals/list'] === 'read'` (without permanently latching `supported=false` on transient rejection) and `thread/backgroundTerminals/list` poll returns running tasks while `!sourceIsOffline(metadata)`.",
+        "roundTripSequence": {
+          "healthy": "When capability probe succeeds and `thread/backgroundTerminals/list` returns running tasks, the summary pill renders and clicking toggles `expanded` and `aria-expanded`.",
+          "transientFault": "When `dir.capabilities()` transiently rejects (e.g. 503 host unreachable) or the session goes offline, `supported` remains `null` rather than permanently latching `false`, and the dock stays hidden without surfacing noisy alerts.",
+          "recovered": "When connectivity transitions `offline -> connected` (or `metadata.status`/`visible` updates while `supported === null`), the dock re-probes `dir.capabilities()`, immediately polls `thread/backgroundTerminals/list`, renders the summary pill, and clicking expands the live task cards."
+        },
+        "recoverabilityInvariant": "A transient failure during `sourceDirectory().capabilities()` must never permanently latch `supported = false` and hide the background tasks summary pill after the host reconnects.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/remote-background-tasks-dock.tsx::BackgroundTasksDockCard::Button::onClick@0": {
+      "guard": "Rendered in the interrupted background-tasks action bar when interruptedTasks.length > 0; disabled while resuming or metadata.capabilities?.send === false. (disabled when resuming || metadata.capabilities?.send === false)",
+      "trigger": "Trigger onClick on <Button> (Resume and continue / 恢复并继续) inside BackgroundTasksDockCard (src/client/remote-background-tasks-dock.tsx:424).",
+      "postcondition": "Dispatches a cause-aware continuation prompt via session.operate (kind: 'send', idempotent operationId) summarizing the interrupted background tasks and refreshes tasks.",
+      "negativeInvariant": "While resuming is true, duplicate clicks cannot dispatch duplicate continuation prompts; if operate rejects, resuming resets to false in finally so the user can retry cleanly. When (resuming || metadata.capabilities?.send === false) is truthy, click is ignored.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`session.operate` (kind: 'send') and optional `thread/backgroundTerminals/clean` resolve while `!sourceIsOffline(metadata)` and `resuming` resets in `finally`.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Resume and continue' sends a continuation prompt to the session, cleans the interrupted notice, and collapses the dock.",
+          "transientFault": "When `session.operate` rejects transiently (502/offline), `resuming` resets to false in `finally` and the interrupted notice remains visible for retry.",
+          "recovered": "Once connectivity recovers, clicking 'Resume and continue' dispatches cleanly and resumes the agent."
+        },
+        "recoverabilityInvariant": "Transient operate failure must always reset `resuming` in `finally` without dropping the interrupted notice.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/remote-background-tasks-dock.tsx::BackgroundTasksDockCard::Button::onClick@1": {
+      "guard": "Rendered in the interrupted background-tasks action bar when interruptedTasks.length > 0; disabled while dismissing.",
+      "trigger": "Trigger onClick on <Button> (Dismiss / 忽略) inside BackgroundTasksDockCard (src/client/remote-background-tasks-dock.tsx:427).",
+      "postcondition": "Calls thread/backgroundTerminals/clean with a fresh operationId to dismiss persisted interrupted background notices, removes interrupted items locally, and refreshes the dock.",
+      "negativeInvariant": "While dismissing is true, duplicate clicks are ignored; transient RPC rejection resets dismissing in finally without unhandled rejections.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`ctx.remote.hhpi.nativeCall('thread/backgroundTerminals/clean')` resolves while `dismissing` resets in `finally`.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Dismiss' sends `thread/backgroundTerminals/clean`, clears interrupted entries, and collapses the dock when no running tasks remain.",
+          "transientFault": "When `thread/backgroundTerminals/clean` transiently rejects, the error is caught without unhandled rejection and `dismissing` resets to false in `finally`.",
+          "recovered": "Once the host recovers, clicking 'Dismiss' cleans the interrupted ledger and hides the dock."
+        },
+        "recoverabilityInvariant": "Transient clean RPC failure must always release `dismissing` in `finally`.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/remote-background-tasks-dock.tsx::BackgroundTasksDockCard::Button::onClick@2": {
+      "guard": "Rendered inside each expanded task card when expanded is true.",
+      "trigger": "Trigger onClick on <Button> (Refresh / 刷新) inside BackgroundTasksDockCard (src/client/remote-background-tasks-dock.tsx:447).",
+      "postcondition": "Invokes pollOnce() to fetch thread/backgroundTerminals/list and refresh live task rows and elapsed timestamps.",
+      "negativeInvariant": "In-flight flight.current ref deduplicates overlapping refreshes; offline source, invisible pane, or missing nativeCall skips RPC; rejected poll RPCs are swallowed silently without surfacing alerts or unhandled rejections; post-unmount responses never update state.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`ctx.remote.hhpi.nativeCall('thread/backgroundTerminals/list')` resolves while `!sourceIsOffline(metadata)`, `visible === true`, `supported === true`, and `flight.current` is unlocked.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Refresh' executes `pollOnce()`, fetches live background processes, and refreshes task rows and elapsed timers.",
+          "transientFault": "When `thread/backgroundTerminals/list` transiently rejects (502/timeout) or source is briefly offline, `pollOnce()` swallows the error silently and resets `flight.current = false` in `finally`.",
+          "recovered": "Once the host/RPC recovers, clicking 'Refresh' (or automatic `offline -> connected` poll) issues a fresh list RPC and updates the task cards cleanly."
+        },
+        "recoverabilityInvariant": "A transient poll RPC failure must always release `flight.current` in `finally` so subsequent manual or automatic refreshes continue fetching live tasks.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/remote-background-tasks-dock.tsx::BackgroundTasksDockCard::Button::onClick@3": {
+      "guard": "Rendered inside each expanded running task card; control is enabled when !(stoppingId === task.processId) and stoppingRef.current is false.",
+      "trigger": "Trigger onClick on <Button> (Stop / 停止) inside BackgroundTasksDockCard (src/client/remote-background-tasks-dock.tsx:449).",
+      "postcondition": "Locks stoppingRef and stoppingId, sends thread/backgroundTerminals/terminate with a fresh operationId and processId, refreshes via pollOnce() if still mounted, and clears stoppingRef/stoppingId in finally.",
+      "negativeInvariant": "When (stoppingId === task.processId) is truthy or stoppingRef.current is true, <Button> is disabled and rapid double-clicks (or simultaneous clicks on sibling rows) cannot issue duplicate terminate RPCs; when terminate RPC rejects, no unhandled rejection escapes and the Stop button re-enables for retry; unmounting mid-terminate does not call setStoppingId or pollOnce.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`ctx.remote.hhpi.nativeCall('thread/backgroundTerminals/terminate')` and follow-up `pollOnce()` resolve while `stoppingRef.current` and `stoppingId` clear in `finally`.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Stop' disables the button ('Stopping…'), sends `thread/backgroundTerminals/terminate`, re-polls the list, and removes the terminated process row.",
+          "transientFault": "When `thread/backgroundTerminals/terminate` transiently rejects (502 Bad Gateway), the error is caught without unhandled rejection and `finally` resets `stoppingRef.current = false` and `stoppingId = null`, re-enabling 'Stop'.",
+          "recovered": "Once the host recovers, clicking 'Stop' again issues a new terminate RPC with a fresh `operationId`, succeeds, polls the empty task list, and collapses the dock."
+        },
+        "recoverabilityInvariant": "Transient terminate RPC failure must always release both `stoppingRef.current` and `stoppingId` in `finally` so the Stop button never stays permanently disabled on 'Stopping…'.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/remote-native-fork.tsx::RemoteNativeForkAction::Button::onClick@0": {
+      "guard": "Rendered only when metadata.codex, valid nativeForkTurn(messageId, metadata.nativeId), finished, and session.nativeActions owner are all present; control is enabled when !(busy || sourceIsOffline(metadata)) and gate.current is false.",
+      "trigger": "Trigger onClick on <Button> (Branch from this message / 从此消息分支) inside RemoteNativeForkAction (src/client/remote-native-fork.tsx:130).",
+      "postcondition": "Captures authorization, restores native action journal, verifies thread/fork === 'write' capability, submits or recovers the idempotent fork intent, opens the new forked sessionId when targetNativeId differs from current nativeId, or renders a localized role='alert' error on capability/RPC/rejection failure.",
+      "negativeInvariant": "When (busy || sourceIsOffline(metadata)) is truthy or gate.current is true, <Button> is disabled and rapid double-clicks cannot submit duplicate thread/fork RPCs; invalid/mismatched messageId or non-codex or unfinished message renders null; rejected capabilities/submit/restore RPCs surface userErrorText without unhandled rejections; unmounting or switching messageId increments generation and aborts active controller so stale completions never open a pane or mutate state.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Subscribed `session.metadata` is online (`!sourceIsOffline(metadata)`), `directory.capabilities()` returns `methods['thread/fork'] === 'write'`, and `owner.restore()` + `owner.submit()`/`owner.recover()` resolve with an accepted `targetNativeId`.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Branch from this message' restores the action journal, checks `thread/fork` capability, submits the fork RPC, and calls `open(forkedSessionId)` with no alert.",
+          "transientFault": "When `session.metadata` briefly transitions offline the button disables automatically; when `capabilities()` or `owner.submit()` transiently rejects (503/timeout), `role=\"alert\"` is shown and `finally` releases `gate.current = false` and `busy = false`.",
+          "recovered": "Once connectivity returns to `'connected'` and RPC recovers, clicking 'Branch from this message' clears `error`, retries submission/recovery cleanly, and calls `open(forkedSessionId)` with no stale alert."
+        },
+        "recoverabilityInvariant": "Neither transient source offline transitions nor rejected `restore`/`capabilities`/`submit` RPCs may permanently leave `gate.current` or `disabled={busy || sourceIsOffline(metadata)}` locked after recovery.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/remote-pane.tsx::HostTools::select::onChange@0": {
+      "guard": "Mounted HostTools in conversation.session.header.utilities renders active panel selector reflecting panel.activePanelId.",
+      "trigger": "Trigger onChange on <select> (Host tools panel selector) inside HostTools (src/client/remote-pane.tsx:93).",
+      "postcondition": "Notifies bridge.navigated (when state.target exists), switches active panel via ctx.layout.selectPanel(id || null), and clears any prior bridge error.",
+      "negativeInvariant": "If ctx.layout.selectPanel or navigation throws synchronously, the exception is caught and surfaced via bridge.failed(reason) as a visible role='alert' inside Shell without crashing the pane.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`ctx.layout.selectPanel(id || null)` and optional `bridge.navigated(...)` execute without throwing while the pane renderer is not disposed.",
+        "roundTripSequence": {
+          "healthy": "Choosing a host tool panel updates `ctx.layout.selectPanel(id)` and keeps `Shell` free of `role=\"alert\"`.",
+          "transientFault": "When `ctx.layout.selectPanel` transiently throws, `catch` invokes `bridge.failed(reason)`, rendering a visible `role=\"alert\"` banner inside `Shell` without tearing down the pane.",
+          "recovered": "Once `ctx.layout.selectPanel` succeeds on the next selection, `bridge.failed(null)` clears the stale `role=\"alert\"` banner cleanly."
+        },
+        "recoverabilityInvariant": "A transient synchronous throw in `selectPanel` must not crash `HostTools` or leave `Shell`'s `role=\"alert\"` banner stuck after a subsequent successful panel switch.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/remote-pane.tsx::HostTools::button::onClick@0": {
+      "guard": "Mounted HostTools renders the Plugin views button.",
+      "trigger": "Trigger onClick on <button> (Plugin views / 插件视图) inside HostTools (src/client/remote-pane.tsx:102).",
+      "postcondition": "Notifies bridge.navigated({ type: 'tab', kind: 'guide' }) when state.target exists, clears active panel via ctx.layout.selectPanel(null), opens 'guide' via ctx.sidebarRight.openTab('guide'), and clears prior bridge error.",
+      "negativeInvariant": "If selectPanel or sidebarRight.openTab throws, bridge.failed(reason) catches and displays the error banner without tearing down the pane.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`ctx.layout.selectPanel(null)` and `ctx.sidebarRight.openTab('guide')` complete without throwing.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Plugin views' clears any active panel, opens the `'guide'` right-sidebar tab, and clears `bridge.failed(null)`.",
+          "transientFault": "When `ctx.sidebarRight.openTab('guide')` transiently throws, `bridge.failed(reason)` renders the error in `Shell` `role=\"alert\"` while keeping the button clickable.",
+          "recovered": "Once `openTab('guide')` succeeds on retry, clicking 'Plugin views' opens the guide tab and invokes `bridge.failed(null)`, removing the stale `role=\"alert\"` banner."
+        },
+        "recoverabilityInvariant": "Transient failure in `sidebarRight.openTab` or `selectPanel` never leaves the Plugin views button wedged or keeps the `Shell` alert banner pinned after recovery.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/remote-pane.tsx::Launcher::button::onClick@0": {
+      "guard": "Portaled into settingsTarget only after HostTools mounts its span ref (settingsTarget !== null).",
+      "trigger": "Trigger onClick on <button> (Host settings launcher) inside Launcher (src/client/remote-pane.tsx:115).",
+      "postcondition": "Invokes the official openSettings callback supplied by SettingsLauncherOwnerProps and reflects settingsOpen via aria-pressed.",
+      "negativeInvariant": "When settingsTarget is null (before mount or after unmount), Launcher returns null without throwing portal errors.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The portaled `Launcher` button in `remote-pane.tsx` solely forwards the official synchronous `openSettings` prop callback and reflects `aria-pressed={settingsOpen}`, owning no RPC, error state, or async lock."
+      }
+    },
+    "web:src/client/remote-pane.tsx::Shell::div::onKeyDown@0": {
+      "guard": "Mounted Shell wraps the pane HostFrame and forwards native KeyboardEvent when options.keyboard is provided.",
+      "trigger": "Trigger onKeyDown on <div> (.hapi-remote-shell) inside Shell (src/client/remote-pane.tsx:129).",
+      "postcondition": "Invokes options.keyboard.capture on capture phase and options.keyboard.bubble on bubble phase with event.nativeEvent.",
+      "negativeInvariant": "When options.keyboard is omitted, keydown events pass through cleanly without throwing; disposed renderer refuses renderConversation/renderView with an explicit error.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The `.hapi-remote-shell` `onKeyDown` handler is a pure synchronous DOM event forwarder (`options.keyboard?.bubble(event.nativeEvent)`) with no network call, storage I/O, or degraded fault state."
+      }
+    },
+    "web:src/client/remote-pane.tsx::OpenInWorkspace::button::onClick@0": {
+      "guard": "Rendered in sidebar.right.tab.menu.item only when ctx.get('hapiWorkspacePane') navigation service is available.",
+      "trigger": "Trigger onClick on <button> (Open in workspace pane) inside OpenInWorkspace (src/client/remote-pane.tsx:155).",
+      "postcondition": "Reads current tab navigation params from ctx.sidebarRight.tabDomain.occurrence(sessionId, tab), opens targetForTab(tab, params) beside horizontally via navigation.openView, clears prior bridge error via bridge.failed(null), and calls dismiss().",
+      "negativeInvariant": "When hapiWorkspacePane is absent, OpenInWorkspace renders null; if tabDomain.occurrence or navigation.openView throws, exception is caught and reported via bridge.failed(reason) without leaving uncaught errors.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`ctx.sidebarRight.tabDomain.occurrence(sessionId, tab)` and `navigation.openView(...)` succeed without throwing.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Open in workspace pane' resolves tab params, calls `navigation.openView(...)`, clears any bridge error, and calls `dismiss()`.",
+          "transientFault": "When `navigation.openView` or `tabDomain.occurrence` transiently throws, `catch` invokes `bridge.failed(reason)` to display a `role=\"alert\"` in `Shell` and skips `dismiss()` so the action remains available.",
+          "recovered": "Once `navigation.openView` recovers, clicking 'Open in workspace pane' opens the view, calls `bridge.failed(null)` to clear the stale `Shell` alert banner, and calls `dismiss()`."
+        },
+        "recoverabilityInvariant": "A subsequent successful 'Open in workspace pane' click after a transient `openView` throw must call `bridge.failed(null)` so the stale `role=\"alert\"` banner in `Shell` does not remain permanently pinned.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/share-inbox.tsx::ShareDialog::button::onClick@0": {
+      "guard": "Mounted ShareDialog header always provides the close button.",
+      "trigger": "Trigger onClick on <button> (Close incoming share / 关闭分享, '×') inside ShareDialog (src/client/share-inbox.tsx:70).",
+      "postcondition": "Calls inbox.hide() to close the incoming share modal while keeping the stored share record accessible from the sidebar shortcut.",
+      "negativeInvariant": "Hiding never deletes the saved share transfer or triggers insertion into any conversation.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The `ShareDialog` header close `'×'` button is never disabled and synchronously invokes `inbox.hide()` to close the local `<dialog>` without touching IndexedDB, network, or async locks."
+      }
+    },
+    "web:src/client/share-inbox.tsx::ShareDialog::button::onClick@1": {
+      "guard": "Rendered when state.record is non-null; control is enabled when !(busy || Boolean(delivered)), where busy is state.phase === 'inserting' || state.phase === 'loading'.",
+      "trigger": "Trigger onClick on <button> (Create a conversation for this share / 为这份分享新建会话) inside ShareDialog (src/client/share-inbox.tsx:79).",
+      "postcondition": "Calls inbox.beginCreation(); only if a creation token is granted does it call controller.requestNewSession() so the newly created session automatically receives the share.",
+      "negativeInvariant": "When (busy || Boolean(delivered)) is truthy, <button> is disabled and clicking does not call beginCreation or requestNewSession; if beginCreation() returns null, controller.requestNewSession() is never called.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Subscribed `shareInbox` state is not busy (`phase !== 'loading' && phase !== 'inserting'`), record is undelivered (`!record.hapiDshDelivery`), and `inbox.beginCreation()` returns a creation token.",
+        "roundTripSequence": {
+          "healthy": "When `phase === 'pick'` and undelivered, clicking 'Create a conversation for this share' obtains a token from `inbox.beginCreation()` and triggers `controller.requestNewSession()`.",
+          "transientFault": "While `shareInbox` is transiently `'loading'`/`'inserting'` (or `inbox.beginCreation()` transiently declines with `null`), the button is disabled or safely no-ops without calling `requestNewSession()`.",
+          "recovered": "Once `shareInbox` returns to `phase === 'pick'` and `beginCreation()` grants a token, the button re-enables and clicking calls `controller.requestNewSession()` cleanly."
+        },
+        "recoverabilityInvariant": "Transient `'loading'`/`'inserting'` busy phases or declined `beginCreation()` calls never permanently lock the Create conversation button once `phase` returns to `'pick'`.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/share-inbox.tsx::ShareDialog::button::onClick@2": {
+      "guard": "Rendered when state.record is non-null; control is enabled when !(busy).",
+      "trigger": "Trigger onClick on <button> (Discard saved share / 删除保存的分享) inside ShareDialog (src/client/share-inbox.tsx:80).",
+      "postcondition": "Prompts window.confirm; upon user confirmation calls inbox.discard(), removes hapiShare query param from URL via history.replaceState when no record remains, and forwards any rejection to inbox.report.",
+      "negativeInvariant": "When (busy) is truthy, <button> is disabled; when window.confirm returns false, inbox.discard() is never invoked and the saved share remains intact; if inbox.discard() rejects, inbox.report receives the error without an unhandled rejection.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`shareInbox` is not busy (`!busy`), user confirms `window.confirm`, and async `inbox.discard()` IndexedDB deletion resolves.",
+        "roundTripSequence": {
+          "healthy": "Confirming and clicking 'Discard saved share' invokes `inbox.discard()`, deletes the share record, and removes the `hapiShare` URL query parameter.",
+          "transientFault": "When `inbox.discard()` transiently rejects (IndexedDB delete failure) or `busy` is true, the rejection is caught into `inbox.report` (rendering `role=\"alert\"`) without clearing `hapiShare` or crashing.",
+          "recovered": "Once IndexedDB recovers and `busy` is false, confirming and clicking 'Discard saved share' resolves `inbox.discard()`, clears `state.record`, and strips `hapiShare` from `location.href`."
+        },
+        "recoverabilityInvariant": "A transient IndexedDB error in `inbox.discard()` preserves the share record and leaves Discard retryable without unhandled promise rejections.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/share-inbox.tsx::Shortcut::button::onClick@0": {
+      "guard": "Rendered in sidebar.footer.action only when state.record || state.error is truthy.",
+      "trigger": "Trigger onClick on <button> (Share / 分享 shortcut) inside Shortcut (src/client/share-inbox.tsx:86).",
+      "postcondition": "Calls inbox.show() to reopen the incoming share dialog.",
+      "negativeInvariant": "When neither state.record nor state.error exists, Shortcut renders null.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The sidebar footer 'Share' shortcut button only invokes synchronous `inbox.show()` to reopen the incoming-share modal, performing no IndexedDB, network, or async locking work."
+      }
+    },
+    "web:src/client/sidebar-action-surface.tsx::SidebarActionSurface::summary::onClick@0": {
+      "guard": "Mounted SidebarActionSurface renders the row action menu trigger <summary>.",
+      "trigger": "Trigger onClick on <summary> (row actions trigger) inside SidebarActionSurface (src/client/sidebar-action-surface.tsx:87).",
+      "postcondition": "Prevents native details toggle, stores trigger ref, closes menu if already open, or opens the portaled role='menu' anchored at the summary's bounding rect and focuses the first enabled menuitem once measured.",
+      "negativeInvariant": "Repeated clicks cleanly toggle open/close without leaving orphaned portals or stale document listeners; unmounting disposes press timers and observers.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The `SidebarActionSurface` `<summary>` trigger only toggles local React `anchor` coordinates from `getBoundingClientRect()` to open/close a portaled menu, with zero RPC, storage, or transient fault dependencies."
+      }
+    },
+    "web:src/client/sidebar-action-surface.tsx::SidebarActionSurface::div::onClick@0": {
+      "guard": "Rendered inside document.body portal only when anchor is non-null.",
+      "trigger": "Trigger onClick on <div> (role='menu' portal container) inside SidebarActionSurface (src/client/sidebar-action-surface.tsx:95).",
+      "postcondition": "When the click target is or lies inside an enabled <button:not(:disabled)>, closes the menu and restores focus to the connected trigger element.",
+      "negativeInvariant": "Clicking a disabled button, the menu heading, or empty menu background does NOT close the menu; if trigger element was disconnected from DOM, focus restoration is safely skipped.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The portaled `role=\"menu\"` container's `onClick` handler synchronously inspects `target.closest('button:not(:disabled)')` and calls local `close(true)` to unmount the portal and restore focus, owning no external service or async state."
+      }
+    },
+    "web:src/client/sidebar-action-surface.tsx::SidebarActionSurface::div::onKeyDown@0": {
+      "guard": "Rendered inside document.body portal only when anchor is non-null.",
+      "trigger": "Trigger onKeyDown on <div> (role='menu' portal container) inside SidebarActionSurface (src/client/sidebar-action-surface.tsx:96).",
+      "postcondition": "Escape closes the menu and restores focus to trigger; Tab closes without hijacking focus; ArrowDown/ArrowUp/Home/End cycle focus across enabled [role='menuitem'] descendants (wrapping from first to last on ArrowUp and focusing last item when no item is focused).",
+      "negativeInvariant": "When no enabled menuitems exist (empty or all disabled), Arrow/Home/End keys no-op cleanly without NaN indexing or throwing; disabled or aria-disabled='true' items are skipped.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The portaled menu's `onKeyDown` handler executes purely synchronous roving-focus arithmetic (`ArrowUp`/`ArrowDown`/`Home`/`End`) and `Escape`/`Tab` dismissal across local DOM nodes, with no RPC, cache, or async lock."
+      }
+    },
+    "web:src/client/sidebar-scope.tsx::SidebarScope::button::onClick@0": {
+      "guard": "Rendered only when both mode and onModeChange props are provided.",
+      "trigger": "Trigger onClick on <button> (data-agent-id='dsh.web.sidebar.mode.recent|folders') inside SidebarScope (src/client/sidebar-scope.tsx:20).",
+      "postcondition": "Invokes onModeChange('recent' | 'folders') and reflects the active mode via aria-pressed.",
+      "negativeInvariant": "When mode or onModeChange is omitted, the mode switch group is not rendered.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The `SidebarScope` Recent/Folders grouping mode buttons are stateless controlled elements that synchronously call `onModeChange(value)` with no internal state, RPC, storage write, or async lock."
+      }
+    },
+    "web:src/client/sidebar-scope.tsx::SidebarScope::select::onChange@0": {
+      "guard": "Mounted SidebarScope renders status filter <select> bound to filter prop.",
+      "trigger": "Trigger onChange on <select> (data-agent-id='dsh.web.sidebar.filter.status') inside SidebarScope (src/client/sidebar-scope.tsx:22).",
+      "postcondition": "Calls onFilter with the chosen SidebarFilter ('all' | 'running' | 'attention' | 'unread').",
+      "negativeInvariant": "Renders safely with zero counts across all buckets and does not trigger mark-all-read or engine callbacks.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The `SidebarScope` status filter `<select>` is a pure stateless prop forwarder calling `onFilter(event.currentTarget.value as SidebarFilter)` synchronously without owning any network, storage, or error state."
+      }
+    },
+    "web:src/client/sidebar-scope.tsx::SidebarScope::button::onClick@1": {
+      "guard": "Mounted SidebarScope renders direct unread toggle button.",
+      "trigger": "Trigger onClick on <button> (data-agent-id='dsh.web.sidebar.filter.unread') inside SidebarScope (src/client/sidebar-scope.tsx:27).",
+      "postcondition": "Toggles filter to 'unread' when another filter is active, or back to 'all' when filter is already 'unread', with aria-pressed matching filter === 'unread'.",
+      "negativeInvariant": "When counts.unread === 0, omits the unread indicator dot while remaining safely toggleable without calling onMarkAllRead.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The `SidebarScope` direct unread filter button synchronously computes `filter === 'unread' ? 'all' : 'unread'` and passes it to `onFilter` with zero async, storage, or remote host dependencies."
+      }
+    },
+    "web:src/client/sidebar-scope.tsx::SidebarScope::button::onClick@2": {
+      "guard": "Rendered only when counts.unread > 0 && Boolean(onMarkAllRead).",
+      "trigger": "Trigger onClick on <button> (data-agent-id='dsh.web.sidebar.mark-all-read', Mark all read) inside SidebarScope (src/client/sidebar-scope.tsx:30).",
+      "postcondition": "Calls onMarkAllRead() to clear unread markers.",
+      "negativeInvariant": "When counts.unread === 0 or onMarkAllRead is undefined, the button is not rendered.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The `SidebarScope` 'Mark all read' button is a stateless view-only trigger that directly forwards `onClick={onMarkAllRead}` without owning any async lock, persistence layer, or error banner."
+      }
+    },
+    "web:src/client/sidebar-scope.tsx::SidebarScope::button::onClick@3": {
+      "guard": "Rendered only when engines is provided and engines.length > 1.",
+      "trigger": "Trigger onClick on <button> (data-agent-id='dsh.web.sidebar.filter.engine.all', All engines) inside SidebarScope (src/client/sidebar-scope.tsx:32).",
+      "postcondition": "Calls onEngineChange?.('') to clear the active engine filter, with aria-pressed={selectedEngine === ''}.",
+      "negativeInvariant": "When engines is absent or has <= 1 entry, engine filter pills are not rendered; when onEngineChange is omitted, clicking safely no-ops.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "The `SidebarScope` 'All engines' filter pill synchronously invokes `onEngineChange?.('')` on a stateless controlled prop without performing any RPC, storage write, or async state transition."
+      }
+    },
+    "web:src/client/sidebar-scope.tsx::SidebarScope::button::onClick@4": {
+      "guard": "Rendered only when engines is provided and engines.length > 1 (one pill per engine).",
+      "trigger": "Trigger onClick on <button> (data-agent-id='dsh.web.sidebar.filter.engine.<eng>') inside SidebarScope (src/client/sidebar-scope.tsx:33).",
+      "postcondition": "Calls onEngineChange?.(eng === selectedEngine ? '' : eng), toggling the engine filter on or back off to all engines.",
+      "negativeInvariant": "When onEngineChange is undefined, clicking does not throw; unknown engine strings fall back cleanly through readableEngine.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Each per-engine filter pill in `SidebarScope` is a stateless controlled toggle synchronously invoking `onEngineChange?.(eng === selectedEngine ? '' : eng)` with no external I/O or fault latch."
+      }
+    },
+    "web:src/client/source-browser-recovery.tsx::Settings::button::onClick@0": {
+      "guard": "Control is enabled when !(!identity || busy) and busyRef.current is false.",
+      "trigger": "Trigger onClick on <button> (Check saved data / 检查旧数据) inside Settings (src/client/source-browser-recovery.tsx:121).",
+      "postcondition": "Captures matching localStorage keys and allowlisted IndexedDB databases via captureBrowserRecovery, computes record count and byte estimate, and displays the summary banner without triggering any download or modifying stored data.",
+      "negativeInvariant": "When (!identity || busy) is truthy or busyRef.current is true, <button> is disabled and rapid double-clicks do not launch concurrent IndexedDB scans; if indexedDB.databases is unavailable or a database is blocked/errored, error is shown in role='alert'; if identity.signal aborts or component unmounts mid-scan, no state update occurs.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Authenticated `identity` is non-null/non-aborted, `indexedDB.databases()` and readonly transactions succeed, and `busyRef.current`/`busy` unlock in `finally`.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Check saved data' enumerates matching `localStorage` keys and allowlisted IndexedDB databases and renders the `role=\"status\"` record/byte summary.",
+          "transientFault": "When `identity` is briefly absent (button disabled) or `indexedDB.databases()`/`open()` transiently rejects with blocked/locked error, `role=\"alert\"` is shown and `finally` resets `busyRef.current = false` and `busy = false`.",
+          "recovered": "Once `identity` is active and IndexedDB unlocks, clicking 'Check saved data' clears the `role=\"alert\"`, completes the scan, and displays the `role=\"status\"` summary."
+        },
+        "recoverabilityInvariant": "A transient IndexedDB block/error during browser data inspection never leaves `busyRef.current` or `disabled={!identity || busy}` permanently stuck.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/source-browser-recovery.tsx::Settings::button::onClick@1": {
+      "guard": "Control is enabled when !(!identity || busy) and busyRef.current is false.",
+      "trigger": "Trigger onClick on <button> (Download recovery file / 下载恢复文件) inside Settings (src/client/source-browser-recovery.tsx:122).",
+      "postcondition": "Captures recovery snapshot, updates summary, encodes blobs via encodeBrowserRecovery, creates a JSON Blob download named 'hhpi-browser-recovery.json', triggers anchor click, and revokes the object URL after 1s.",
+      "negativeInvariant": "When (!identity || busy) is truthy or busyRef.current is true, <button> is disabled and rapid clicks cannot trigger duplicate exports/downloads; unsupported non-plain objects in encodeBrowserRecovery reject cleanly into role='alert' while retaining original data; if unmounted or identity aborts before completion, anchor download is NOT triggered and no unmounted setState runs.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Authenticated `identity` is non-aborted, `captureBrowserRecovery` + `encodeBrowserRecovery` succeed, and `busyRef.current`/`busy` reset in `finally`.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Download recovery file' captures and encodes saved data, updates summary, and triggers an anchor download of `'hhpi-browser-recovery.json'`.",
+          "transientFault": "When IndexedDB is transiently blocked or `encodeBrowserRecovery` rejects, `role=\"alert\"` renders, no partial download fires, original browser data remains untouched, and `finally` releases `busyRef.current`/`busy`.",
+          "recovered": "Once IndexedDB recovers, clicking 'Download recovery file' clears the `role=\"alert\"`, computes summary, and triggers the JSON recovery download cleanly."
+        },
+        "recoverabilityInvariant": "Transient IndexedDB or blob-encoding failures never delete original data, never trigger broken downloads, and always unlock the Download button for immediate retry.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/source-chat-files.tsx::SourceDocumentOpen::button::onClick@0": {
+      "guard": "Control is enabled when !(busy) and pending.current is null.",
+      "trigger": "Trigger onClick on <button> (Open file / Open original) inside SourceDocumentOpen (src/client/source-chat-files.tsx:38).",
+      "postcondition": "Resolves source file context via client.resolve(sessionId, signal), verifies target.hostId and target.sessionId match the current pane/transport, builds workspaceDocumentAddress, and opens it in pane.openResource or ctx.sidebarRight.openResourceIn.",
+      "negativeInvariant": "When (busy) is truthy or pending.current is active, <button> is disabled and rapid clicks cannot fire duplicate client.resolve calls; mismatched hostId/sessionId or rejected client.resolve displays localized role='alert' without opening a wrong document; unmounting or sessionId change aborts pending controller and suppresses stale navigation/state updates.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Async `client.resolve(sessionId, controller.signal)` resolves with matching `hostId` and `sessionId`, and `pending.current`/`busy` clear in `finally`.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Open file' resolves the source file owner via `client.resolve`, constructs `workspaceDocumentAddress`, and opens the document in the workspace pane or right sidebar.",
+          "transientFault": "When `client.resolve` transiently rejects (503/timeout) or returns a stale mismatched hostId, `role=\"alert\"` is displayed without opening a wrong document and `finally` resets `pending.current = null` and `busy = false`.",
+          "recovered": "Once `client.resolve` recovers and returns the matching target, clicking 'Open file' clears `error`, resolves cleanly, and calls `pane.openResource`."
+        },
+        "recoverabilityInvariant": "A transient `client.resolve` rejection or identity mismatch must always release `pending.current` and `disabled={busy}` so retrying opens the document and clears the alert.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/source-composer.tsx::CompactAttachmentButton::button::onClick@0": {
+      "guard": "Control is enabled when !(!props.canAcceptDrop).",
+      "trigger": "Trigger onClick on <button> (Attach files / 添加附件) inside CompactAttachmentButton (src/client/source-composer.tsx:258).",
+      "postcondition": "Records the active inputActions owner in pickedOwner.current and programmatically clicks the hidden <input type='file'> picker without stealing editor focus on mousedown.",
+      "negativeInvariant": "When (!props.canAcceptDrop) is truthy, <button> is disabled and clicking does not open the file picker.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Upstream composer attachment owner reports `props.canAcceptDrop === true` and `props.inputActions` remains current.",
+        "roundTripSequence": {
+          "healthy": "When `props.canAcceptDrop` is `true`, clicking 'Attach files' stamps `pickedOwner.current = props.inputActions` and triggers `picker.current.click()`.",
+          "transientFault": "While the composer attachment owner is transiently unavailable/locked (`canAcceptDrop === false`), the Attach button renders `disabled={true}` and blocks picker activation.",
+          "recovered": "Once `canAcceptDrop` returns to `true`, the button immediately re-enables and clicking records the live `inputActions` owner and opens the file chooser."
+        },
+        "recoverabilityInvariant": "Transitioning `canAcceptDrop` through `true -> false -> true` never leaves the Attach button permanently disabled or bound to a stale `pickedOwner.current`.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/source-composer.tsx::CompactAttachmentButton::input::onChange@0": {
+      "guard": "Hidden file input processes selected files only when pickedOwner.current === current.inputActions, current.canAcceptDrop is true, and files.length > 0.",
+      "trigger": "Trigger onChange on <input> (type='file', hidden attachment picker) inside CompactAttachmentButton (src/client/source-composer.tsx:261).",
+      "postcondition": "Resets input.value immediately, filters out image/* files when session capabilities.images is false (setting rejected alert if any were filtered), forwards accepted files to owner.onAddFiles, and refocuses the session composer.",
+      "negativeInvariant": "Empty file selection, stale inputActions owner (switched while file dialog was open), or canAcceptDrop === false causes strict no-op without calling onAddFiles; when images are unsupported and only images are chosen, shows role='alert' and never calls onAddFiles.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Subscribed `session.metadata` reports `capabilities.images === true` (for image files), `current.canAcceptDrop` is `true`, and `pickedOwner.current === current.inputActions`.",
+        "roundTripSequence": {
+          "healthy": "Selecting files resets `input.value = ''`, forwards accepted files to `owner.onAddFiles`, clears `rejected`, and focuses the composer.",
+          "transientFault": "When `session.metadata.capabilities.images` is transiently `false` and an image is picked, `onAddFiles` is skipped, `rejected` surfaces `role=\"alert\"`, and `input.value` resets to `''`.",
+          "recovered": "Once `session.metadata` updates `capabilities.images` to `true`, the `{rejected && !images}` alert disappears immediately and re-selecting the same image passes it to `owner.onAddFiles`."
+        },
+        "recoverabilityInvariant": "Transient `capabilities.images === false` rejection never leaves the hidden file `<input>` stuck on the prior value or pins the image-unsupported alert after capabilities recover.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/source-create-choice.tsx::CreationChoice::Button::onClick@0": {
+      "guard": "Control is enabled when !(disabled || options.length === 0).",
+      "trigger": "Trigger onClick on <Button> (dropdown choice anchor) inside CreationChoice (src/client/source-create-choice.tsx:18).",
+      "postcondition": "Toggles menu open state and aria-expanded; selecting a different option closes the menu and invokes onChange(next), whereas re-selecting the current value closes without firing onChange.",
+      "negativeInvariant": "When (disabled || options.length === 0) is truthy, <Button> is disabled and clicking cannot open the menu or fire onChange; transitioning disabled to true while open immediately closes the menu.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "`CreationChoice` is a pure controlled dropdown primitive whose only internal state is boolean `open` (auto-reset on `disabled`), invoking `onChange(next)` synchronously with no RPC, storage, or async fault state."
+      }
+    },
+    "web:src/client/source-path-actions.tsx::SourceDownload::Button::onClick@0": {
+      "guard": "Rendered by guardedPathAction only for source sessions when kind === 'document' and absolutePath is truthy; control is enabled when !(busy) and active.current is null.",
+      "trigger": "Trigger onClick on <Button> (Download / Downloading source file) inside SourceDownload (src/client/source-path-actions.tsx:305).",
+      "postcondition": "Calls downloadSourceFile(client, sessionId, path, signal) to resolve owner, validate exact sessionId match, read authenticated bytes, trigger an octet-stream Blob anchor download using the resolved file basename, and revoke the object URL after 30s.",
+      "negativeInvariant": "When (busy) is truthy or active.current is set, <Button> is disabled and rapid double-clicks do not issue duplicate readBytes RPCs; mismatched sessionId or rejected resolve/readBytes surfaces localized role='alert' without downloading; unmounting or prop change aborts in-flight fetch and skips download/state mutation.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`client.resolve(sessionId, signal)` matches `sessionId` and `context.services.files.readBytes(...)` resolves authenticated file bytes while `active.current`/`busy` unlock in `finally`.",
+        "roundTripSequence": {
+          "healthy": "Clicking Download resolves the source owner, fetches authenticated bytes via `readBytes`, triggers an octet-stream Blob anchor download, and schedules URL revocation.",
+          "transientFault": "When `client.resolve` or `files.readBytes` transiently rejects (503/timeout) or returns a mismatched sessionId, `role=\"alert\"` is shown with no download triggered and `finally` resets `active.current = null` and `busy = false`.",
+          "recovered": "Once `resolve` and `readBytes` recover, clicking Download clears `error`, fetches the file bytes cleanly, and triggers the anchor download."
+        },
+        "recoverabilityInvariant": "Transient `resolve` or `readBytes` failures must always release `active.current` and `disabled={busy}` in `finally` so retry downloads cleanly and clears the alert.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/source-path-actions.tsx::SourceDownload::button::onClick@0": {
+      "guard": "Streaming file download is active in SourceDownload with an AbortController.",
+      "trigger": "onClick: Click cancel <button> inside SourceDownload progress banner (src/client/source-path-actions.tsx:310).",
+      "postcondition": "Aborts active streaming fetch and clears download progress state without error alert.",
+      "negativeInvariant": "Never leaks Blob URLs or leaves button wedged after cancel.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": false,
+        "nonApplicabilityProof": "Pure local AbortController cancellation of an in-flight client-side download stream without server mutations."
+      }
+    },
+    "web:src/client/source-resume-menu.tsx::SourceResumeMenu::button::onClick@0": {
+      "guard": "Control is enabled when !(!result.available), requiring an active non-aborted account, host.id === target.hostId, resolved host.resumeContext matching the exact source identity, and a valid supported platform/path/UUID.",
+      "trigger": "Trigger onClick on <button> (role='menuitem', Copy resume command / 在终端继续) inside SourceResumeMenu (src/client/source-resume-menu.tsx:45).",
+      "postcondition": "Re-verifies current account/host validity and copies the shell-escaped resume command via navigator.clipboard.writeText; if clipboard rejects while mounted, renders a localized role='alert' copy-failed message.",
+      "negativeInvariant": "When (!result.available) is truthy (missing/aborted account, RPC error, mismatched session/host, invalid UUID, control chars, unsupported OS, or missing codexHome), <button> is disabled and clicking does not touch clipboard; if account changes or aborts before click, handler no-ops; if component unmounts (e.g. menu closes) before a clipboard rejection settles, setCopyFailed is not called on the unmounted component.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Async `host.resumeContext({ sessionId }, signal)` resolves valid host context (auto-retrying on `window` `'online'` after transient RPC failure) and `navigator.clipboard.writeText` succeeds.",
+        "roundTripSequence": {
+          "healthy": "After `host.resumeContext` resolves valid host identity, the menuitem enables and clicking copies the shell-escaped resume command with no alert.",
+          "transientFault": "When `host.resumeContext` transiently fails (503/offline), `error` becomes `true` and the menuitem stays disabled with retry guidance; when `navigator.clipboard.writeText` transiently rejects on click, `copyFailed` renders `role=\"alert\"`.",
+          "recovered": "When `window` fires `'online'`, the `error` recovery effect increments `retryTick` to re-fetch `host.resumeContext` and enable the menuitem; once clipboard recovers, clicking clears `copyFailed` and copies the command."
+        },
+        "recoverabilityInvariant": "A transient `host.resumeContext` failure must not permanently trap the menuitem disabled after connectivity returns (`online` event), and a transient clipboard rejection must clear on the next successful copy.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/source-voice/index.tsx::VoiceComposer::button::onClick@0": {
+      "guard": "Rendered only when binding exists and hasBrowserLocalSpeechSupport() is true (and lazy VoiceComposer chunk has not loaded yet); control is enabled when !(busy) and busyRef.current is false.",
+      "trigger": "Trigger onClick on <button> (Local dictation / 本机听写 trigger) inside VoiceComposer (src/client/source-voice/index.tsx:38).",
+      "postcondition": "Sets busy/busyRef, clears failed state, dynamically loads the voice composer chunk via loadVoiceComposer(), and mounts <Loaded initialOpen/> on success or marks failed=true (updating title and releasing dictation entry retention guard so generic draft recovery stays reachable) on chunk load error.",
+      "negativeInvariant": "When (busy) is truthy or busyRef.current is true, <button> is disabled and rapid double-clicks cannot invoke loadVoiceComposer() twice; chunk load failure never crashes and allows retry; unmounting while chunk promise is pending skips setLoaded/setFailed/setBusy.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Dynamic ES chunk loader `loadVoiceComposer()` resolves with `{ VoiceComposer }` while `busyRef.current` and `busy` clear in `finally`.",
+        "roundTripSequence": {
+          "healthy": "Clicking 'Local dictation' loads the lazy voice chunk via `loadVoiceComposer()` and mounts `<Loaded initialOpen/>`.",
+          "transientFault": "When `loadVoiceComposer()` transiently rejects (chunk 404 / network drop), `failed` becomes `true` (updating tooltip and releasing `entryKey` so generic draft recovery stays reachable) and `finally` resets `busyRef.current = false` and `busy = false`.",
+          "recovered": "Once network/chunk delivery recovers, clicking 'Local dictation' resets `failed = false`, re-invokes `loadVoiceComposer()`, and mounts `<Loaded initialOpen/>`."
+        },
+        "recoverabilityInvariant": "A failed lazy chunk import in `loadVoiceComposer()` must never cache a rejected load state or leave `busyRef.current`/`disabled={busy}` locked, and must keep retained drafts reachable until retry succeeds.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/source-voice/settings.tsx::VoicePreferencesPanel::select::onChange@0": {
+      "guard": "Control is enabled when !(disabled || !supported), where supported is hasBrowserLocalSpeechSupport().",
+      "trigger": "Trigger onChange on <select> (Recognition language / 识别语言) inside VoicePreferencesPanel (src/client/source-voice/settings.tsx:17).",
+      "postcondition": "Persists the selected BCP-47 language code to store key 'hapi-voice-lang', or calls store.removeItem('hapi-voice-lang') when selecting '' ('Browser language').",
+      "negativeInvariant": "When (disabled || !supported) is truthy, <select> is disabled and onChange produces no preference write; if store.setItem or store.removeItem throws (e.g. storage quota/security error), the error is swallowed cleanly without crashing the settings panel.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`store.setItem('hapi-voice-lang', ...)` / `store.removeItem('hapi-voice-lang')` succeeds while `!disabled && hasBrowserLocalSpeechSupport()`.",
+        "roundTripSequence": {
+          "healthy": "Selecting a BCP-47 recognition language writes `'hapi-voice-lang'` (or removes it when `''` is selected) in `WorkspaceUiPreferences`.",
+          "transientFault": "When `store.setItem`/`removeItem` transiently throws `QuotaExceededError`, the `try/catch` swallows the failure cleanly without crashing or locking the `<select>`.",
+          "recovered": "Once preference storage accepts writes again, selecting a language immediately persists `'hapi-voice-lang'` cleanly."
+        },
+        "recoverabilityInvariant": "A transient storage write throw in `VoicePreferencesPanel` never disables or desynchronizes the Recognition language selector once storage recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/surface/source-window-navigation.tsx::Latest::button::onClick@0": {
+      "guard": "Rendered only when pane exists and (failure || offline) is true; control is enabled when !(busy) and retryingRef.current is false.",
+      "trigger": "Trigger onClick on <button> (Retry / 重试加载) inside Latest (src/client/surface/source-window-navigation.tsx:184).",
+      "postcondition": "Clears retryError, locks retryingRef, invokes reader.refresh() (or session.loadOlder() fallback), surfaces localized userErrorText if the call throws synchronously or rejects while mounted, and releases retryingRef on settlement.",
+      "negativeInvariant": "When (busy) is truthy or retryingRef.current is true, <button> is disabled and rapid double-clicks cannot issue concurrent refresh/loadOlder RPCs; both synchronous throws and async rejections are caught into retryError without unhandled rejections; unmounting before rejection settles skips setRetryError.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "History `reader.refresh()` (or `session.loadOlder()`) resolves and transitions `reading.phase` out of `'error'` / `offline` while `retryingRef.current` unlocks in `finally`.",
+        "roundTripSequence": {
+          "healthy": "When `reading.phase === 'ready'` and online, no error banner or Retry button is rendered and normal window navigation controls are shown.",
+          "transientFault": "When history paging enters `failure || offline`, Retry renders; if clicking Retry hits a transient sync throw or async rejection, `retryError` displays in `role=\"status\"` and `retryingRef.current` resets to `false`.",
+          "recovered": "Once the history reader or connection recovers, clicking Retry (or automatic reconnect refresh) resolves cleanly, clears `retryError`, and exits the error banner back to healthy navigation."
+        },
+        "recoverabilityInvariant": "Neither synchronous throws nor async rejections in `reader.refresh()`/`loadOlder()` may leave `retryingRef.current` stuck true or trap the pane in the history error banner after recovery.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/surface/source-window-navigation.tsx::Latest::button::onClick@1": {
+      "guard": "Rendered only when pane exists, !(failure || offline), and resume !== undefined; control is enabled when !(busy).",
+      "trigger": "Trigger onClick on <button> (Continue reading ↑ / 继续上次阅读 ↑) inside Latest (src/client/surface/source-window-navigation.tsx:194).",
+      "postcondition": "Calls pane.locate({ kind: 'message', messageId: String(resume), origin: 'link' }) to jump the reading viewport back to the saved resumeReadingTarget.",
+      "negativeInvariant": "When (busy) is truthy, <button> is disabled and clicking does not invoke pane.locate; once an explicit newer navigation occurs or the message is visibly rendered, the reminder retires.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "History reading view is online and healthy (`!(failure || offline)`), `!busy`, and `resume !== undefined` has not been prematurely retired by a failed load.",
+        "roundTripSequence": {
+          "healthy": "When `reading.phase === 'ready'` and `!busy`, 'Continue reading ↑' is enabled and clicking calls `pane.locate({ kind: 'message', messageId: String(resume), origin: 'link' })`.",
+          "transientFault": "During a transient history `failure`/`offline` or `busy` load, 'Continue reading ↑' hides behind the Retry banner or disables without retiring `resume`.",
+          "recovered": "Once `reading.phase` returns to `'ready'` and `busy` becomes `false`, 'Continue reading ↑' reappears enabled and clicking invokes `pane.locate` to the preserved target."
+        },
+        "recoverabilityInvariant": "A transient paging failure or busy load must never prematurely retire `resumeReadingTarget` or leave 'Continue reading ↑' disabled after `reading.phase` recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/surface/source-window-navigation.tsx::Latest::button::onClick@2": {
+      "guard": "Rendered only when pane exists, !(failure || offline), and detached (reading?.hasAfter ?? sourceWindow.hasMoreAfter) is true; control is enabled when !(busy).",
+      "trigger": "Trigger onClick on <button> (toBottom ↓) inside Latest (src/client/surface/source-window-navigation.tsx:198).",
+      "postcondition": "Calls pane.locate({ kind: 'latest' }) to return the detached history window to the latest messages.",
+      "negativeInvariant": "When (busy) is truthy, <button> is disabled and clicking does not invoke pane.locate; when !detached, button is not rendered.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "History reading view is healthy (`!(failure || offline)`), `!busy`, and `detached` (`reading?.hasAfter ?? sourceWindow.hasMoreAfter`) is true.",
+        "roundTripSequence": {
+          "healthy": "When detached from latest messages and `!(failure || offline) && !busy`, clicking `toBottom ↓` invokes `pane.locate({ kind: 'latest' })`.",
+          "transientFault": "During a transient history error/offline interruption or `busy` page fetch, `toBottom ↓` is replaced by the Retry banner or disabled.",
+          "recovered": "Once recovery finishes (`phase === 'ready'`, `busy === false`, still `detached`), `toBottom ↓` reappears enabled and clicking navigates to `{ kind: 'latest' }`."
+        },
+        "recoverabilityInvariant": "Recovering from a transient paging error or busy state while still detached must restore an enabled `toBottom ↓` button without losing `pane.locate` responsiveness.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/workspace-links.tsx::WorkspaceLinkNotice::button::onClick@0": {
+      "guard": "Rendered only when links.state.phase !== 'idle' ('saving' or 'failed').",
+      "trigger": "Trigger onClick on <button> (Stay in workspace / 留在工作区) inside WorkspaceLinkNotice (src/client/workspace-links.tsx:58).",
+      "postcondition": "Calls links.cancel() to abort pending draft-save navigation or dismiss the link-opening failure notice, returning links.state.phase to 'idle'.",
+      "negativeInvariant": "When links.state.phase === 'idle', WorkspaceLinkNotice returns null; cancelling during 'saving' prevents window.location.assign / window.open from firing even if prepare() subsequently resolves.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "Pre-navigation draft checkpoint `prepare()` resolves cleanly, or `links.cancel()` resets `WorkspaceLinkNavigation` from `'saving'`/`'failed'` back to `'idle'`.",
+        "roundTripSequence": {
+          "healthy": "Clicking an external link runs `prepare()`, completes without notice, and navigates via `window.location.assign` (or `window.open`).",
+          "transientFault": "When `prepare()` transiently rejects (draft save timeout/storage error), `WorkspaceLinkNotice` renders `role=\"alert\"` with 'Stay in workspace' and keeps the workspace open.",
+          "recovered": "Clicking 'Stay in workspace' calls `links.cancel()` returning `phase` to `'idle'`, and once `prepare()` recovers a subsequent external link click navigates via `window.location.assign`."
+        },
+        "recoverabilityInvariant": "A transient `prepare()` rejection or user cancellation via 'Stay in workspace' must cleanly reset `WorkspaceLinkNavigation` to `'idle'` so subsequent link navigation works once draft saving recovers.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    },
+    "web:src/client/workspace-links.tsx::Section::select::onChange@0": {
+      "guard": "Mounted Section in settings.section renders link opening mode selector ('same-tab' | 'new-tab' | 'dsh').",
+      "trigger": "Trigger onChange on <select> (Open web links / 打开网页链接) inside Section (src/client/workspace-links.tsx:84).",
+      "postcondition": "Updates workspace preference keys ('hapi-dsh-link-opening' and 'hapi-open-external-links-in-new-tab') according to the selected mode and clears any prior storage error.",
+      "negativeInvariant": "If preferences.setItem or preferences.removeItem throws, the error is caught and rendered in role='alert' without crashing the settings page; switching back after an error clears the alert on next successful write.",
+      "testFile": "tests/experience/utg-web-shard-6-faults.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "`preferences.setItem` / `preferences.removeItem` for `'hapi-dsh-link-opening'` and `'hapi-open-external-links-in-new-tab'` succeed without throwing.",
+        "roundTripSequence": {
+          "healthy": "Selecting a link opening mode (`same-tab`, `new-tab`, `dsh`) writes/removes the workspace preference keys and keeps `error` null.",
+          "transientFault": "When `preferences.setItem`/`removeItem` transiently throws `QuotaExceededError`, `catch` renders `role=\"alert\"` without crashing or locking the `<select>`.",
+          "recovered": "Once preference storage recovers, choosing a link opening mode writes cleanly and calls `setError(null)`, dismissing the `role=\"alert\"` banner."
+        },
+        "recoverabilityInvariant": "Transient storage write failures in Workspace links settings never lock the selector or retain a stale `role=\"alert\"` once a subsequent write succeeds.",
+        "reproTestFile": "tests/experience/utg-web-shard-6-faults.test.tsx"
+      }
+    }
+  },
+  "files": [
+    "src/client/app-download-settings.tsx",
+    "src/client/appearance/index.tsx",
+    "src/client/codex-review-display.tsx",
+    "src/client/compact-composer.tsx",
+    "src/client/diagnostics/overlay.tsx",
+    "src/client/document-selection.tsx",
+    "src/client/pane-files-state.tsx",
+    "src/client/pane-open-error.tsx",
+    "src/client/pane-source-status.tsx",
+    "src/client/remote-background-tasks-dock.tsx",
+    "src/client/remote-native-fork.tsx",
+    "src/client/remote-pane.tsx",
+    "src/client/share-inbox.tsx",
+    "src/client/sidebar-action-surface.tsx",
+    "src/client/sidebar-scope.tsx",
+    "src/client/source-browser-recovery.tsx",
+    "src/client/source-chat-files.tsx",
+    "src/client/source-composer.tsx",
+    "src/client/source-create-choice.tsx",
+    "src/client/source-path-actions.tsx",
+    "src/client/source-resume-menu.tsx",
+    "src/client/source-voice/index.tsx",
+    "src/client/source-voice/settings.tsx",
+    "src/client/surface/source-window-navigation.tsx",
+    "src/client/workspace-links.tsx"
+  ]
+}

@@ -131,6 +131,16 @@ test('source header uses current HHPI metadata and omits facts the source has no
     assert.equal(actual.find(row => row.key === 'reasoning')?.value, 'High')
     assert.equal(actual.find(row => row.key === 'machine')?.value, 'Workstation')
     assert.equal(actual.find(row => row.key === 'updatedAt')?.absolute, 1000)
+    const agent = { provider: 'hermes', model: 'source-model', reasoningEffort: 'medium' }
+    const acp = { ...source, engine: 'hermes', codex: undefined, agent }
+    const acpFacts = sourceHeaderFacts(acp, header, 'en')
+    assert.equal(acpFacts.find(row => row.key === 'agent')?.value, 'Hermes')
+    assert.equal(acpFacts.find(row => row.key === 'model')?.value, 'source-model')
+    assert.equal(acpFacts.find(row => row.key === 'reasoning')?.value, 'Medium')
+    const inherited = sourceHeaderFacts({ ...acp, agent: { ...agent, model: 'host-settings' } }, header, 'en')
+    assert.equal(inherited.some(row => row.key === 'model'), false)
+    assert.equal(inherited.find(row => row.key === 'reasoning')?.value, 'Medium')
+    assert.deepEqual(sourceHeaderFacts({ ...source, agent }, header, 'en'), actual)
     for (const key of ['createdAt', 'lastActive', 'worktree', 'fastMode']) assert.equal(actual.some(row => row.key === key), false)
     assert.deepEqual(sourceHeaderFacts(undefined, header, 'en'), [], 'ordinary DSH retains its official header')
     assert.equal(sourceHeaderFacts(source, { ...header, model: false, machine: false }, 'en').some(row => row.key === 'model' || row.key === 'machine'), false)

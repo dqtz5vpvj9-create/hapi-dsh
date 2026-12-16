@@ -307,7 +307,7 @@ test('already-active consumers use the public fallback and provider disposal res
 test('the real source Conversation installer activates under the shared Host public service scope', async () => {
   const { JSDOM } = require('jsdom') as { JSDOM: new (html: string, options: { url: string }) => { window: Window & typeof globalThis } }
   const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', { url: 'https://synthetic.invalid/' })
-  const globals = ['window', 'document', 'HTMLElement', 'localStorage'] as const
+  const globals = ['window', 'document', 'HTMLElement', 'localStorage', 'AbortController', 'AbortSignal'] as const
   const previous = globals.map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)] as const)
   for (const key of globals) Object.defineProperty(globalThis, key, { configurable: true, value: dom.window[key] })
   const f = await fixture({ standalone: true }), registered: string[] = []
@@ -318,7 +318,7 @@ test('the real source Conversation installer activates under the shared Host pub
   const locale = { register: noop, bind: () => (key: string) => key, getSnapshot: () => ({ active: 'en' }), subscribe: noop }
   const sourceFiles = { resolve: async () => { throw new Error('No source operation is allowed in this installer contract') } }
   const ui = { readCommits: { subscribe: noop }, application: { subscribe: noop, getSnapshot: () => undefined },
-    sourceFileMutations: {}, updates: { registerCheckpoint: noop }, handoffs: { subscribe: noop }, shareInbox: { wake() {} }, preferences: {} }
+    sourceFileMutations: {}, updates: { registerCheckpoint: noop }, shareInbox: { wake() {} }, preferences: {} }
   const services: Record<string, unknown> = { slots, locale, sourceFiles, hhpiSessions: {}, remote: { hhpi: {} }, fileUpload: { registerProvider: () => { registered.push('source-upload'); return () => {} } },
     fileDrag: { actions: {} }, layout: {}, shortcuts: { observeFixedInput: noop }, sidebarRightTabs: { register: noop }, sidebarRight: {}, sessions: {}, uiSession: {},
     uiConversation: { events: { register: noop } }, conversation: {}, hapiWorkspaceUi: ui, resources: { register: noop }, documentPreviews: {}, inputTriggers: { registerSource: noop } }

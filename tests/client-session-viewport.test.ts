@@ -576,10 +576,24 @@ test('visible tool output pins its result and nested result dependencies without
     f.nodes.set('row-0', { key: 'row-0', kind: 'tool-call', id: 'call', target: 'chat', anchorSeq: 100,
         visibility: 'visible', location: { kind: 'session' }, data: { root: { kind: 'tool-result', seq: 900,
             get content() { throw new Error('Viewport retention must not inspect tool output bytes') },
-            subCalls: [{ kind: 'tool-result', seq: 950, subCalls: [] }],
+            subCalls: Array.from({ length: 750 }, (_, i) => ({ kind: 'tool-result', seq: 201 + i, subCalls: [] })),
         } } })
     assert.deepEqual(f.read(), { firstSeq: 100, lastSeq: 950, followingTail: false })
     assert.equal(f.queries(), 0, 'one oversized visible node needs no transcript enumeration')
+})
+
+test('oversized tool trees and retry histories keep a source interval at the traversal budget', () => {
+    const f = readerFixture(1, 0), row = f.rows[0]!
+    row.getBoundingClientRect = () => ({ top: -1000, bottom: 2000, height: 3000 } as DOMRect)
+    f.target.ownerDocument.elementFromPoint = () => row
+    const base = { key: 'row-0', id: 'process', target: 'chat', anchorSeq: 100, visibility: 'visible', location: { kind: 'session' } } as const
+    const calls = Array.from({ length: 6000 }, (_, i) => ({ kind: 'tool-result', seq: 200 + i, subCalls: [] }))
+    f.nodes.set('row-0', { ...base, kind: 'tool-call', data: { root: { kind: 'tool-result', seq: 100, subCalls: calls } } })
+    const bounded = f.read()
+    assert.equal(bounded?.firstSeq, 100)
+    assert.ok(bounded && bounded.lastSeq >= 4096)
+    f.nodes.set('row-0', { ...base, kind: 'model-retry', data: { attempts: calls } })
+    assert.deepEqual(f.read(), { firstSeq: 100, lastSeq: 6199, followingTail: false })
 })
 
 test('the unchanged official Chat tool node retains the call-to-result source interval', async () => {

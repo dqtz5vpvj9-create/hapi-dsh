@@ -12,6 +12,7 @@ test('connection and background pages read the exact original source and retain 
   assert.equal(f.calls.find(call => call.method === 'mcpServerStatus/list')?.params?.detail, 'toolsAndAuthOnly')
   assert.deepEqual(controller.getSnapshot().background, { rows: [], loaded: true, loading: false, nextCursor: null, issue: null })
   assert.equal(controller.getSnapshot().mcp.rows[0]?.runtimeStatus, 'connected')
+  assert.equal(controller.getSnapshot().mcp.rows[0]?.configuredOnly, false)
   assert.equal(controller.getSnapshot().mcp.rows[0]?.authStatus, 'bearerToken')
   assert.equal(f.writes.length, 0)
 })
@@ -67,4 +68,57 @@ test('offline does no source IO and explicit refresh after reconnect recovers wi
   f.online(); await controller.refresh()
   assert.equal(controller.getSnapshot().mcp.issue, null); assert.equal(controller.getSnapshot().background.loaded, true)
   assert.equal(f.calls.length, 2); assert.equal(f.writes.length, 0)
+})
+
+test('ACP configured MCP rows keep runtimeStatus null with configuredOnly true, malformed rows still fail, and terminated:false returns false', async t => {
+  const f = nativeServicesFixture(), controller = new RemoteNativeServices(f.session, f.api, f.captureAccess)
+  t.after(() => { controller.dispose(); f.close() })
+  f.onRead(async request => {
+    if (request.method === 'mcpServerStatus/list') {
+      return {
+        status: 'accepted',
+        message: 'Read',
+        result: {
+          data: [
+            { name: 'filesystem', scope: 'workspace', transport: 'stdio', commandOrUrl: 'npx', enabled: true, status: 'configured' },
+            { name: 'docs', scope: 'global', transport: 'http', commandOrUrl: 'https://docs.invalid', enabled: true, status: 'configured', configuredOnly: true, runtimeStatus: null, authStatus: 'unknown', tools: {} },
+          ],
+          nextCursor: null,
+        },
+      }
+    }
+    if (request.method === 'thread/backgroundTerminals/terminate') {
+      return { status: 'accepted', message: 'Not terminated', result: { terminated: false, processId: 'bg-1' } }
+    }
+    return { status: 'accepted', message: 'Read', result: { data: [], nextCursor: null } }
+  })
+  await controller.read('mcp')
+  assert.equal(controller.getSnapshot().mcp.issue, null)
+  assert.deepEqual(controller.getSnapshot().mcp.rows, [
+    {
+      name: 'filesystem',
+      title: null,
+      runtimeStatus: null,
+      configuredOnly: true,
+      authStatus: 'unknown',
+      toolCount: 0,
+      toolsUnavailable: false,
+    },
+    {
+      name: 'docs',
+      title: null,
+      runtimeStatus: null,
+      configuredOnly: true,
+      authStatus: 'unknown',
+      toolCount: 0,
+      toolsUnavailable: false,
+    },
+  ])
+
+  const terminated = await controller.terminate('bg-1')
+  assert.equal(terminated, false)
+
+  f.onRead(async () => ({ status: 'accepted', message: 'Read', result: { data: [{ status: 'configured' }], nextCursor: null } }))
+  await controller.read('mcp')
+  assert.equal(controller.getSnapshot().mcp.issue, 'invalid')
 })

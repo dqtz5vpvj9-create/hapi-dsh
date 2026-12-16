@@ -11,7 +11,7 @@ export async function prepareOfficialBrowserLibrary(): Promise<void> {
   const source = process.env.HHPI_DSH_SOURCE
   if (!source) throw new Error('The installed UI integration needs its pinned upstream dependency graph.')
   const result = await build({
-    entryPoints: [require.resolve('@deepseek-ai/dsh-client-ui-primitives')],
+    entryPoints: [resolve(source, 'packages/client/ui-primitives/src/client/index.ts')],
     nodePaths: [resolve(source, 'packages/client/ui-primitives/node_modules'), resolve(source, 'node_modules')],
     external: ['react', 'react-dom', '@deepseek-ai/cordis'],
     bundle: true, platform: 'node', format: 'cjs', target: 'node24', write: false,
@@ -28,7 +28,7 @@ export async function prepareOfficialBrowserLibrary(): Promise<void> {
 }
 
 export function resolveOfficialBrowserDependency(id: string): unknown {
-  if (id === '@deepseek-ai/dsh-client-ui-primitives') {
+  if (id === '@deepseek-ai/dsh-client-ui-primitives' || id === '@deepseek-ai/dsh-client-ui-primitives/client') {
     if (!primitives) throw new Error('The real UI library has not been prepared.')
     return primitives
   }
