@@ -12,10 +12,10 @@ HHPI 让普通 DSH 与原生 Codex 会话进入同一个 DSH Web 工作区。只
 npm install --global pnpm@11.28.5 @deepseek-ai/dsh@0.3.0-rc.2
 ```
 
-下载 [`hapi-dsh-bundle-0.1.2-preview-20261217.tgz`](https://github.com/dqtz5vpvj9-create/hapi-dsh/releases/download/preview-20261217/hapi-dsh-bundle-0.1.2-preview-20261217.tgz)，按发行页的 `SHA256SUMS` 核对文件后，解压到长期保留的目录：
+下载 [`hapi-dsh-bundle-0.1.2.tgz`](https://github.com/dqtz5vpvj9-create/hapi-dsh/releases/download/preview-20261217/hapi-dsh-bundle-0.1.2.tgz)，按发行页的 `SHA256SUMS` 核对文件后，解压到长期保留的目录：
 
 ```text
-tar -xzf hapi-dsh-bundle-0.1.2-preview-20261217.tgz
+tar -xzf hapi-dsh-bundle-0.1.2.tgz
 node package/dist/install.mjs install --profile hapi --role host
 ```
 
