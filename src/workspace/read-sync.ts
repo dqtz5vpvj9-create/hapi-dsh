@@ -1,8 +1,10 @@
 /** Durable read intents use account-scoped original routes and actual reader coordinates. */
+import type { ReadHead } from '../client/source-reading-head.ts'
 import { remoteValue } from '../client-api.ts'
 import { remoteErrorOf } from '@deepseek-ai/dsh-typert-protocol'
 import { isPermanentSourceReadFailure } from '../client/remote-read-recovery.ts'
 import type { WorkspaceCatalogRow, WorkspaceController } from '../client/controller.ts'
+import { isSubagentRow } from './sidebar-row.ts'
 import { canonicalSidebarSessionId } from './sidebar-state.ts'
 import { appReadPositionSchema, appReadStateSchema, appScopeKey, appSourceKey, appServiceInputs,
     type AppAccountScope, type AppReadIntent, type AppReadPosition, type AppReadState,
@@ -15,14 +17,13 @@ export interface SourceReadSyncOptions {
     deviceId: string
     routeForRow(row: WorkspaceCatalogRow): AppSourceRoute | null
     /** Query the exact original event head; a catalog timestamp alone is insufficient. */
-    headForRow(row: WorkspaceCatalogRow, signal: AbortSignal): Promise<{ position: AppReadPosition; at: number } | null>
+    headForRow(row: WorkspaceCatalogRow, signal: AbortSignal): Promise<ReadHead | null>
     /** Browser connectivity only suspends retries; it never grants source access. */
     isOnline?(): boolean
 }
 type Pending = { source: AppSourceRoute; operationId: string; intent: AppReadIntent }
 type RouteStatus = { source: AppSourceRoute; status: SourceReadStatus | 'unavailable' }
 type CatalogRows = ReturnType<WorkspaceController['getSnapshot']>['catalog']['byId']
-type ReadHead = { position: AppReadPosition; at: number }
 type CachedHead = { updatedAt: number; value: ReadHead | null }
 const UNSUPPORTED_COOLDOWN_MS = 300_000
 
@@ -46,6 +47,7 @@ export class SourceReadSync {
     private catalog: CatalogRows | undefined
     private readonly rowRoutes = new Map<string, { source: AppSourceRoute; key: string }>()
     private readonly sourceRows = new Map<string, { source: AppSourceRoute; ids: string[] }>()
+    private readonly untrackedSince: number
     private readonly heads = new Map<string, CachedHead>()
     private readonly headUnavailable = new Map<string, { until: number; updatedAt: number | undefined; terminal: boolean }>()
     private readonly headRequests = new Map<string, Promise<ReadHead | null>>()
@@ -54,6 +56,15 @@ export class SourceReadSync {
     private resolvingHeads: Promise<void> | undefined
     constructor(private readonly controller: WorkspaceController, private readonly api: AppReadApi,
         private readonly options: SourceReadSyncOptions, private readonly status?: (value: SourceReadStatus) => void) {
+        // Unknown history predating this account's first observation is not
+        // evidence of an unread reply. This local cutoff is never a read receipt.
+        const cutoffKey = `${controller.options.storageKey}:reply-baseline:v1:${appScopeKey(options.scope)}`
+        this.untrackedSince = Date.now()
+        try {
+            const saved = Number(controller.options.storage?.getItem(cutoffKey))
+            if (Number.isSafeInteger(saved) && saved > 0 && saved <= this.untrackedSince) this.untrackedSince = saved
+            else controller.options.storage?.setItem(cutoffKey, String(this.untrackedSince))
+        } catch { /* Without storage the cutoff lasts for this page. */ }
         this.outboxKey = `${controller.options.storageKey}:app-read-outbox:${appScopeKey(options.scope)}:${options.deviceId}`
         try {
             const raw: unknown = JSON.parse(controller.options.storage?.getItem(this.outboxKey) ?? '[]')
@@ -143,13 +154,17 @@ export class SourceReadSync {
             return state ? [{ id, seenAt: state.seen?.at ?? 0, manualUnreadAt: state.manualUnreadAt }] : []
         }))
         this.controller.sidebar.setSourceUnread([...this.rowRoutes].flatMap(([id, { key }]) => {
-            const row = this.row(id), head = this.heads.get(key), state = this.available.has(key) ? this.source.get(key) : undefined
+            const row = this.row(id), head = this.heads.get(key), state = this.source.get(key)
             const intent = this.pending.get(key)?.intent
             const seen = intent?.kind === 'seen' ? intent : state?.seen
-            if (!row || !head?.value || head.updatedAt !== row.updatedAt || !seen) return []
-            // Explicit unread remains in sidebar.unread; it always takes precedence.
-            const comparable = sameGeneration(seen.position, head.value.position)
-            return [{ id, updatedAt: row.updatedAt, unread: !comparable || seen.position.seq < head.value.position.seq }]
+            if (!row || isSubagentRow(row) || !head?.value) return []
+            // Keep confirmed evidence across a metadata refresh. Do not promote
+            // updatedAt, a new epoch, or a missing receipt to a new reply.
+            const { position, at, reply } = head.value
+            const latest = reply === undefined ? { seq: position.seq, at } : reply
+            const unread = !!latest && (seen && sameGeneration(seen.position, position)
+                ? seen.position.seq < latest.seq : latest.at > (seen?.at ?? this.untrackedSince))
+            return [{ id, updatedAt: row.updatedAt, unread }]
         }))
     }
     private isHeadBlocked(key: string, updatedAt: number, now = Date.now()): { terminal: boolean } | undefined {
@@ -198,7 +213,11 @@ export class SourceReadSync {
         const request = this.invoke(signal => this.options.headForRow(row, signal)).then(head => {
             if (!this.lifetime.signal.aborted && this.route(row.id)?.key === key && this.row(row.id)?.updatedAt === updatedAt) {
                 this.headUnavailable.delete(key)
-                this.heads.set(key, { updatedAt, value: head })
+                // A long tool-only tail can push the last reply out of this bounded page.
+                const prior = this.heads.get(key)?.value
+                const value = head?.reply === null && prior?.reply && sameGeneration(prior.position, head.position)
+                    && prior.reply.seq <= head.position.seq ? { ...head, reply: prior.reply } : head
+                if (value || !prior) this.heads.set(key, { updatedAt, value })
             }
             return head
         }, error => {
@@ -224,14 +243,14 @@ export class SourceReadSync {
         const unresolved = [...this.sourceRows].flatMap(([key, { source, ids }]) => {
             const state = this.available.has(key) ? this.source.get(key) : undefined
             const row = ids.map(id => this.row(id)).find(value => value !== undefined)
-            if (!row || this.projectedHead(row, source) || (row as { activity?: string }).activity === 'offline' || !state?.seen || state.manualUnreadAt !== null || this.pending.get(key)?.intent.kind === 'unread'
-                || row.updatedAt <= state.seen.at || this.heads.get(key)?.updatedAt === row.updatedAt
+            if (!row || isSubagentRow(row) || this.projectedHead(row, source) || (row as { activity?: string }).activity === 'offline' || !state || state.manualUnreadAt !== null || this.pending.get(key)?.intent.kind === 'unread'
+                || row.updatedAt <= (state.seen?.at ?? this.untrackedSince) || this.heads.get(key)?.updatedAt === row.updatedAt
                 || this.isHeadBlocked(key, row.updatedAt, now)) return []
             return [{ row, source, priority: focused.kind !== 'empty' && ids.includes(focused.sessionId) ? 0 : 1 }]
         })
         const focusedCandidate = unresolved.find(candidate => candidate.priority === 0)
         const candidates = focusedCandidate ? [focusedCandidate] : []
-        const rest = unresolved.filter(candidate => candidate !== focusedCandidate)
+        const rest = unresolved.filter(candidate => candidate !== focusedCandidate).sort((a, b) => b.row.updatedAt - a.row.updatedAt)
         if (rest.length) {
             const start = this.headCursor % rest.length, count = Math.min(4 - candidates.length, rest.length)
             for (let offset = 0; offset < count; offset++) candidates.push(rest[(start + offset) % rest.length]!)

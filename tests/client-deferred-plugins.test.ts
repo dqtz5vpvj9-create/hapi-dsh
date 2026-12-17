@@ -131,6 +131,8 @@ test('official cumulative resource activation and late locale keep the focused r
             getSnapshot: () => ({ catalogDiscovery: { hosts: [{ id: 'machine', phase: hostPhase }] }, catalog: { byId: { 'readonly-thread': { projectionValues: { hhpiSource: { capabilities: { send: false } } } } } } }) } as unknown as WorkspaceController;
         const demand = workspaceDeferredDemand(workspace);
         assert.equal(demand(), 'ready', 'an empty workspace can load independent views');
+        Object.assign(workspace, { restoringLayout: true });
+        assert.equal(demand(), 'pending', 'the initial empty placeholder is not a loaded empty workspace');
         selectedResource = { kind: 'terminal', sessionId: 'readonly-thread' };
         assert.equal(demand(), 'requested', 'explicit/restored resources bypass unfinished chat and idle');
         selectedResource = { kind: 'chat', sessionId: 'readonly-thread' };
@@ -163,7 +165,7 @@ test('official cumulative resource activation and late locale keep the focused r
         editor.value = '中文草稿，尚未发送'; body.textContent = 'Accepted original source body';
         const target: ClientModuleLoaderTarget = { mode: 'queue', pendingQueue: [], load() {}, create() { throw new Error('Use the official module factory'); } };
         const system = official.createClientModuleSystem(target, { id: modules, exports: official as unknown as Record<string, unknown> }, {
-            boot: initial, staticModules: {}, async loadBundle(url) {
+            boot: initial, staticModules: [], async loadBundle(url) {
                 const id = full.entries.find(row => row.url === url)!.id;
                 target.load({ id, factory: () => ({ apply(owner: Context) {
                     if (id === core) return owner.effect(() => {

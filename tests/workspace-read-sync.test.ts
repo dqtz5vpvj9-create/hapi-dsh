@@ -122,13 +122,17 @@ test('a persistently failing head prefix cannot starve healthy sources in later 
             return { position: { kind: 'dsh', seq: 8 }, at: 80 }
         } })
     try {
+        for (const row of Object.values(rows)) Object.assign(row, { readableHead: { kind: 'dsh', seq: 9, at: 90 } })
+        await sync.refresh(); await flush()
+        assert.equal(routes.every(source => view.sidebar.isUnread(source.sessionId, 9000)), true)
+        for (const row of Object.values(rows)) { Reflect.deleteProperty(row, 'readableHead'); row.updatedAt = 10000 }
         await sync.refresh(); await flush()
         assert.deepEqual(queried, routes.slice(0, 4).map(source => source.sessionId))
-        assert.equal(routes.every(source => view.sidebar.isUnread(source.sessionId, 9000)), true, 'unknown source heads never clear the badge')
+        assert.equal(routes.every(source => view.sidebar.isUnread(source.sessionId, 10000)), true, 'unknown source heads never clear the badge')
         await sync.refresh(); await flush()
         assert.deepEqual(queried.slice(4), routes.slice(4).map(source => source.sessionId))
-        assert.equal(routes.slice(4).every(source => !view.sidebar.isUnread(source.sessionId, 9000)), true, 'healthy sources make progress after the denied prefix')
-        assert.equal(routes.slice(0, 4).every(source => view.sidebar.isUnread(source.sessionId, 9000)), true)
+        assert.equal(routes.slice(4).every(source => !view.sidebar.isUnread(source.sessionId, 10000)), true, 'healthy sources make progress after the denied prefix')
+        assert.equal(routes.slice(0, 4).every(source => view.sidebar.isUnread(source.sessionId, 10000)), true)
         await sync.refresh(); await flush()
         assert.equal(queried.length, 12, 'failed sources remain eligible for a bounded recovery attempt')
         assert.equal((await service.appReadState(context, { source: routes[4]! }))?.revision, 1, 'head reconciliation never writes a fabricated seen')
@@ -719,5 +723,50 @@ test('a projected readable head skips source queries and uses source sequence fo
         await sync.refresh(); await flush()
         assert.equal(f.sidebar.isUnread('display', 100), false)
         assert.equal(calls, 0)
+    } finally { sync.dispose(); service.close() }
+})
+
+test('importing an unseen catalog makes no receipts and only a new assistant reply adds unread', async () => {
+    const view = fixture(), service = new ReadStateService({ path: ':memory:' }), context = { scope, authorizeSource() {} }
+    const row = view.row, now = Date.now()
+    row.updatedAt = now - 10000
+    let reply: { seq: number; at: number } | null = { seq: 40, at: now - 10000 }
+    const sync = new SourceReadSync(view.controller, apiFor(service), { ...view.options,
+        headForRow: async () => ({ position: position(90), at: row.updatedAt, reply }) })
+    try {
+        await sync.refresh(); await flush()
+        assert.equal(view.sidebar.isUnread(row.id, row.updatedAt), false)
+        row.updatedAt = now + 2000
+        await sync.refresh(); await flush()
+        assert.equal(view.sidebar.isUnread(row.id, row.updatedAt), false, 'metadata and tools after an old reply')
+        assert.equal(await service.appReadState(context, { source: route }), null)
+        row.updatedAt++
+        reply = { seq: 80, at: now + 1000 }
+        await sync.refresh(); await flush()
+        assert.equal(view.sidebar.isUnread(row.id, row.updatedAt), true)
+        sync.commitReading(row.id, route, position(79), now); await flush()
+        assert.equal(view.sidebar.isUnread(row.id, row.updatedAt), true)
+        sync.commitReading(row.id, route, position(80), now + 1000); await flush()
+        assert.equal(view.sidebar.isUnread(row.id, row.updatedAt), false)
+        row.updatedAt++
+        reply = null
+        await sync.refresh(); await flush()
+        assert.equal(view.sidebar.isUnread(row.id, row.updatedAt), false)
+    } finally { sync.dispose(); service.close() }
+})
+
+test('automatic reply detection skips subagent history and never writes a synthetic read', async () => {
+    const view = fixture(), service = new ReadStateService({ path: ':memory:' })
+    Object.assign(view.row, { origin: 'subagent', parentId: 'parent', updatedAt: Date.now() + 1000 })
+    let probes = 0
+    const sync = new SourceReadSync(view.controller, apiFor(service), { ...view.options, headForRow: async () => {
+        probes++
+        return { position: position(92), at: view.row.updatedAt, reply: { seq: 92, at: view.row.updatedAt } }
+    } })
+    try {
+        await sync.refresh(); await flush()
+        assert.equal(probes, 0)
+        assert.equal(view.sidebar.isUnread(view.row.id, view.row.updatedAt), false)
+        assert.equal(await service.appReadState({ scope, authorizeSource() {} }, { source: route }), null)
     } finally { sync.dispose(); service.close() }
 })

@@ -18,12 +18,14 @@ test('Mark as read asks only the exact original gateway for a bounded head', asy
         { type: 'event', event: { type: 'turn/end', seq: 19, time: 190 } },
     ] }) } } as unknown as Pick<SessionRemote, 'events'>
     const hhpi = { read: async (request: unknown) => { requests.push(request); return ok({ session: { id: hhpiRoute.sessionId, updatedAt: 970.95 }, hasAfter: false, epoch: 'accepted-generation',
-        entries: [{ type: 'event', event: { type: 'assistant/message', seq: 91, time: 910.15 } },
+        entries: [{ type: 'event', event: { type: 'assistant/message', seq: 91, time: 910.15, data: { message: { content: [{ type: 'text', text: 'Reply' }] } } } },
+            { type: 'event', event: { type: 'assistant/message', seq: 92, time: 920, data: { message: { content: [{ type: 'reasoning' }, { type: 'tool-call' }] } } } },
+            { type: 'event', event: { type: 'tool/result', seq: 93, time: 930 } },
             { type: 'event', event: { type: 'turn/end', seq: 97, time: 970 } }] }) } } as unknown as Pick<HhpiRemoteApi, 'read'>
     const head = createSourceReadHead('runner', ordinary, hhpi), signal = new AbortController().signal
-    assert.deepEqual(await head(hhpiRoute, signal), { position: { kind: 'hhpi', epoch: 'accepted-generation', seq: 91 }, at: 970 })
+    assert.deepEqual(await head(hhpiRoute, signal), { position: { kind: 'hhpi', epoch: 'accepted-generation', seq: 93 }, at: 970, reply: { seq: 91, at: 910.15 } })
     assert.deepEqual(requests, [{ sessionId: hhpiRoute.sessionId, limit: 160 }])
-    assert.deepEqual(await head({ kind: 'federated-dsh', hostId: 'runner', sessionId: 'native' }, signal), { position: { kind: 'dsh', seq: 17 }, at: 170 })
+    assert.deepEqual(await head({ kind: 'federated-dsh', hostId: 'runner', sessionId: 'native' }, signal), { position: { kind: 'dsh', seq: 17 }, at: 170, reply: null })
     assert.deepEqual(requests[1], { address: { kind: 'session', sessionId: 'native' }, maxMessages: 1 })
     await assert.rejects(head({ ...hhpiRoute, hostId: 'another-host' }, signal), /another Host/)
     assert.equal(requests.length, 2)

@@ -784,18 +784,40 @@
       "reproTestFile": "tests/federation-application.test.ts",
       "reproTestName": "configured Antigravity and Claude sources admit attention polls while retired DSH adapters stay excluded"
     },
-    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::warmRunner@0": {
-      "dependencyPredicate": "pluginCache hit requires unexpired TTL and is purged on runner disconnect/generation change",
-      "recoverabilityInvariant": "Only successful 200 static plugin assets enter pluginCache with bounded TTL; disconnects purge stale entries.",
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::prepareBootstrap@0": {
+      "dependencyPredicate": "The in-flight GET is keyed by the live Runner transport.",
+      "recoverabilityInvariant": "On success or failure the promise is evicted. A new transport cannot join it.",
       "roundTripSequence": {
-        "healthy": "Plugin bundle caches with valid TTL.",
-        "transientFault": "Runner upgrades/reconnects and clears old pluginCache entries.",
-        "recovered": "New plugin bundle fetches cleanly."
+        "healthy": "An admitted Runner has a single in-flight startup request.",
+        "transientFault": "The first bootstrap fails with HTTP 503.",
+        "recovered": "Opening retries once and shares the successful response with authorized readers only."
       },
       "reproTestFile": "tests/federation-transport.test.ts",
-      "reproTestName": "reverse federation forwards streaming bytes, opaque plugin paths, and isolates transport credentials"
+      "reproTestName": "workspace loads share the online Runner bootstrap without sharing browser authorization"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::warmArtifact@0": {
+      "dependencyPredicate": "Only unexpired responses from the current Runner qualify for reuse.",
+      "recoverabilityInvariant": "Reject failed or encoded responses and discard completions from disconnected Runners.",
+      "roundTripSequence": {
+        "healthy": "An admitted Runner has a single in-flight startup request.",
+        "transientFault": "The first bootstrap fails with HTTP 503.",
+        "recovered": "Opening retries once and shares the successful response with authorized readers only."
+      },
+      "reproTestFile": "tests/federation-transport.test.ts",
+      "reproTestName": "workspace loads share the online Runner bootstrap without sharing browser authorization"
     },
     "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@0": {
+      "dependencyPredicate": "Join only an authorized GET of the exact bootstrap route for the current tunnel.",
+      "recoverabilityInvariant": "Recheck the transport after waiting and fall through to the live route on cache miss.",
+      "roundTripSequence": {
+        "healthy": "An admitted Runner has a single in-flight startup request.",
+        "transientFault": "The first bootstrap fails with HTTP 503.",
+        "recovered": "Opening retries once and shares the successful response with authorized readers only."
+      },
+      "reproTestFile": "tests/federation-transport.test.ts",
+      "reproTestName": "workspace loads share the online Runner bootstrap without sharing browser authorization"
+    },
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@1": {
       "dependencyPredicate": "pluginCache lookup enforces TTL expiration and LRU refresh",
       "recoverabilityInvariant": "Expired or evicted entries fall through to live runner proxy; error responses are never cached.",
       "roundTripSequence": {
@@ -806,7 +828,7 @@
       "reproTestFile": "tests/federation-transport.test.ts",
       "reproTestName": "reverse federation forwards streaming bytes, opaque plugin paths, and isolates transport credentials"
     },
-    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@1": {
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@2": {
       "dependencyPredicate": "Catalog proxy short-circuit requires cached.generation === currentGen",
       "recoverabilityInvariant": "Generation mismatch forces live proxy read so a restarted runner never serves stale catalog.",
       "roundTripSequence": {
@@ -817,7 +839,7 @@
       "reproTestFile": "tests/federation-application.test.ts",
       "reproTestName": "a paired Runner delivers short native-source tasks before any Pane or session catalog exists"
     },
-    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@2": {
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@3": {
       "dependencyPredicate": "remoteCatalogCache hit validates cached.generation === currentGen before replying",
       "recoverabilityInvariant": "Failed catalog fetches never populate remoteCatalogCache; generation increments invalidate prior cache immediately.",
       "roundTripSequence": {
@@ -828,7 +850,7 @@
       "reproTestFile": "tests/federation-application.test.ts",
       "reproTestName": "a paired Runner delivers short native-source tasks before any Pane or session catalog exists"
     },
-    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@3": {
+    "R1_STALE_CACHE_READ:hapi-dsh/src/hub/federation.ts::proxyHttp@4": {
       "dependencyPredicate": "remoteReadCache hit validates hit.generation === currentGen and invalidates on write RPCs",
       "recoverabilityInvariant": "Never serves a previous runner generation's read or caches failed read responses.",
       "roundTripSequence": {
@@ -893,6 +915,17 @@
       },
       "reproTestFile": "tests/experience/hhpi-native-search.test.tsx",
       "reproTestName": "source search opens the selected native message and remount retains the query and return target"
+    },
+    "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/usage.ts::readAgyUsage@0": {
+      "dependencyPredicate": "Quota is cached per binary and email only after verifying the CLI login.",
+      "recoverabilityInvariant": "A failed refresh evicts the old quota and releases the pending request so the next read can verify the account again.",
+      "roundTripSequence": {
+        "healthy": "A verified CLI result is reused within its TTL.",
+        "transientFault": "The login differs during a forced refresh. Neither account receives a cached result.",
+        "recovered": "An ordinary read runs the CLI again and caches the verified result."
+      },
+      "reproTestFile": "packages/plugin/tests/antigravity-usage.test.ts",
+      "reproTestName": "evicts stale quota after a login mismatch and accepts the next verified read"
     },
     "R1_STALE_CACHE_READ:ds-harness-remote/packages/plugin/src/acp/adapters/antigravity/transcript-loader.ts::getDbSummaryColumns@0": {
       "dependencyPredicate": "dbColumnsCache hit validates sameDbStamp(cached.stamp, stamp) against SQLite file mtime/size/inode",

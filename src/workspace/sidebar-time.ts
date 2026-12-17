@@ -2,19 +2,42 @@
  * Adapted from HAPI 0f8ef697 useSessionListOrder.ts, RecentSessionList.tsx and
  * SessionList.tsx. Copyright HAPI contributors. AGPL-3.0-only; see NOTICE.
  */
-export type TimedSession = { id: string; updatedAt: number }
+import { JUST_NOW_MS, sourceTimeMilliseconds } from './sidebar-row.ts'
 
-/** Live output cannot move a row or its day heading; deliberate refresh can. */
-export class SidebarRecency {
-    private times = new Map<string, number>()
-    reconcile(rows: readonly TimedSession[], refresh = false): string[] {
-        if (refresh) this.times = new Map()
-        const live = new Set(rows.map(row => row.id))
-        for (const id of this.times.keys()) if (!live.has(id)) this.times.delete(id)
-        for (const row of rows) if (!this.times.has(row.id)) this.times.set(row.id, row.updatedAt)
-        return [...rows].sort((left, right) => this.timeFor(right) - this.timeFor(left) || left.id.localeCompare(right.id)).map(row => row.id)
+export function sidebarTime(row: { updatedAt: number }): number {
+    return sourceTimeMilliseconds(row.updatedAt) ?? 0
+}
+
+/** Sort by the same timestamp as the visible time and date heading. */
+export function newestFirst<T extends { id: string; updatedAt: number }>(rows: readonly T[]): T[] {
+    return rows.map(row => ({ row, time: sidebarTime(row) }))
+        .sort((a, b) => b.time - a.time || a.row.id.localeCompare(b.row.id))
+        .map(item => item.row)
+}
+
+type RecentPosition = { rank: number; unread: boolean; until: number }
+export type JustNowOrder = ReadonlyMap<string, RecentPosition>
+
+/** Keep only the current minute. A running session can refresh its expiry
+ * without reclaiming first place on every output chunk. */
+export function justNowOrder<T extends { id: string; updatedAt: number }>(
+    rows: readonly T[], previous: JustNowOrder, unreadState: (row: T) => boolean | undefined, now = Date.now(),
+): { positions: JustNowOrder; nextExpiry: number } {
+    const entries: [string, RecentPosition][] = []
+    let nextExpiry = Infinity
+    for (const row of rows) {
+        const until = sidebarTime(row) + JUST_NOW_MS
+        if (until <= now) continue
+        const prior = previous.get(row.id)
+        const unread = unreadState(row) ?? prior?.unread ?? false
+        const keep = prior && prior.until > now && (!unread || prior.unread)
+        entries.push([row.id, { rank: keep ? prior.rank : -1, unread, until }])
+        nextExpiry = Math.min(nextExpiry, until)
     }
-    timeFor(row: TimedSession): number { return this.times.get(row.id) ?? row.updatedAt }
+    // New arrivals in the same batch use source time, including initial load.
+    entries.sort(([a, x], [b, y]) => x.rank - y.rank || y.until - x.until || a.localeCompare(b))
+    entries.forEach(([, position], rank) => { position.rank = rank })
+    return { positions: new Map(entries), nextExpiry }
 }
 
 let cachedDay: { start: number; end: number; key: string } | undefined

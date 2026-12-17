@@ -1,3 +1,4 @@
+import { UnreadIcon } from './session-icons.tsx'
 import type { SidebarFilter } from '../workspace/sidebar-state.ts'
 import { readableEngine, type WorkspaceTranslate } from './locales.ts'
 
@@ -25,7 +26,7 @@ export function SidebarScope({ mode, onModeChange, filter, counts, onFilter, eng
             </option>)}
         </select>
         <button type="button" data-agent-id="dsh.web.sidebar.filter.unread" aria-pressed={filter === 'unread'} onClick={() => onFilter(filter === 'unread' ? 'all' : 'unread')}>
-            {counts.unread > 0 && <span className="hapi-unread-dot"/>}{counts.unread} {t('unread')}
+            {counts.unread > 0 && <span aria-hidden="true"><UnreadIcon title={t('unread')}/></span>}{counts.unread} {t('unread')}
         </button>
         {counts.unread > 0 && onMarkAllRead && <button type="button" className="hapi-mark-all-read" data-agent-id="dsh.web.sidebar.mark-all-read" onClick={onMarkAllRead} title={t('markAllRead')}>{t('markAllRead')}</button>}
         {engines && engines.length > 1 && <div className="hapi-engine-pills" role="group" aria-label={t('engine')}>

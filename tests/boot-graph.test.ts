@@ -242,3 +242,22 @@ test('pinActiveBootEntries keeps running stage-1 revisions while admitting defer
     assert.equal(pinned.entries.find(row => row.id === 'hapi-dsh')?.rev, 'pinned');
     assert.ok(pinned.entries.some(row => row.id === '@deepseek-ai/dsh-client-ui-sidebar-documentpreview'));
 });
+
+test('RC2 independent panels return in the automatic resource stage and required dependencies stay eager', () => {
+    const full = graph();
+    const ids = ['experimental-client-ui-forge', 'timeline', 'client-ui-plugin-market', 'client-ui-connector-account',
+        'client-ui-connectors', 'client-ui-im-connector', 'deepseek-chat-import'].map(name => '@deepseek-ai/dsh-' + name);
+    for (const id of ids) full.entries.push({ id, rev: 'panel', url: 'plugins/' + id });
+    const initial = workspaceBootGraph(full), resources = workspaceResourceBootGraph(full);
+    for (const id of ids) {
+        assert.ok(!initial.entries.some(e => e.id === id));
+        assert.ok(resources.entries.some(e => e.id === id));
+    }
+    full.entries.push({ id: 'fixture-extension', rev: '1', url: 'plugins/ext', inject: [ids[0]!] });
+    assert.ok(workspaceBootGraph(full).entries.some(e => e.id === ids[0]));
+    const table = bootInjections(full);
+    stageWorkspaceBoot(table, full);
+    const hints = table.filter(row => row.kind === 'script-preload');
+    assert.equal(hints.find(row => row.src !== 'plugins/bootstrap.js')?.src, full.entries[1]!.url);
+    assert.ok(!hints.some(row => row.src === 'plugins/' + ids[1]));
+});

@@ -74,7 +74,6 @@ html,body {overflow:hidden;overflow:clip;overscroll-behavior-y:none}
 .hapi-native-dock:empty,.hapi-native-dock:not(:has(.hapi-native-request)):not(:has(.hapi-native-plan)) {display:none}
 .hapi-dot {display:inline-block;width:6px;height:6px;border-radius:50%;flex:0 0 6px;background:var(--hapi-secondary);opacity:.45}
 .hapi-dot-running {background:var(--hapi-accent);opacity:1;box-shadow:0 0 0 3px color-mix(in srgb,var(--hapi-accent) 12%,transparent)}
-.hapi-dot-completed{background:#438adc;opacity:1}.hapi-dot-latest{width:9px;height:9px}.hapi-dot-astra{background:#d9a32b;box-shadow:0 0 0 3px #d9a32b20}
 .hapi-pane-body {display:flex;flex:1;min-width:0;min-height:0;position:relative;isolation:isolate;z-index:0;overflow:hidden;overflow:clip;border-radius:0 0 4px 4px;background:var(--hapi-bg)}
 .hapi-pane-body>div {width:100%;min-height:0}.hapi-conversation {display:flex;flex-direction:column;min-width:0;min-height:0;flex:1;height:100%;overflow:hidden;overflow:clip}
 .hapi-source-download {display:inline-flex;align-items:center;flex:0 0 auto;gap:6px;min-width:max-content;font:var(--hapi-font-small);white-space:nowrap}.hapi-source-download>button {border:1px solid var(--hapi-border);border-radius:6px;background:var(--hapi-bg);color:var(--hapi-fg);padding:5px 8px;font:inherit;white-space:nowrap;cursor:pointer}.hapi-source-download>button:disabled {opacity:.5;cursor:wait}.hapi-source-download>.hapi-error {max-width:220px}
@@ -130,6 +129,23 @@ html,body {overflow:hidden;overflow:clip;overscroll-behavior-y:none}
 .hapi-window-tabs-shell[data-scroll-left=true]::before,.hapi-window-tabs-shell[data-scroll-right=true]::after {opacity:1}
 .hapi-window-tabs {display:flex;align-items:stretch;flex:1 1 auto;min-width:0;height:100%;overflow-x:auto;overflow-y:hidden;scrollbar-width:none}
 .hapi-window-tabs::-webkit-scrollbar {display:none}
+/* Share the available strip; overflow only once tabs reach a usable minimum. */
+.hapi-workspace:not(.hapi-workspace-mobile) .hapi-window-tabs-shell {flex:1 1 0}
+.hapi-workspace:not(.hapi-workspace-mobile) .hapi-window-tab {flex:1 1 0;min-width:88px;container-type:inline-size}
+.hapi-workspace:not(.hapi-workspace-mobile) .hapi-window-tab-active.hapi-window-tab {min-width:176px}
+@container (width < 152px) {
+ .hapi-window-tabs .hapi-window-tab>button[role=tab] {gap:4px;padding:0 7px}
+ .hapi-window-tabs .hapi-window-tab:not(.hapi-window-tab-active) .hapi-window-tab-close {position:absolute;right:0;top:50%;transform:translateY(-50%);pointer-events:none}
+ .hapi-window-tabs .hapi-window-tab:not(.hapi-window-tab-active):is(:hover,:focus-within) .hapi-window-tab-close {pointer-events:auto}
+ .hapi-window-tabs .hapi-window-tab:not(.hapi-window-tab-active):is(:hover,:focus-within)>button[role=tab] {padding-right:26px}
+ .hapi-window-tabs .hapi-window-session {display:none}
+}
+@container (width < 96px) {
+ .hapi-window-tabs .hapi-window-position {display:none}
+}
+@media (hover:none),(pointer:coarse) {
+ .hapi-window-tabs .hapi-window-tab:not(.hapi-window-tab-active) .hapi-window-tab-close {position:static;transform:none;pointer-events:auto}
+}
 .hapi-window-tab {position:relative;display:flex;align-items:stretch;flex:0 0 auto;height:100%;min-width:96px;max-width:224px;border-right:1px solid var(--hapi-border);background:transparent;color:var(--hapi-secondary);box-sizing:border-box;transition:background-color 90ms ease,color 90ms ease}
 .hapi-window-tab:hover {background:var(--hapi-hover);color:var(--hapi-fg)}
 .hapi-window-tab.hapi-window-tab-active {color:var(--hapi-fg);background:var(--hapi-bg);box-shadow:inset 0 -2px 0 var(--hapi-accent);font-weight:500}
@@ -173,8 +189,8 @@ html,body {overflow:hidden;overflow:clip;overscroll-behavior-y:none}
 .hapi-session-list {flex:1;min-height:0;overflow-y:auto;overflow-x:hidden;padding-bottom:8px;scrollbar-width:thin}.hapi-list-empty {font:var(--hapi-font-chrome);color:var(--hapi-secondary);text-align:center;padding:16px 8px;line-height:1.6}
 .hapi-session-row {position:relative;display:flex;align-items:flex-start;gap:1px;border-radius:var(--dsw-radius-xs,4px);margin-bottom:1px}.hapi-session-row:hover {background:var(--hapi-hover)}.hapi-session-selected {background:var(--hapi-hover);box-shadow:inset 2px 0 var(--hapi-accent)}
 .hapi-session-open {display:block;flex:1;min-width:0;padding:6px 4px 6px 8px;border:0;border-radius:var(--dsw-radius-xs,4px);cursor:pointer;background:transparent;color:inherit;text-align:left;font:inherit}
-.hapi-session-title {display:flex;align-items:center;gap:6px;font:var(--hapi-font-chrome)}.hapi-session-title>span:nth-child(2) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font-weight:500}.hapi-session-open-mark {color:var(--hapi-accent);font-size:11px}
-.hapi-session-meta {display:flex;align-items:center;gap:6px;padding-top:2px;padding-left:12px;font:var(--hapi-font-small);color:var(--hapi-secondary)}
+.hapi-session-title {display:flex;align-items:center;gap:6px;font:var(--hapi-font-chrome)}.hapi-session-name {overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;font-weight:500}.hapi-session-open-mark {color:var(--hapi-accent);font-size:11px}
+.hapi-session-meta {display:flex;align-items:center;gap:6px;padding-top:3px;font:var(--hapi-font-small);color:var(--hapi-secondary)}
 .hapi-session-time {font:var(--hapi-font-small);color:var(--hapi-secondary);white-space:nowrap;max-width:66px;overflow:hidden;text-overflow:ellipsis;flex:none}.hapi-session-source-state {display:flex;gap:7px;flex-wrap:wrap;padding:2px 0 0 12px;font:var(--hapi-font-small);color:var(--hapi-secondary)}.hapi-session-source-state:empty {display:none}.hapi-session-source-state>span {white-space:nowrap}.hapi-session-tier {color:var(--hapi-accent);font-size:10px;font-weight:600}.hapi-session-request-count {color:#b57b19}.hapi-session-background-count {color:var(--hapi-accent)}.hapi-sidebar-options select {min-width:0;margin-left:auto;max-width:50%;font:var(--hapi-font-small);background:var(--hapi-bg);color:var(--hapi-fg);border:1px solid var(--hapi-border);border-radius:var(--dsw-radius-xs,4px);padding:3px}
 .hapi-engine {font:var(--hapi-font-small);line-height:1.3;padding:1px 4px;border-radius:3px;background:var(--hapi-muted);color:var(--hapi-secondary);flex:0 0 auto}.hapi-engine-codex {color:var(--hapi-accent);background:color-mix(in srgb,var(--hapi-accent) 10%,transparent)}
 .hapi-session-menu {margin-top:5px;opacity:0}.hapi-session-row:hover>.hapi-session-menu,.hapi-session-row:focus-within>.hapi-session-menu,.hapi-session-menu[open] {opacity:1}.hapi-session-menu .hapi-menu-content {z-index:60}
@@ -249,13 +265,28 @@ html,body {overflow:hidden;overflow:clip;overscroll-behavior-y:none}
 @media (pointer:coarse) {.hapi-session-menu {opacity:1}.hapi-icon-button {min-width:32px;min-height:32px}.hapi-pane-actions>summary {min-width:32px;min-height:32px}.hapi-resize-horizontal {width:12px}.hapi-resize-vertical {height:12px}}
 @media (max-width:600px) {.hapi-prefix {font-size:0;width:12px;height:12px;border:1px solid var(--hapi-border);border-radius:3px}.hapi-prefix-active {background:var(--hapi-accent)}.hapi-workspace-toolbar {padding-left:max(8px,var(--dsh-frame-leading-clearance,0px));gap:5px}.hapi-workspace-brand>span {max-width:60px}.hapi-workspace-tools {gap:1px}.hapi-workspace-tools>.hapi-icon-button {width:27px}.hapi-empty {padding:16px}.hapi-statusbar {min-height:38px}}
 @media (prefers-reduced-motion:reduce) {.hapi-workspace *,.hapi-session-sidebar * {scroll-behavior:auto!important}}
-.hapi-activity {position:relative;display:inline-flex;align-items:center;flex:0 0 8px;width:8px;height:12px}
+.hapi-topic {font:normal 14px/1 "Apple Color Emoji","Segoe UI Emoji","Noto Color Emoji",sans-serif;flex:none;width:16px;text-align:center}
+.hapi-activity {display:inline-flex;align-items:center;gap:3px;white-space:nowrap;flex:none;font:var(--hapi-font-small);font-weight:500;color:var(--hapi-secondary)}
+.hapi-activity[data-activity=running],.hapi-activity[data-activity=completed] {color:var(--hapi-accent)}
+.hapi-activity:is([data-activity=error],[data-activity=quota],[data-activity=interrupted]) {color:var(--hapi-danger)}
+.hapi-activity[data-activity=permission] {color:light-dark(#995900,#ffbd60)}
+.hapi-activity[data-activity=input] {color:light-dark(#6950b9,#c2aaff)}
+.hapi-activity[data-activity=background],.hapi-unread {color:light-dark(#2469ae,#89c5ff)}
+.hapi-unread {flex:none;vertical-align:middle}
+.hapi-session-row[data-unread=true] .hapi-session-name {font-weight:600}
+.hapi-session-meta>.hapi-activity {margin-right:2px}
+.hapi-session-meta>.hapi-activity[data-activity=idle] {opacity:.75}
+.hapi-session-meta>.hapi-activity[data-activity=idle] svg {width:15px;height:13px}
+@keyframes hapi-session-working {to {transform:rotate(360deg)}}
+@media (prefers-reduced-motion:no-preference) {.hapi-activity[data-activity=running] svg {animation:hapi-session-working 1.3s linear infinite}}
+@container (width < 152px) {.hapi-window-tab .hapi-activity+.hapi-topic {display:none}}
+.hapi-window-tab .hapi-topic {font-size:13px;width:14px}
+.hapi-window-tab .hapi-activity {margin:0}
+.hapi-session-row:is(:hover,:focus-within) .hapi-session-meta:has(.hapi-activity:not([data-activity=idle])) :is(.hapi-session-directory,.hapi-session-directory+span) {display:none}
 .hapi-dock-indicator{position:absolute;inset:5px;border:2px solid var(--hapi-accent);border-radius:5px;background:color-mix(in srgb,var(--hapi-accent) 16%,transparent);pointer-events:none;z-index:80;box-sizing:border-box}
 .hapi-dock-indicator[data-hapi-drop=left]{right:50%}.hapi-dock-indicator[data-hapi-drop=right]{left:50%}.hapi-dock-indicator[data-hapi-drop=top]{bottom:50%}.hapi-dock-indicator[data-hapi-drop=bottom]{top:50%}
-.hapi-dot-error {background:var(--hapi-danger);opacity:1}.hapi-dot-permission {background:#d79435;opacity:1}.hapi-dot-input {background:#8873d9;opacity:1}.hapi-dot-background {background:#5b8ec8;opacity:1}.hapi-dot-offline {background:transparent;outline:1px solid var(--hapi-secondary);opacity:.5}
-.hapi-pending-badge {position:absolute;left:4px;top:-7px;font:600 var(--hapi-font-small);color:#b07826}.hapi-unread-dot {width:5px;height:5px;border-radius:50%;background:#438adc;flex:0 0 auto}
 .hapi-window-label {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1 1 auto}.hapi-window-session {min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40%;flex:0 1 auto;color:var(--hapi-secondary);font:var(--hapi-font-small)}.hapi-window-position {flex:0 0 auto;color:var(--hapi-accent);font:var(--hapi-font-small);font-weight:500}
-.hapi-window-switcher {display:flex;flex-direction:column;gap:6px}.hapi-window-switcher>button {display:flex;align-items:center;gap:10px;text-align:left}.hapi-window-switcher>button[aria-current=page] {border-color:var(--hapi-accent)}.hapi-window-switcher>button>span:not(.hapi-activity) {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hapi-window-switcher small {color:var(--hapi-secondary)}
+.hapi-window-switcher {display:flex;flex-direction:column;gap:6px}.hapi-window-switcher>button {display:flex;align-items:center;gap:10px;text-align:left}.hapi-window-switcher>button[aria-current=page] {border-color:var(--hapi-accent)}.hapi-window-switcher>button>span:not(.hapi-activity,.hapi-topic) {flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.hapi-window-switcher small {color:var(--hapi-secondary)}
 .hapi-sidebar-toolbar {display:flex;align-items:center;gap:3px;margin:0 0 5px;min-height:26px;flex:0 0 auto}.hapi-sidebar-toolbar .hapi-list-modes {display:flex;gap:2px;margin:0}.hapi-list-modes>button {border:0;border-radius:var(--dsw-radius-xs,4px);background:transparent;color:var(--hapi-secondary);padding:4px 7px;font:var(--hapi-font-small);cursor:pointer}.hapi-list-modes>button[aria-pressed=true] {background:var(--hapi-hover);color:var(--hapi-fg);font-weight:500}.hapi-sidebar-toolbar .hapi-list-modes {flex:0 0 auto}.hapi-status-select {flex:1 1 0;margin-left:auto;min-width:0;max-width:52%;padding:3px 4px;border:1px solid transparent;background:transparent;color:var(--hapi-secondary);border-radius:var(--dsw-radius-xs,4px);font:var(--hapi-font-small);cursor:pointer}.hapi-status-select:hover,.hapi-status-select:focus-visible {border-color:var(--hapi-border);color:var(--hapi-fg)}.hapi-sidebar-toolbar>.hapi-icon-button {width:22px;height:22px;padding:2px}.hapi-sidebar-toolbar>.hapi-mark-all {margin-left:0;width:22px;height:22px;padding:0;border:0;background:transparent;color:var(--hapi-secondary);border-radius:var(--dsw-radius-xs,4px);cursor:pointer;font:var(--hapi-font-small)}.hapi-sidebar-toolbar>.hapi-mark-all:hover {background:var(--hapi-hover);color:var(--hapi-fg)}
 .hapi-session-list {overflow-anchor:none}.hapi-session-list-content {min-width:0}.hapi-recent-window {overflow-anchor:none}.hapi-recent-row {display:flow-root;width:100%;overflow-anchor:none}.hapi-session-date {padding:6px 8px 3px;color:var(--hapi-secondary);font:var(--hapi-font-small);font-weight:500}.hapi-session-date[data-following-day] {padding-top:12px}
 .hapi-sidebar-options{color:var(--hapi-secondary);font:var(--hapi-font-small);padding:1px 4px 6px}.hapi-sidebar-options>summary{cursor:pointer;padding:3px 0}.hapi-sidebar-options>label{display:flex;align-items:center;gap:7px;line-height:1.5;margin:7px 0}.hapi-sidebar-options input[type=number]{margin-left:auto;max-width:55px;padding:3px;background:var(--hapi-bg);color:var(--hapi-fg);border:1px solid var(--hapi-border);border-radius:4px}
@@ -298,11 +329,6 @@ html,body {overflow:hidden;overflow:clip;overscroll-behavior-y:none}
 .hapi-lease-error p {margin:0;overflow-wrap:anywhere}
 .hapi-lease-error details {width:100%;font:var(--hapi-font-small);color:var(--hapi-secondary)}
 .hapi-lease-error pre {margin:4px 0 0;max-height:160px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.5 var(--ds-font-family-code,ui-monospace,monospace)}
-/* Toasts stay a compact, dismissible corner stack; they never take the page. */
-.hapi-notification-stack.hapi-notification-stack {right:12px;bottom:calc(38px + env(safe-area-inset-bottom,0px));gap:6px;max-width:min(336px,calc(100vw - 24px));max-height:42dvh;z-index:60}
-.hapi-notification-stack.hapi-notification-stack article {padding:10px 12px;border-radius:var(--hapi-radius);font:var(--hapi-font-chrome);box-shadow:0 3px 16px #0002}
-.hapi-notification-stack.hapi-notification-stack article p {margin:4px 0;max-height:88px}
-.hapi-notification-stack.hapi-notification-stack .hapi-notification-dismiss {font-size:16px!important}
 /* ===========================================================================
  * R8 — HAPI-style compact workspace composer (official bar retained).
  * Route C: no takeover, no repackage-private API. Official attach/editor/Stop/

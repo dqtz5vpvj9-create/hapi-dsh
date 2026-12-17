@@ -41,7 +41,7 @@ async function until(condition: () => boolean, message: string): Promise<void> {
     while (!condition()) { if (Date.now() >= deadline) throw new Error(message); await delay(10); }
 }
 
-async function transportFixture(t: TestContext, options: { httpIdleTimeoutMs?: number; compressed?: boolean } = {}) {
+async function transportFixture(t: TestContext, options: { httpIdleTimeoutMs?: number; compressed?: boolean; bootstrap?: (response: ServerResponse) => void } = {}) {
     const directory = await mkdtemp(join(tmpdir(), 'hapi-dsh-federation-'));
     const credentialsFile = join(directory, 'pairings.json');
     const id = 'fixture-machine-a';
@@ -57,6 +57,7 @@ async function transportFixture(t: TestContext, options: { httpIdleTimeoutMs?: n
         }
         upstreamHeaders.push(request.headers);
         if (request.headers.cookie !== 'dsh-auth-fixture=private-runner-cookie') { response.writeHead(401); response.end(); return; }
+        if (request.url === '/hapi-dsh/bootstrap' && options.bootstrap) { options.bootstrap(response); return; }
         if (request.url === '/open-in-app/apps') {
             response.writeHead(200, { 'content-type': 'application/json' });
             response.end(JSON.stringify({ apps: [{ id: 'fixture-editor', name: 'Fixture editor' }] })); return;
@@ -139,7 +140,7 @@ async function transportFixture(t: TestContext, options: { httpIdleTimeoutMs?: n
         if (handler) void Promise.resolve(handler(request, socket, head)).catch(() => socket.destroy());
         else socket.destroy();
     });
-    const hub = new FederationHub({ credentialsFile, ...(options.httpIdleTimeoutMs === undefined ? {} : { httpIdleTimeoutMs: options.httpIdleTimeoutMs }) });
+    const hub = new FederationHub({ credentialsFile, prewarmRunner: Boolean(options.bootstrap), ...(options.httpIdleTimeoutMs === undefined ? {} : { httpIdleTimeoutMs: options.httpIdleTimeoutMs }) });
     await hub.mount({
         authorize: (request) => request.headers.cookie === 'fixture-main-dsh=authorized' ? undefined : 401,
         webServer: {
@@ -518,4 +519,25 @@ test('a slow hhpi/read or hhpi/nativeCall 504 does not trip the machine-wide 503
     assert.equal((await call('hhpi/read?hang=1')).status, 504);
     assert.equal((await call('hhpi/nativeCall?hang=1')).status, 504);
     assert.equal((await call('session/list')).status, 200);
+});
+
+test('workspace loads share the online Runner bootstrap without sharing browser authorization', async t => {
+    const requests: ServerResponse[] = [];
+    const fixture = await transportFixture(t, { bootstrap: response => { requests.push(response); } });
+    const url = `${fixture.base}/hapi-dsh/machine/${fixture.id}/hapi-dsh/bootstrap`;
+    await until(() => requests.length === 1, 'missing warm bootstrap');
+    requests[0]!.writeHead(503); requests[0]!.end();
+    await until(() => requests[0]!.writableFinished, 'warm failure not delivered');
+    await until(() => { fixture.hub.prepareWorkspace(); return requests.length >= 2; }, 'subsequent opening did not retry');
+    fixture.hub.prepareWorkspace();
+    assert.equal((await fetch(url)).status, 401);
+    const active = fetch(url, { headers: fixture.headers, signal: AbortSignal.timeout(3000) });
+    requests[1]!.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'no-store' });
+    requests[1]!.end('{"graph":{"entries":[]}}');
+    assert.deepEqual(await (await active).json(), { graph: { entries: [] } });
+    fixture.hub.prepareWorkspace();
+    const cached = await fetch(url, { headers: fixture.headers });
+    assert.equal(cached.status, 200);
+    assert.equal(cached.headers.get('cache-control'), 'no-store');
+    assert.equal(requests.length, 2);
 });

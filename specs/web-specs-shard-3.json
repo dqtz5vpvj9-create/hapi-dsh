@@ -929,9 +929,9 @@
         "nonApplicabilityProof": "Dismiss navigation error button in Overlay synchronously calls runtime.dismissNavigationError() to null out in-memory navigationFailure state; it is never disabled and performs zero RPC or storage I/O."
       }
     },
-    "web:src/client/source-notifications/index.tsx::Overlay::Button::onClick@2": {
+    "web:src/client/source-notifications/index.tsx::Notice::button::onClick@0": {
       "guard": "Notification toast article is rendered in Overlay and !(state.openingId === notice.id).",
-      "trigger": "Click <Button> (label=\"Open conversation\") via onClick inside Overlay (src/client/source-notifications/index.tsx:85).",
+      "trigger": "Click the notification title button inside Notice to open the conversation.",
       "postcondition": "Invokes runtime.open(notice) to resolve and navigate to the exact target conversation, dismissing the toast on success.",
       "negativeInvariant": "When (state.openingId === notice.id) is truthy, <Button> is disabled; if resolve or openSource fails, navigationFailure is surfaced and the toast is not silently lost.",
       "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
@@ -944,13 +944,13 @@
           "transientFault": "appNotificationResolve or openSource fails transiently, surfacing navigationFailure while retaining the toast and resetting state.openingId=null.",
           "recovered": "Clicking Open conversation on the preserved toast once RPC recovers navigates to the session and dismisses the toast cleanly."
         },
-        "recoverabilityInvariant": "Failed Open conversation attempts keep the toast in the overlay stack and reset openingId=null so direct retry succeeds.",
+        "recoverabilityInvariant": "Failed navigation resets openingId and leaves a Retry action available even when the completion notice expires.",
         "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
       }
     },
-    "web:src/client/source-notifications/index.tsx::Overlay::Button::onClick@3": {
+    "web:src/client/source-notifications/index.tsx::Notice::Button::onClick@0": {
       "guard": "Notification toast article is rendered in Overlay.",
-      "trigger": "Click <Button> (aria-label=\"Dismiss notification\") via onClick inside Overlay (src/client/source-notifications/index.tsx:86).",
+      "trigger": "Click the Dismiss notification button inside Notice.",
       "postcondition": "Invokes runtime.dismiss(notice.id), removing only that notification from the visible overlay stack.",
       "negativeInvariant": "Dismissing a notification never triggers navigation, resolve RPCs, or dismissal of sibling notices.",
       "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",

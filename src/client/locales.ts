@@ -3,6 +3,7 @@ import type { PaneOpenFailure } from './catalog-readiness.ts'
 export const en = {
     timelineLabel: 'Turn timeline', timelineTurn: 'Turn {n}', timelinePosition: 'Turn {current}/{total}',
     timelineTools: '✦ {n} tool calls', timelineLatest: 'Latest', timelineSeekError: 'Could not reach this position. Select a turn to try again.',
+    activityCancelled: 'Background cancelled', activityQuota: 'Quota exhausted', activityInterrupted: 'Background stopped',
     completedResult: 'Completed', latestResult: 'Latest completed result',
     sourceDisconnected: 'Disconnected. You can send messages once reconnected.',
     sourceStateView: 'Connection status', sourceStateHelp: 'See whether this machine is connected to the Agent and whether messages were delivered.', sourceStateUnavailable: 'Connection status is unavailable.', sourceHub: 'Connected machine', sourceSession: 'Linked conversation', sourceThread: 'Conversation thread', sourceExecution: 'Activity status',
@@ -106,6 +107,7 @@ export const en = {
 export const zh: Record<keyof typeof en, string> = {
     timelineLabel: '回合时间轴', timelineTurn: '回合 {n}', timelinePosition: '回合 {current}/{total}',
     timelineTools: '✦ {n} 次工具调用', timelineLatest: '回到最新', timelineSeekError: '未能跳转到该位置，请重新选择回合。',
+    activityCancelled: '后台已取消', activityQuota: '额度用尽', activityInterrupted: '后台中断',
     completedResult: '已完成', latestResult: '最新完成的结果',
     sourceDisconnected: '连接已断开，恢复后即可发送消息。',
     sourceStateView: '连接状态', sourceStateHelp: '显示当前机器与 Agent 的连接及消息投递状态。', sourceStateUnavailable: '暂无连接状态信息。', sourceHub: '所属节点', sourceSession: '关联会话', sourceThread: '会话线程', sourceExecution: '运行状态',

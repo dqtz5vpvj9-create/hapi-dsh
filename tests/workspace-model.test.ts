@@ -44,7 +44,7 @@ test('mixed nested splits preserve geometry, focus and weights after pane closur
     assert.deepEqual(paneRectangles(store.active().root).map(({ width, height }) => [width, height]), [[100, 100]])
 })
 
-test('close and undo restores original chat occurrences even when the session is open elsewhere', () => {
+test('undo focuses the reopened conversation instead of duplicating a single-chat tab', () => {
     const store = workspace()
     store.openSession('native-thread')
     const original = store.active()
@@ -53,11 +53,28 @@ test('close and undo restores original chat occurrences even when the session is
     assert.equal(store.canRestoreWindow(), true)
     assert.equal(store.getSnapshot().windows.length, 1)
     store.openSession('native-thread')
+    const live = store.focusedPane().id
+    assert.notEqual(live, paneId)
     store.restoreWindow()
-    assert.equal(store.active().id, original.id)
-    assert.equal(store.focusedPane().id, paneId)
-    assert.deepEqual(store.focusedPane().resource, { kind: 'chat', sessionId: 'native-thread' })
-    assert.equal(store.getSnapshot().windows.flatMap(window => panes(window.root)).filter(pane => pane.resource.kind === 'chat').length, 2)
+    assert.equal(store.focusedPane().id, live)
+    assert.equal(store.getSnapshot().windows.length, 1)
+    assert.equal(store.active().preview, undefined)
+})
+
+test('restore coalesces identical single-chat tabs while keeping the active pane, alias, and other host', () => {
+    const saved = workspace().getSnapshot()
+    const tab = (id: string, sessionId: string, autoName = true) => ({
+        id, name: id, autoName, root: { type: 'pane' as const, id: id + '-pane', resource: { kind: 'chat' as const, sessionId } },
+    })
+    const first = tab('w6', 'hapi-remote:win:review')
+    const active = tab('w7', 'hapi-remote:win:review')
+    const state = parseWorkspaceState({ ...saved, activeWindowId: active.id,
+        windows: [first, { ...active, preview: true }, tab('other', 'hapi-remote:linux:review'), tab('named', 'hapi-remote:win:review', false)] })
+    assert.deepEqual(state.windows.map(w => w.id), ['w7', 'other', 'named'])
+    assert.equal(state.focused.w7, 'w7-pane')
+    assert.equal(state.windows[0]?.preview, undefined)
+    assert.equal(Object.hasOwn(state.focused, 'w6'), false)
+    assert.deepEqual(parseWorkspaceState(state), state)
 })
 
 test('moving a pane changes layout ownership without cloning a session or pane', () => {

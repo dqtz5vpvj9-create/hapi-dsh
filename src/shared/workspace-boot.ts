@@ -77,6 +77,13 @@ export function workspaceBootInjections(): IndexInjection[] {
  * Fall through unchanged on a different shell. */
 export function deferWorkspaceEntry(html: string): string {
     if (!html.includes(WORKSPACE_BOOT_SCRIPT)) return html;
-    return html.replace(/<script\b([^>]*\btype=["'])module(["'][^>]*\bsrc=["']\.\/assets\/index-[^"']+\.js["'][^>]*)><\/script>/g,
-        '<script$1application/x-hapi-entry$2></script>');
+    // The inert entry is invisible to the preload scanner. Let the browser
+    // fetch and parse the official module while the boot layout is assembled.
+    const entry = /<script\b([^>]*\btype=["'])module(["'][^>]*\bsrc=["'](\.\/assets\/index-[\w-]+\.js)["'][^>]*)><\/script>/;
+    const match = entry.exec(html);
+    if (!match) return html;
+    const result = html.replace(entry, '<script$1application/x-hapi-entry$2></script>');
+    const policy = match[0].match(/\s(?:crossorigin|nonce|integrity|referrerpolicy)(?:=(?:"[^"]*"|'[^']*'))?(?=[\s>])/gi)?.join('') ?? '';
+    const hint = `<link rel="modulepreload" fetchpriority="high" href="${match[3]}"${policy}>`;
+    return result.replace(/<head(?:\s[^>]*)?>/i, tag => tag + hint);
 }

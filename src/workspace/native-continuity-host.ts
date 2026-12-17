@@ -22,6 +22,7 @@ import {
 import { sourceStorageScope } from '@dsh-remote/native-runtime/remote/service';
 import type { CodexCapabilities } from '../remote/codex-access.ts';
 import { SourceAccessDenied, SourceError } from '../remote/errors.ts';
+import { NativeSchedule } from './native-schedule.ts';
 import type { SourceGateway, SourcePermission } from '../remote/gateway.ts';
 import type { SourceEntry, SourcePage, SourceSession } from '../remote/protocol.ts';
 import {
@@ -479,6 +480,8 @@ export class NativeContinuityHostService extends TypertRemoteService {
     private tickPromise: Promise<ContinuityTickSummary> | null = null;
     private disposed = false;
 
+    readonly schedule: NativeSchedule;
+
     constructor(
         ctx: Context,
         private readonly gateway: SourceGateway,
@@ -486,6 +489,17 @@ export class NativeContinuityHostService extends TypertRemoteService {
         options: NativeContinuityHostOptions = {},
     ) {
         super(ctx, 'nativeContinuity');
+        const access = (id: string, action: 'hhpi/resolve' | 'hhpi/operate' | 'hhpi/receipt') => {
+            this.assertAllowed(OWNER_PRINCIPAL, action, { kind: 'session', id: id as SessionId });
+            return this.sourceAccess(OWNER_PRINCIPAL, action);
+        };
+        this.schedule = new NativeSchedule(join(directory, 'continuity', 'schedule.sqlite'), {
+            resolve: (id, signal) => this.gateway.resolve(id, access(id, 'hhpi/resolve'), signal ?? this.lifetime.signal),
+            send: (sessionId, operationId, text) => this.gateway.operate(
+                { sessionId, operationId, kind: 'send', text }, access(sessionId, 'hhpi/operate')),
+            receipt: (sessionId, operationId) => this.gateway.receiptById(
+                { sessionId, operationId }, access(sessionId, 'hhpi/receipt'), this.lifetime.signal),
+        });
         this.origin = options.origin ?? DEFAULT_ORIGIN;
         this.now = options.now ?? Date.now;
 
@@ -1175,6 +1189,7 @@ export class NativeContinuityHostService extends TypertRemoteService {
         this.disposed = true;
         this.lifetime.abort();
         if (this.tickTimer) clearInterval(this.tickTimer);
+        this.schedule.close();
         this.service.close();
     }
 }

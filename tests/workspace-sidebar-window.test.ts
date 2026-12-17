@@ -2,7 +2,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import type { WorkspaceCatalogRow } from '../src/client/controller.ts'
-import { projectSidebarRows, sidebarTree } from '../src/workspace/sidebar-tree.ts'
+import { branchUnread, projectSidebarRows, sidebarTree } from '../src/workspace/sidebar-tree.ts'
 import { sidebarBranchFacts } from '../src/workspace/sidebar-sections.ts'
 import { sidebarWindowRange } from '../src/workspace/sidebar-range.ts'
 import { createProgrammaticScrollObserver } from '../src/workspace/programmatic-scroll.ts'
@@ -74,4 +74,12 @@ test('programmatic landing observes the real scroll and stale observer cleanup c
     assert.deepEqual(next, [500]); assert.equal(element.scrollTop, 400) // The observer never writes.
     stopNext?.(); stopSize?.(); observer.observeLanding(600)
     assert.deepEqual(next, [500]); assert.equal(observer.getOffset(), undefined)
+})
+
+test('a folded agent or a detached agent never adds an unread conversation', () => {
+    const parent = row('main'), child = { ...row('agent', 'main'), origin: 'subagent' as const }
+    const unread = { isUnread: (id: string) => id === 'agent' }
+    assert.equal(branchUnread(sidebarTree([parent, child])[0]!, unread), false)
+    assert.equal(branchUnread(sidebarTree([child])[0]!, unread), false)
+    assert.equal(branchUnread(sidebarTree([parent, child])[0]!, { isUnread: id => id === 'main' }), true)
 })

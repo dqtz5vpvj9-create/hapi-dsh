@@ -9,6 +9,7 @@ import { Socket } from 'node:net';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { Duplex } from 'node:stream';
 import { Context } from '@deepseek-ai/cordis';
+import { newTestSessionData } from './rc2-session.ts';
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { createUserMessage, createAssistantMessage, ToolCallId } from '@deepseek-ai/dsh-llm';
@@ -43,7 +44,10 @@ async function until(condition: () => boolean, message: string) {
 async function runnerRoutes(maxEvents = 2048) {
     const lifetime = new AbortController(), journal = new SourceAttentionAggregateJournal(lifetime.signal, maxEvents), native = new NativeDshAttention(lifetime.signal);
     const ctx = new Context(); await ctx.plugin(SessionStore);
-    const session = (ctx.sessions as unknown as SessionStore).create(SessionId('native-never-opened-in-pane'));
+    const session = ctx.sessions.prepare(newTestSessionData(SessionId('native-never-opened-in-pane')), { mode: 'create' });
+    const leave = ctx.sessions.enter(session);
+    lifetime.signal.addEventListener('abort', leave, { once: true });
+    ctx.sessions.announce(session);
     ctx.on('session/event', (owner, event) => native.accept(owner, event));
     let sourceAllowed = true, sessionAllowed = true, connectionAllowed = true, pendingRequest = true;
     const calls: string[] = [];

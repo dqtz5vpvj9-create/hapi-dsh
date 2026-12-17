@@ -3,7 +3,9 @@
 import type { WorkspaceCatalogRow, WorkspaceController } from '../client/controller.ts'
 import type { SourceNotificationsUiOptions } from '../client/source-notifications/runtime.ts'
 import type { SourceReadStatus } from './read-sync.ts'
-import { sidebarTree } from './sidebar-tree.ts'
+import { sessionResourceId } from '../shared/session-resource-id.ts'
+import { isInternalIdentifier } from '../client/locales.ts'
+import { branchUnread, sidebarTree } from './sidebar-tree.ts'
 
 export interface WorkspaceNotificationsBridge extends SourceNotificationsUiOptions {
     readStatus(value: SourceReadStatus): void
@@ -17,13 +19,18 @@ export function createWorkspaceNotifications(controller: WorkspaceController,
     const publish = (): void => { for (const listener of [...listeners]) listener() }
     const stops = [controller.subscribe(publish), controller.sidebar.subscribe(publish)]
     return {
+        conversationTitle(source) {
+            const key = sessionResourceId(source.hostId, source.sessionId)
+            const row = controller.getSnapshot().catalog.byId[key]
+            return [row?.displayTitle, row?.title].find(title => title?.trim() && !isInternalIdentifier(title))?.trim()
+        },
         getUnreadCount() {
             const { catalog } = controller.getSnapshot()
             if (readState !== 'ready' || catalog.phase !== 'ready') return null
             // These are exactly the sidebar's eligible, non-archived roots.
             // A retained hidden child is not a second independent notification.
             const rows = catalog.ids.map(id => catalog.byId[id]).filter((row): row is WorkspaceCatalogRow => row !== undefined && !row.archived)
-            return sidebarTree(rows).filter(({ row }) => controller.sidebar.isUnread(row.id, row.updatedAt)).length
+            return sidebarTree(rows).filter(branch => branchUnread(branch, controller.sidebar)).length
         },
         subscribeUnread(listener) { listeners.add(listener); return () => { listeners.delete(listener) } },
         captureNavigation() {

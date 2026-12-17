@@ -129,7 +129,10 @@ export async function apply(ctx: Context, input: Config): Promise<void> {
         table.push(compressedStreamInjection);
         table.push(...workspaceBootInjections());
     });
-    ctx.effect(() => ctx.webServer.tapIndex(deferWorkspaceEntry), 'hapi-dsh: first-paint workspace layout');
+    ctx.effect(() => ctx.webServer.tapIndex(html => {
+        federation.prepareWorkspace();
+        return deferWorkspaceEntry(html);
+    }), 'hapi-dsh: first-paint workspace layout');
     ctx.effect(() => mountCompressedStream({ webServer: ctx.webServer, connection: access }), 'hapi-dsh: compressed official streams');
     ctx.effect(() => mountVersionedAssets(ctx.webServer), 'hapi-dsh: versioned Web shell assets');
     await federation.mount({ webServer: ctx.webServer, authorize: request => access.requestRejection(request) });

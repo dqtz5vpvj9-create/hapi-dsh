@@ -1103,7 +1103,7 @@ test('Recoverability 3-step: layout recovery veto and 64-window capacity ceiling
     const initial = initialWorkspace(nextId)
     let veto = false
     const { controller } = createController({
-        summaries: [makeSummary('s1', 'CapChat', '/repo', 100)],
+        summaries: [makeSummary('s1', 'CapChat', '/repo', 100), makeSummary('s2', 'SplitChat', '/repo', 101)],
         storageData: { 'shard1-test-workspace': JSON.stringify({ ...initial, layoutRecovery: recovery }) },
         beforeRemove: () => !veto,
     })
@@ -1178,12 +1178,13 @@ test('Recoverability 3-step: layout recovery veto and 64-window capacity ceiling
     createSpy.mockRestore()
     moveNewSpy.mockRestore()
     restoreSpy.mockRestore()
+    // Use distinct sessions: a second single-chat tab for the same session is deduplicated.
     const c1 = controller.getSnapshot().layout.windows.length
     fireEvent.click(within(footer()).getByRole('button', { name: zh.newWindow }))
     expect(controller.getSnapshot().layout.windows.length).toBe(c1 + 1)
     act(() => {
         controller.openSession(sessionResourceId('local', 's1'))
-        controller.openSession(sessionResourceId('local', 's1'), 'horizontal')
+        controller.openSession(sessionResourceId('local', 's2'), 'horizontal')
     })
     const c2 = controller.getSnapshot().layout.windows.length
     fireEvent.click(within(activePaneMenu()).getByRole('button', { name: zh.moveToNewWindow }))
@@ -1193,7 +1194,7 @@ test('Recoverability 3-step: layout recovery veto and 64-window capacity ceiling
     expect(controller.getSnapshot().layout.windows.length).toBe(c3 + 1)
     act(() => {
         controller.openSession(sessionResourceId('local', 's1'))
-        controller.openSession(sessionResourceId('local', 's1'), 'horizontal')
+        controller.openSession(sessionResourceId('local', 's2'), 'horizontal')
     })
     const c4 = controller.getSnapshot().layout.windows.length
     fireEvent.click(within(openWinMenu()).getByRole('menuitem', { name: zh.restoreWindow }))

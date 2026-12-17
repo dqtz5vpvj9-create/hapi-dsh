@@ -5,13 +5,14 @@ import { once } from 'node:events';
 import { mkdtemp, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Context } from '@deepseek-ai/cordis';
+import { newTestSessionData } from './rc2-session.ts';
 import SessionStore from '@deepseek-ai/dsh-session-store'
 import { SessionId } from '@deepseek-ai/dsh-session';
 import { createAssistantMessage, createUserMessage } from '@deepseek-ai/dsh-llm';
 import TypertRegistry from '@deepseek-ai/dsh-typert-registry';
 import RemoteAccess from '@deepseek-ai/dsh-api-remote-access';
 import Gateway from '@deepseek-ai/dsh-api-gateway';
-import { HostConnectionService } from '@deepseek-ai/dsh-client-connection';
+import { ConnectionAuthentication, HostConnectionService } from '@deepseek-ai/dsh-client-connection';
 import { SourceGateway } from '../src/remote/gateway.ts';
 import { sourceSessionId, type SourceAdapter, type SourceSession } from '../src/remote/protocol.ts';
 import { APP_SERVICES_HOST_CONTRACT } from '../src/workspace/app-api.ts';
@@ -36,7 +37,9 @@ test('Host application RPC resolves the stored original request, rechecks grants
     ctx.typert.register({ package: 'hapi-dsh', face: 'host', schemas: [], invocations: APP_SERVICES_HOST_CONTRACT.invocations,
         model: { services: APP_SERVICES_HOST_CONTRACT.services, events: [], objects: [] } });
     const gateway = new Gateway(ctx, Gateway.Config({}));
-    const connection = new HostConnectionService(ctx, [], {} as ConstructorParameters<typeof HostConnectionService>[2]);
+    const auth = new ConnectionAuthentication(ctx);
+    const connection = new HostConnectionService(ctx, []);
+    auth.register({ authenticate: request => (request.headers instanceof Headers ? request.headers.get('authorization') : request.headers.authorization) === 'fixture-owner' ? connection.browserPeer : undefined });
     const host = new AppNotificationHost(ctx, { directory, origin: 'https://workspace.fixture', gateway: sources,
         transport: { publicKey: 'synthetic-vapid', async send() { throw new Error('No network Push in this test'); } } });
     new AppServicesController(ctx, { context: principal => host.context(principal), notifications: host.service });
@@ -57,7 +60,10 @@ test('Host application RPC resolves the stored original request, rechecks grants
     available = false;
     await assert.rejects(invoke('appNotificationResolve', { deviceId: 'first-device', notificationId: notification.id }));
     available = true;
-    host.logout({ headers: { cookie: 'hhpi-notification-device=first-device' } } as import('node:http').IncomingMessage);
+    const headers = { host: 'localhost', cookie: 'hhpi-notification-device=first-device' };
+    host.logout({ headers } as import('node:http').IncomingMessage);
+    assert.equal(host.store.subscriptions(settings.scope, Date.now()).length, 2);
+    host.logout({ headers: { ...headers, authorization: 'fixture-owner' } } as import('node:http').IncomingMessage);
     assert.deepEqual(host.store.subscriptions(settings.scope, Date.now()).map(value => value.deviceId), ['second-device']);
     await assert.rejects(invoke('appNotificationResolve', { deviceId: 'unknown-device', notificationId: notification.id }));
 });
@@ -82,9 +88,9 @@ test('foreground delivery without Push remains clickable and rejects another dev
         routes.set(route.path, route.handler); return () => { routes.delete(route.path); };
     }, registerUpgrade(route: { handler: typeof upgrade }) { upgrade = route.handler; return () => {}; } } as unknown as Context['webServer']);
     // Authentication is an explicit boundary fixture; HTTP and WebSocket are real transports.
-    ctx.reflect.provide('connection', { browserPeer: { principal: { kind: 'owner' } }, requestRejection(request: import('node:http').IncomingMessage) {
-        return request.headers.cookie === 'fixture=authorized' ? undefined : 401;
-    } } as unknown as Context['connection']);
+    const auth = new ConnectionAuthentication(ctx);
+    const connection = new HostConnectionService(ctx, []);
+    auth.register({ authenticate: request => (request.headers instanceof Headers ? request.headers.get('cookie') : request.headers.cookie) === 'fixture=authorized' ? connection.browserPeer : undefined });
     new RemoteAccess(ctx);
     const sources = new SourceGateway([]), server = createServer((req, res) => {
         const handler = routes.get(new URL(req.url!, 'http://localhost').pathname);
@@ -112,7 +118,10 @@ test('foreground delivery without Push remains clickable and rejects another dev
     const context = host.context({ kind: 'owner' });
     // Feed the actual registered native event hook. This synthetic source has
     // no Pane, catalog entry, transcript subscription, or Push subscription.
-    const session = (ctx.sessions as unknown as SessionStore).create(SessionId('synthetic-dsh'));
+    const session = ctx.sessions.prepare(newTestSessionData(SessionId('synthetic-dsh')), { mode: 'create' });
+    const detach = ctx.sessions.enter(session);
+    ctx.sessions.announce(session);
+    t.after(detach);
     const received = new Promise<void>((resolve, reject) => {
         const timeout = setTimeout(() => reject(new Error('No source completion delivered')), 3000);
         socket.on('message', value => { if (JSON.parse(value.toString()).type === 'notification') { clearTimeout(timeout); resolve(); } });

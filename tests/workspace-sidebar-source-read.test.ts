@@ -36,9 +36,11 @@ test('historical sessions older than 7 days suppress automatic unread noise whil
     const twoDaysAgo = now - 2 * 86_400_000
     const sidebar = new SidebarState()
     sidebar.mergeSource([
-        { id: 'stale', seenAt: 0, manualUnreadAt: null },
-        { id: 'recent', seenAt: 0, manualUnreadAt: null },
+        { id: 'stale', seenAt: now - 9 * 86_400_000, manualUnreadAt: null },
+        { id: 'recent', seenAt: now - 9 * 86_400_000, manualUnreadAt: null },
+        { id: 'imported', seenAt: 0, manualUnreadAt: null },
     ])
+    assert.equal(sidebar.isUnread('imported', twoDaysAgo, now), false)
     assert.equal(sidebar.isUnread('stale', eightDaysAgo, now), false)
     assert.equal(sidebar.isUnread('recent', twoDaysAgo, now), true)
     sidebar.markUnread('stale', eightDaysAgo)

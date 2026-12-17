@@ -182,3 +182,11 @@ test('federated display revisions reconcile inside their owning host', () => {
     const other = from('another', 1)
     assert.deepEqual(resource(rebaseWorkspace(base, other, remote), 'a'), resource(other, 'a'))
 })
+
+test('concurrent opens of one conversation keep a single live tab after workspace merge', () => {
+    const base = state(window('base', pane('original')))
+    const open = (id: string) => ({ ...state(...base.windows, { ...window(id, pane('p' + id, 'review')), autoName: true }), activeWindowId: id })
+    const merged = rebaseWorkspace(base, open('left'), open('right'))
+    assert.equal(merged.activeWindowId, 'left')
+    assert.deepEqual(ids(merged), ['original', 'pleft'])
+})

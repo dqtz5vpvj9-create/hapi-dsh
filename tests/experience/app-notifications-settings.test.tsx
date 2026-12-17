@@ -34,7 +34,7 @@ test.each(['en', 'zh'])('application notification settings mount without any leg
         async appPushUnsubscribe() { throw new Error('No browser subscription exists'); },
         async appNotificationResolve() { throw new Error('The original machine is offline.'); },
     };
-    const dispose = installSourceNotifications(ctx, api, { getUnreadCount: () => 0, subscribeUnread: () => () => {}, openSource() {} });
+    const dispose = installSourceNotifications(ctx, api, { getUnreadCount: () => 0, conversationTitle: source => source.sessionId === 'unopened-task' ? '评审博士学位论文 (1)' : '部署', subscribeUnread: () => () => {}, openSource() {} });
     onTestFinished(dispose);
     const Settings = components.get('settings.section')!;
     const Overlay = components.get('shell.overlay')!;
@@ -44,11 +44,29 @@ test.each(['en', 'zh'])('application notification settings mount without any leg
     expect(screen.getByRole('button', { name: language === 'zh' ? '启用 Push 通知' : 'Enable Push notifications' })).toBeDisabled();
     expect(screen.queryByText(/original HAPI task|原 HAPI 任务/u)).not.toBeInTheDocument();
     await waitFor(() => expect(sockets.length).toBe(1));
-    act(() => sockets[0]!.onmessage?.({ data: JSON.stringify({ type: 'notification', notification: {
-        id: 'synthetic-notice', scope: { accountId: 'synthetic', origin: 'https://workspace.example' }, kind: 'completed',
+    const notify = (id: string, sessionId = 'unopened-task', kind = 'completed') => act(() => sockets[0]!.onmessage?.({ data: JSON.stringify({ type: 'notification', notification: {
+        id, scope: { accountId: 'synthetic', origin: 'https://workspace.example' }, kind,
         title: 'Task completed', body: '', createdAt: Date.now(), target: { kind: 'reading',
-            source: { kind: 'local-dsh', hostId: 'local', sessionId: 'unopened-task' }, position: { kind: 'dsh', seq: 8 } },
+            source: { kind: 'local-dsh', hostId: 'local', sessionId }, position: { kind: 'dsh', seq: 8 } },
     } }) }));
+    vi.useFakeTimers();
+    try {
+        notify('first');
+        notify('second');
+        expect(screen.getAllByText('评审博士学位论文 (1)')).toHaveLength(1);
+        expect(screen.getByText(language === 'zh' ? '任务已完成' : 'Task completed')).toBeInTheDocument();
+        act(() => vi.advanceTimersByTime(4000));
+        notify('another', 'other-task');
+        act(() => vi.advanceTimersByTime(2100));
+        expect(screen.queryByText('评审博士学位论文 (1)')).toBeNull();
+        expect(screen.getByText('部署')).toBeInTheDocument();
+        notify('failed', 'unopened-task', 'failed');
+        act(() => vi.advanceTimersByTime(6000));
+        expect(screen.queryByText('部署')).toBeNull();
+        expect(screen.getByText(language === 'zh' ? '任务失败' : 'Task failed')).toBeInTheDocument();
+    } finally { vi.useRealTimers(); }
+    await userEvent.click(screen.getByRole('button', { name: language === 'zh' ? '关闭通知' : 'Dismiss notification' }));
+    notify('synthetic-notice');
     await userEvent.click(screen.getByRole('button', { name: language === 'zh' ? '打开会话' : 'Open conversation' }));
     await waitFor(() => expect(screen.getByText(language === 'zh' ? '暂时无法打开这条通知' : 'Could not open this notification')).toBeInTheDocument());
     expect(screen.getByRole('button', { name: language === 'zh' ? '重试' : 'Retry' })).toBeEnabled();

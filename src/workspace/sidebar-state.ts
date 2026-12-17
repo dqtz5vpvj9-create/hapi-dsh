@@ -145,12 +145,21 @@ export class SidebarState {
         this.commit({ ...this.snapshot, preferences: { ...this.snapshot.preferences, ...patch } })
     }
     isUnread(id: string, updatedAt: number, now = Date.now()): boolean {
+        return this.unreadState(id, updatedAt, now) === true
+    }
+    // A catalog refresh may arrive before its read head. Unknown hides the
+    // envelope but must not reset the edge used for ordering.
+    unreadState(id: string, updatedAt: number, now = Date.now()): boolean | undefined {
         id = canonicalSidebarSessionId(id)
         if (this.snapshot.unread[id] !== undefined) return true
         // Suppress automatic unread noise for stale historical threads (>7 days old).
         if (updatedAt >= 946_684_800_000 && updatedAt < now - 7 * 86_400_000) return false
         const source = this.sourceUnread.get(id)
-        return source?.updatedAt === updatedAt ? source.unread : updatedAt > (this.snapshot.seen[id] ?? this.snapshot.baseline)
+        if (source?.updatedAt === updatedAt) return source.unread
+        // An attached read owner resolves the original reply position. A missing
+        // head, including during initial sync, must not fabricate an envelope.
+        if (this.readActions) return undefined
+        return updatedAt > (this.snapshot.seen[id] || this.snapshot.baseline)
     }
     /** Derived from authorized source positions, never persisted as a synthetic seen timestamp. */
     setSourceUnread(records: readonly { id: string; updatedAt: number; unread: boolean }[]): void {

@@ -1,3 +1,4 @@
+import { readableEngine } from '../locales.ts'
 import { userErrorText } from '../error-policy.ts'
 /** Root-only Push, app badging and installation controls in official public slots. */
 import { useEffect, useRef, useSyncExternalStore } from 'react';
@@ -8,7 +9,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-renderer/client';
 import type {} from '@deepseek-ai/dsh-client-locale/client';
 import type {} from '@deepseek-ai/dsh-client-ui-settings/client';
 import type {} from '@deepseek-ai/dsh-client-ui-layout/client';
-import type { AppNotificationsApi } from '../../notification-types.ts';
+import type { AppNotification, AppNotificationsApi } from '../../notification-types.ts';
 import { SourceNotificationsRuntime, type SourceNotificationsUiOptions } from './runtime.ts';
 import { HAPI_DSH_BUILD_ID, HAPI_DSH_VERSION, DSH_VERSION, HAPI_SOURCE_REVISION } from '../../build-info.ts';
 export type { SourceNotificationsUiOptions } from './runtime.ts';
@@ -60,6 +61,27 @@ export function installSourceNotifications(ctx: Context, api: AppNotificationsAp
             <p><small>{state.connected ? tr('Notification connection is active.', '通知连接正常。') : tr('Notification connection interrupted. Reconnecting…', '通知连接已断开，正在重连…')}</small></p>
         </section>;
     }
+    function Notice({ notice }: { notice: AppNotification }) {
+        const tr = useWords();
+        const source = notice.target.source;
+        const title = useSyncExternalStore(options.subscribeUnread, () => options.conversationTitle?.(source));
+        const opening = useSyncExternalStore(runtime.subscribe, () => runtime.getSnapshot().openingId === notice.id);
+        const label = notice.kind === 'completed' ? tr('Task completed', '任务已完成')
+            : notice.kind === 'failed' ? tr('Task failed', '任务失败') : tr('Response needed', '需要你处理');
+        const time = new Date(notice.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        const engine = source.kind === 'hhpi' ? readableEngine(source.identity.engine) : 'DSH';
+        const specific = !['Task completed', 'Task failed', 'Your response is needed'].includes(notice.title) && notice.title.trim();
+        const name = title || specific || [engine, time].join(' · ');
+        return <article role="status" className="hapi-task-notice">
+            <button type="button" className="hapi-task-open" aria-label={tr('Open conversation', '打开会话')}
+                title={name} disabled={opening} onClick={() => { void runtime.open(notice).then(() => runtime.dismiss(notice.id)).catch(() => {}); }}>
+                <span>{opening ? tr('Opening…', '正在打开…') : label}</span>
+                <strong>{name}</strong>
+                {notice.body && <span>{notice.body}</span>}
+            </button>
+            <Button variant="ghost" size="sm" type="button" className="hapi-notification-dismiss" aria-label={tr('Dismiss notification', '关闭通知')} onClick={() => runtime.dismiss(notice.id)}>×</Button>
+        </article>;
+    }
     // Only real source notifications float above the workspace. Installation and
     // update offers live in Settings so a normal reading/file view is never
     // covered; the saving dialog appears only after the user starts an update.
@@ -72,7 +94,7 @@ export function installSourceNotifications(ctx: Context, api: AppNotificationsAp
             if (state.updating) { if (!dlg.open) dlg.showModal(); }
             else if (dlg.open) dlg.close();
         }, [state.updating]);
-        const notices = state.notices.slice(-5);
+        const notices = state.notices.slice(-3);
         if (!state.updating && !notices.length && !state.navigationFailure) return null;
         return <div className="hapi-notification-stack" aria-label={tr('Source notifications', '消息通知')}>
             <dialog ref={saving} className="hapi-update-dialog" aria-label={tr('Saving workspace drafts', '保存工作区草稿')} onCancel={event => event.preventDefault()}>
@@ -81,9 +103,7 @@ export function installSourceNotifications(ctx: Context, api: AppNotificationsAp
             {state.navigationFailure && <article role="alert"><div><strong>{tr('Could not open this notification', '暂时无法打开这条通知')}</strong>
                 <p>{userErrorText(state.navigationFailure.message, language())}</p><Button variant="outline" size="sm" type="button" disabled={state.openingId !== null} onClick={() => { void runtime.retryNavigation().catch(() => {}); }}>{tr('Retry', '重试')}</Button></div>
                 <Button variant="ghost" size="sm" type="button" className="hapi-notification-dismiss" aria-label={tr('Dismiss navigation error', '关闭跳转提示')} onClick={() => runtime.dismissNavigationError()}>×</Button></article>}
-            {notices.map(notice => <article key={notice.id} role="status"><div><strong>{notice.title}</strong><p>{notice.body}</p>
-                <Button variant="outline" size="sm" type="button" disabled={state.openingId === notice.id} onClick={() => { void runtime.open(notice).then(() => runtime.dismiss(notice.id)).catch(() => {}); }}>{state.openingId === notice.id ? tr('Opening…', '正在打开…') : tr('Open conversation', '打开会话')}</Button></div>
-                <Button variant="ghost" size="sm" type="button" className="hapi-notification-dismiss" aria-label={tr('Dismiss notification', '关闭通知')} onClick={() => runtime.dismiss(notice.id)}>×</Button></article>)}
+            {notices.map(notice => <Notice key={notice.id} notice={notice}/>)}
         </div>;
     }
     disposers.push(ctx.slots.inject('settings.section', () => ctx.slots.register({ name: 'settings.section', id: 'hapi-notifications', order: 35,
@@ -97,5 +117,11 @@ export function installSourceNotifications(ctx: Context, api: AppNotificationsAp
 const styles = `
 .hapi-notification-settings,.hapi-notification-stack,.hapi-update-dialog{font:400 14px/1.5 var(--dsw-font-family,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif)}
 .hapi-update-dialog{position:fixed;inset:0;margin:auto;max-width:min(420px,calc(100vw - 32px));border:1px solid var(--border-secondary,#8886);border-radius:12px;padding:24px;background:var(--bg-primary,Canvas);color:var(--text-primary,CanvasText);pointer-events:auto}.hapi-update-dialog::backdrop{background:#0008}
-.hapi-notification-settings{font-size:14px;line-height:1.5;color:inherit}.hapi-notification-settings h2{font-size:18px;margin:0 0 16px}.hapi-notification-settings h3{font-size:15px;margin:22px 0 8px}.hapi-notification-settings p{max-width:64ch}.hapi-notification-actions{display:flex;flex-wrap:wrap;gap:8px}.hapi-notification-error{color:var(--text-error,#d45d62);overflow-wrap:anywhere}.hapi-notification-stack{position:fixed;right:16px;bottom:40px;display:grid;gap:8px;max-width:min(390px,calc(100vw - 32px));max-height:60dvh;overflow:auto;pointer-events:none;z-index:70}.hapi-notification-stack article{pointer-events:auto;display:flex;gap:12px;padding:14px;border:1px solid var(--border-secondary,#8886);border-radius:12px;background:var(--bg-primary,Canvas);color:var(--text-primary,CanvasText);box-shadow:0 4px 24px #0003;font-size:13px}.hapi-notification-stack p{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto}.hapi-notification-dismiss{align-self:start}
+.hapi-notification-settings{font-size:14px;line-height:1.5;color:inherit}.hapi-notification-settings h2{font-size:18px;margin:0 0 16px}.hapi-notification-settings h3{font-size:15px;margin:22px 0 8px}.hapi-notification-settings p{max-width:64ch}.hapi-notification-actions{display:flex;flex-wrap:wrap;gap:8px}.hapi-notification-error{color:var(--text-error,#d45d62);overflow-wrap:anywhere}.hapi-notification-stack{position:fixed;right:16px;align-content:start;top:calc(52px + env(safe-area-inset-top,0px));display:grid;gap:8px;max-width:min(390px,calc(100vw - 32px));max-height:45dvh;overflow:auto;pointer-events:none;z-index:70;filter:drop-shadow(0 3px 7px #0002)}.hapi-notification-stack article{pointer-events:auto;display:flex;gap:12px;padding:14px;border:1px solid var(--border-secondary,#8886);border-radius:12px;background:var(--bg-primary,Canvas);color:var(--text-primary,CanvasText);font-size:13px}.hapi-notification-stack p{margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;max-height:160px;overflow:auto}.hapi-notification-dismiss{align-self:start;font-size:16px}
+.hapi-notification-stack article.hapi-task-notice{width:min(310px,calc(100vw - 32px));box-sizing:border-box;align-items:center;gap:4px;padding:4px 6px 4px 4px;border-color:var(--dsw-alias-border-l2,#d8dedf)}
+.hapi-task-open{display:grid;flex:1;min-width:0;gap:2px;cursor:pointer;padding:6px 10px;background:transparent;border:0;border-radius:8px;color:inherit;font:inherit;text-align:left}
+.hapi-task-open:hover{background:var(--hapi-hover,#8881)}
+.hapi-task-open span{color:var(--text-secondary,currentColor);font-size:12px}
+.hapi-task-open>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hapi-task-open strong{font-size:14px;font-weight:550}
 `;

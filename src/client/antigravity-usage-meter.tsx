@@ -38,11 +38,15 @@ export interface AgyAccountsState {
   defaultEmail: string | null
   sessionEmail: string | null
   effectiveEmail: string | null
+  fallbackEmail?: string | null
+  recoveryStatus?: string | null
+  warning?: { window: string; remaining: number }
 }
 
 export function parseAgyAccountsResult(raw: unknown): AgyAccountsState | null {
   const rec = asRecord(raw)
   if (!rec || typeof rec.supported !== 'boolean' || !Array.isArray(rec.accounts)) return null
+  const warning = asRecord(rec.warning)
   const email = (value: unknown) => typeof value === 'string' && value ? value : null
   return {
     supported: rec.supported,
@@ -50,6 +54,11 @@ export function parseAgyAccountsResult(raw: unknown): AgyAccountsState | null {
     defaultEmail: email(rec.defaultEmail),
     sessionEmail: email(rec.sessionEmail),
     effectiveEmail: email(rec.effectiveEmail),
+    fallbackEmail: email(rec.fallbackEmail),
+    recoveryStatus: email(rec.recoveryStatus),
+    ...(warning && typeof warning.remaining === 'number' && warning.remaining >= 0 && warning.remaining <= .15 &&
+      (warning.window === 'weekly' || warning.window === '5h') ?
+      { warning: { window: warning.window, remaining: warning.remaining } } : {}),
   }
 }
 
@@ -225,14 +234,14 @@ function AntigravityUsageMeter({ ctx, api, props }: { ctx: Context; api: HhpiRem
   }, [api, offline, sourceId, threadId])
 
   /** `forConversation` false changes the host default used by conversations without their own choice. */
-  const selectAccount = useCallback(async (email: string | null, forConversation: boolean) => {
+  const selectAccount = useCallback(async (email: string | null, forConversation: boolean, backup = false) => {
     setAccountBusy(true)
     setError(null)
     try {
-      let next = await callAccounts('account/select', forConversation ? { email } : { email, threadId: null })
+      let next = await callAccounts('account/select', backup ? { fallbackEmail: email } : forConversation ? { email } : { email, threadId: null })
       if (!forConversation) next = await callAccounts('account/list', {})
       if (next) setAccounts(next)
-      await loadUsage(true)
+      if (!backup) await loadUsage(true)
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : (zh ? '切换账号失败。' : 'Could not switch account.'))
     } finally {
@@ -264,7 +273,33 @@ function AntigravityUsageMeter({ ctx, api, props }: { ctx: Context; api: HhpiRem
     }
   }, [open, isAntigravity, loadUsage, callAccounts])
 
+  const model = metadata?.agent?.model
+  const [sample, setSample] = useState<AgyAccountsState | null>(null)
+  useEffect(() => {
+    setSample(null)
+    if (!isAntigravity || offline || !threadId || !model || open) return
+    let active = true
+    let timer: ReturnType<typeof setTimeout>
+    const read = async () => {
+      const next = document.hidden ? null : await callAccounts('account/list', { monitorModel: model }).catch(() => null)
+      if (active) {
+        setSample(next)
+        timer = setTimeout(read, 120_000)
+      }
+    }
+    void read()
+    return () => { active = false; clearTimeout(timer) }
+  }, [callAccounts, isAntigravity, offline, threadId, model, open, metadata?.agent?.inputIssue])
   if (!isAntigravity) return null
+  const warning = sample?.warning
+  const status = sample?.recoveryStatus
+  const notice = status === 'waiting' ? (zh ? '等待可用额度' : 'Waiting for quota')
+    : status === 'restarting' ? (zh ? '正在换号续跑' : 'Resuming')
+    : status === 'unconfirmed' ? (zh ? '续跑待确认' : 'Resume unconfirmed')
+    : status === 'blocked' ? (zh ? '续跑已暂停' : 'Resume paused')
+    : warning ? (zh ? (warning.window === 'weekly' ? '周额度剩余 ' : '5 小时额度剩余 ') :
+        (warning.window === 'weekly' ? 'Weekly quota left ' : '5h quota left ')) + formatRemainingPercent(warning.remaining) : null
+
 
   const usedTokens = pressure?.pressureTokens
   const contextWindow = pressure?.contextWindow
@@ -296,6 +331,7 @@ function AntigravityUsageMeter({ ctx, api, props }: { ctx: Context; api: HhpiRem
         />
       </svg>
       <span>{triggerLabel}</span>
+      {notice && <strong role="status" style={{ color: 'var(--color-danger, #b24828)' }}>{notice}</strong>}
     </button>
     {open && createPortal(
       <div
@@ -319,7 +355,7 @@ function AntigravityUsageMeter({ ctx, api, props }: { ctx: Context; api: HhpiRem
         )}
         <div className={hasContext ? 'hapi-agy-meter-quota hapi-agy-meter-divider' : 'hapi-agy-meter-quota'}>
           <div className="hapi-agy-meter-quota-head">
-            <span className="hapi-agy-meter-quota-title">{zh ? 'Antigravity 额度' : 'Antigravity Quota'}{usage?.account ? ` · ${usage.account}` : ''}</span>
+            <span className="hapi-agy-meter-quota-title">{zh ? 'Antigravity 额度' : 'Antigravity Quota'}{usage?.account && usage.account !== accounts?.effectiveEmail ? ` · ${usage.account}` : ''}</span>
             <button
               type="button"
               className="hapi-agy-meter-refresh"
@@ -343,6 +379,21 @@ function AntigravityUsageMeter({ ctx, api, props }: { ctx: Context; api: HhpiRem
                   {accounts.accounts.map(email => <option key={email} value={email}>{email}</option>)}
                 </select>
               </label>
+              {threadId && accounts.accounts.length > 1 && <>
+                <label className="hapi-agy-meter-account-row">
+                  <span>{zh ? '额度耗尽后切换并续跑' : 'Switch and resume when quota runs out'}</span>
+                  <select data-agent-id="dsh.web.composer.agy-fallback"
+                    value={accounts.fallbackEmail ?? ''}
+                    disabled={accountBusy || offline}
+                    onChange={event => { void selectAccount(event.target.value || null, true, true) }}>
+                    <option value="">{zh ? '不自动切换' : 'Do not switch automatically'}</option>
+                    {accounts.accounts.filter(email => email !== accounts.effectiveEmail).map(email =>
+                      <option key={email} value={email}>{email}</option>)}
+                  </select>
+                </label>
+                {accounts.fallbackEmail && <p className="hapi-agy-meter-status">{zh ? '仅本会话。自动切换成功后，原账号会成为备用账号。' : 'Only this conversation. After an automatic switch, the previous account becomes the backup.'}</p>}
+                {accounts.recoveryStatus === 'resumed' && <p className="hapi-agy-meter-status">{zh ? '已换号并提交续跑请求' : 'Switched accounts and submitted a continuation'}</p>}
+              </>}
               <label className="hapi-agy-meter-account-row">
                 <span>{zh ? '默认账号' : 'Default'}</span>
                 <select

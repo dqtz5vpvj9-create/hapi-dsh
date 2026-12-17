@@ -7,7 +7,7 @@ import type { WorkspaceCatalogRow } from '../src/client/controller.ts'
 import { initialWorkspace, panes, parseWorkspaceState, WorkspaceStore } from '../src/client/model.ts'
 import { commandForKey } from '../src/client/shortcuts.ts'
 import { bindSourceAliases, legacyPaneReference, keepLocalView, sharedWorkspaceSignature, sharedWorkspaceState } from '../src/workspace/legacy.ts'
-import { paneTitle, sessionActivity, sessionModel, sourceProjection, sessionDestinations, sessionFolder, stableSessionOrder, windowActivity, windowAlias, windowTitle } from '../src/workspace/presentation.ts'
+import { paneTitle, sessionActivity, sessionModel, sourceProjection, sessionDestinations, sessionFolder, windowActivity, windowAlias, windowTitle } from '../src/workspace/presentation.ts'
 import { sourceSessionId, type SourceSession } from '../src/remote/protocol.ts'
 import { pendingTarget } from '../src/workspace/pending-target.ts'
 import { SidebarState } from '../src/workspace/sidebar-state.ts'
@@ -124,10 +124,8 @@ test('documents and PTY occurrences deduplicate by true resource identity and cl
     assert.equal(layout.focusedPane().resource.kind, 'terminal')
 })
 
-test('streaming activity cannot reorder existing list rows; folders are machine scoped and cycles cannot hide a session', () => {
+test('folders are machine scoped and cycles cannot hide a session', () => {
     const a = row('a', { updatedAt: 10, cwd: '/same' }), b = row('b', { updatedAt: 9, cwd: '/same', hostId: 'remote' })
-    assert.deepEqual(stableSessionOrder(['a', 'b'], [{ ...b, updatedAt: 20 }, a]), ['a', 'b'])
-    assert.deepEqual(stableSessionOrder(['a', 'b'], [{ ...b, updatedAt: 20 }, a], true), ['b', 'a'])
     assert.notEqual(sessionFolder(a).key, sessionFolder(b).key)
     const parent = row('parent'), child = row('child', { parentId: 'parent' as SessionId })
     assert.equal(sidebarTree([parent, child])[0]!.children[0]!.row.id, 'child')
@@ -213,4 +211,20 @@ test('VS Code-style preview tabs: switch when already open, reuse single preview
     })
     assert.equal(reparsed.windows[0]!.preview, undefined)
     assert.equal(reparsed.windows[2]!.preview, true)
+})
+
+test('historical and current async questions are optional, including when mixed with a real approval', () => {
+    const old = { ...question, method: 'request_user_input_async', turnId: 'previous' }
+    const current = { ...old, turnId: 'active' }
+    const running = native('a', 's', { status: 'running', activeTurnId: 'active', pendingRequests: [old, current] })
+    assert.deepEqual(sessionActivity(running), { kind: 'running', running: true, pending: false, compacting: false })
+    assert.equal(sessionActivity(native('b', 's', { pendingRequests: Array(9).fill(old) })).kind, 'idle')
+    assert.deepEqual(pendingTarget(running), { kind: 'latest' })
+    const layout = store()
+    layout.openSession('a')
+    assert.equal(windowActivity(layout.active(), { a: running }), 'running')
+    const mixed = native('a', 's', { status: 'waiting', pendingRequests: [old, question, approval] })
+    assert.equal(sessionActivity(mixed).kind, 'permission')
+    assert.deepEqual(pendingTarget(mixed), { kind: 'approval', requestId: approval.id })
+    assert.equal(sourceProjection(running)?.pendingRequests.length, 2)
 })

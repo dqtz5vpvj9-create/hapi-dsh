@@ -13,7 +13,7 @@ import { dirname } from 'node:path';
 import type { Duplex } from 'node:stream';
 import WebSocket, { WebSocketServer } from 'ws';
 import { DSH_VERSION } from '../cli/config.ts';
-import { CHUNK_BYTES, MACHINE_PREFIX, MACHINES_PATH, MAX_CHANNELS, MAX_FRAME_BYTES, MAX_SOCKET_BYTES, RUNNER_PATH, SOCKET_PATH,
+import { BOOTSTRAP_PATH, CHUNK_BYTES, MACHINE_PREFIX, MACHINES_PATH, MAX_CHANNELS, MAX_FRAME_BYTES, MAX_SOCKET_BYTES, RUNNER_PATH, SOCKET_PATH,
     filterHeaders, safeSocketClose, validateUpstreamPath, validIdentifier, type FederatedMachine, type FederationFrame, type WireHeaders } from '../runner/protocol.ts';
 import { bytes, deliverSocketData, Tunnel } from '../runner/tunnel.ts';
 import { identityMatches, runtimeIdentity, RUNTIME_PROTOCOL, type RuntimeIdentityV1 } from '../runner/identity.ts';
@@ -711,23 +711,46 @@ export class FederationHub {
         return work;
     }
 
+    private readonly openingBootstraps = new WeakMap<WebTransport, Promise<Buffer | undefined>>();
+
+    /** Overlap the existing Runner bootstrap GET with the browser loading the
+     * shell. No history, sessions or new connections are opened by this hint. */
+    prepareWorkspace(): void {
+        if (!this.options.prewarmRunner || this.closed) return;
+        for (const [id, { tunnel }] of this.runners) {
+            if (!tunnel.isOpen || (this.retryAfter.get(tunnel) ?? 0) > Date.now()) continue;
+            void this.prepareBootstrap(id, tunnel);
+        }
+    }
+
+    private prepareBootstrap(id: string, owner: WebTransport): Promise<Buffer | undefined> {
+        const pending = this.openingBootstraps.get(owner);
+        if (pending) return pending;
+        const work = this.warmArtifact(id, owner, BOOTSTRAP_PATH, false, 15_000)
+            .catch(() => undefined).finally(() => this.openingBootstraps.delete(owner));
+        this.openingBootstraps.set(owner, work);
+        return work;
+    }
+
+    private async warmArtifact(machineId: string, owner: WebTransport, path: string, immutable: boolean, ttlMs?: number): Promise<Buffer | undefined> {
+        const cacheKey = `${machineId}:${path}`;
+        const existing = this.pluginCache.get(cacheKey);
+        if (existing && (existing.expiresAt === undefined || existing.expiresAt > Date.now())) return existing.body;
+        const res = await this.fetchInternalRunnerGet(machineId, owner, path, PLUGIN_CACHE_MAX_ENTRY_BYTES);
+        if (this.closed || this.runners.get(machineId)?.tunnel !== owner) return undefined;
+        if (res.status !== 200 || !res.headers || res.headers.some(([n]) => n.toLowerCase() === 'content-encoding')) return undefined;
+        const filtered = filterHeaders(res.headers, 'response').filter(([n]) => !['content-length', ...(immutable ? ['cache-control'] : [])].includes(n.toLowerCase()));
+        if (immutable) filtered.push(['cache-control', 'private, max-age=31536000, immutable']);
+        const body = Buffer.from(res.body);
+        this.storeCacheEntry(cacheKey, filtered.flat(), body, ttlMs !== undefined ? Date.now() + ttlMs : undefined);
+        return body;
+    }
+
     private async warmRunner(machineId: string, owner: WebTransport): Promise<void> {
         try {
-            const warmOne = async (path: string, immutable: boolean, ttlMs?: number): Promise<Buffer | undefined> => {
-                const cacheKey = `${machineId}:${path}`;
-                const existing = this.pluginCache.get(cacheKey);
-                if (existing && (existing.expiresAt === undefined || existing.expiresAt > Date.now())) return existing.body;
-                const res = await this.fetchInternalRunnerGet(machineId, owner, path, PLUGIN_CACHE_MAX_ENTRY_BYTES);
-                if (res.status !== 200 || !res.headers || res.headers.some(([n]) => n.toLowerCase() === 'content-encoding')) return undefined;
-                const filtered = filterHeaders(res.headers, 'response').filter(([n]) => !['content-length', ...(immutable ? ['cache-control'] : [])].includes(n.toLowerCase()));
-                if (immutable) filtered.push(['cache-control', 'private, max-age=31536000, immutable']);
-                const body = Buffer.from(res.body);
-                this.storeCacheEntry(cacheKey, filtered.flat(), body, ttlMs !== undefined ? Date.now() + ttlMs : undefined);
-                return body;
-            };
             const [bootBytes] = await Promise.all([
-                warmOne('/hapi-dsh/bootstrap', false, 15_000).catch(() => undefined),
-                warmOne('/open-in-app/apps', false, 180_000).catch(() => undefined),
+                this.prepareBootstrap(machineId, owner),
+                this.warmArtifact(machineId, owner, '/open-in-app/apps', false, 180_000).catch(() => undefined),
                 this.warmRunnerCatalog(machineId, owner),
             ]);
             if (!bootBytes || this.runners.get(machineId)?.tunnel !== owner) return;
@@ -745,7 +768,7 @@ export class FederationHub {
                         continue;
                     }
                     const target = unique[idx++]!;
-                    await warmOne(target, true).catch(() => {});
+                    await this.warmArtifact(machineId, owner, target, true).catch(() => {});
                 }
             }));
         } catch { /* Best-effort background prewarm never disturbs the Runner. */ }
@@ -771,6 +794,14 @@ export class FederationHub {
         const cacheable = cacheImmutable || cacheTtlMs > 0;
         const cacheKey = cacheable ? `${id}:${path}` : undefined;
         if (cacheKey) {
+            const opening = path === BOOTSTRAP_PATH && this.openingBootstraps.get(state.tunnel);
+            if (opening) {
+                await opening;
+                if (response.destroyed || response.writableEnded) return;
+                if (this.closed || !state.tunnel.isOpen || this.runners.get(id)?.tunnel !== state.tunnel) {
+                    response.writeHead(503, { 'cache-control': 'no-store' }); response.end(); return;
+                }
+            }
             const hit = this.pluginCache.get(cacheKey);
             if (hit && (hit.expiresAt === undefined || hit.expiresAt > Date.now())) {
                 this.pluginCache.delete(cacheKey); this.pluginCache.set(cacheKey, hit);

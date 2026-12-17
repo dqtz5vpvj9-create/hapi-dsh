@@ -474,7 +474,7 @@ export class WorkspaceController {
             target: options.sourceMessageQuery ? { kind: 'message', messageId: options.sourceMessageQuery, origin: 'link' }
                 : options.sourceRequestQuery ? { kind: 'approval', requestId: options.sourceRequestQuery } : { kind: 'latest' },
             ...(options.sourceHubQuery === undefined ? {} : { hubId: options.sourceHubQuery }) } : null
-        this.sidebar = new CatalogSidebarState(options.storage, `${options.storageKey}:sidebar`)
+        this.sidebar = new CatalogSidebarState(options.storage, `${options.storageKey}:sidebar`, id => this.snapshot.catalog.byId[id])
         this.hosts.set('local', { id: 'local', label: 'DSH', sessions: options.sessions, navigation: options.navigation,
             ...(options.sourceWorkspaceAuthority ? { sourceWorkspaceAuthority: options.sourceWorkspaceAuthority } : {}),
             ...(options.sourceDirectories ? { sourceDirectories: options.sourceDirectories } : {}),
@@ -546,6 +546,7 @@ export class WorkspaceController {
     }
 
     /** Pending canonical navigation outranks passive restored resource views. */
+    get restoringLayout(): boolean { return this.remoteLoading }
     get pendingStartupSourceId(): string | undefined { return this.pendingSourceSession?.sessionId }
     get pendingDirectoryMachineId(): string | undefined { return this.directoryDemand?.signal.aborted ? undefined : this.directoryDemand?.machineId }
 

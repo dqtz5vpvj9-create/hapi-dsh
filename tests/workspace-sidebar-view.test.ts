@@ -1,17 +1,15 @@
 /** Original HAPI recency/scroll rules; DOM geometry below is an explicit unit fixture. */
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { SidebarRecency, localDayKey, matchesSidebarTime, selectSidebarDate, sidebarDayLabel, sidebarTimeRange } from '../src/workspace/sidebar-time.ts'
+import { newestFirst, sidebarTime, localDayKey, matchesSidebarTime, selectSidebarDate, sidebarDayLabel, sidebarTimeRange } from '../src/workspace/sidebar-time.ts'
 import { captureSidebarBookmark, resolveSidebarBookmark, SidebarBookmarks } from '../src/workspace/sidebar-bookmarks.ts'
 
-test('live output keeps its original date and order; new historical rows insert by their true date', () => {
-    const recency = new SidebarRecency(), first = [{ id: 'recent', updatedAt: 30 }, { id: 'older', updatedAt: 10 }]
-    assert.deepEqual(recency.reconcile(first), ['recent', 'older'])
-    const changed = [{ id: 'older', updatedAt: 50 }, { id: 'imported', updatedAt: 5 }, first[0]!]
-    assert.deepEqual(recency.reconcile(changed), ['recent', 'older', 'imported'])
-    assert.equal(recency.timeFor(changed[0]!), 10)
-    assert.deepEqual(recency.reconcile(changed, true), ['older', 'recent', 'imported'])
-    assert.equal(recency.timeFor(changed[0]!), 50)
+test('live recency and headings agree across sources with seconds and milliseconds', () => {
+    const first = [{ id: 'recent', updatedAt: 1700000030000 }, { id: 'older', updatedAt: 1700000010 }]
+    assert.deepEqual(newestFirst(first).map(row => row.id), ['recent', 'older'])
+    const changed = [{ id: 'older', updatedAt: 1700000050 }, { id: 'imported', updatedAt: 1700000005000 }, first[0]!]
+    assert.deepEqual(newestFirst(changed).map(row => row.id), ['older', 'recent', 'imported'])
+    assert.equal(sidebarTime(changed[0]!), 1700000050000)
 })
 
 test('day headings use local calendar dates; a range includes its whole final day and rejects invalid dates', () => {

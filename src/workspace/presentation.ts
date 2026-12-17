@@ -6,6 +6,7 @@
 import { isInternalIdentifier, readableHost } from '../client/locales.ts'
 import type { WorkspaceCatalogRow } from '../client/controller.ts'
 import { panes, type PaneNode, type WorkspaceState, type WorkspaceWindow } from '../client/model.ts'
+import { NATIVE_ASYNC_QUESTION } from '../shared/native-async-questions.ts'
 import type { SourceSession } from '../remote/protocol.ts'
 import { tryCanonicalizeWorkspaceSessionId } from '../shared/session-resource-id.ts'
 import { sourceIsOffline } from '../shared/source-connectivity.ts'
@@ -14,9 +15,13 @@ import type {} from '@deepseek-ai/dsh-agent'
 import { documentName } from './documents.ts'
 import { dshPaneTitle } from './dsh-view.ts'
 
-export type ActivityKind = 'error' | 'permission' | 'input' | 'running' | 'background' | 'completed' | 'idle' | 'offline'
+export type ActivityKind = 'error' | 'cancelled' | 'interrupted' | 'quota' | 'permission' | 'input' | 'running' | 'background' | 'completed' | 'idle' | 'offline'
 export type SessionActivity = { kind: ActivityKind; running: boolean; pending: boolean; compacting: boolean }
-export const activityPriority: Record<ActivityKind, number> = { error: 6, permission: 5, input: 4, running: 3, background: 2, completed: 1.5, idle: 1, offline: 0 }
+export const activityPriority: Record<ActivityKind, number> = { permission: 7, input: 6, quota: 5, error: 4, interrupted: 1.8, cancelled: 1.7, running: 3, background: 2, completed: 1.5, idle: 1, offline: 0 }
+
+export function needsAttention(kind: ActivityKind): boolean {
+    return kind === 'permission' || kind === 'input' || kind === 'quota' || kind === 'error' || kind === 'interrupted'
+}
 
 type SourceRow = Pick<WorkspaceCatalogRow, 'projectionValues' | 'sourceSessionId'>
 
@@ -33,18 +38,34 @@ export function sessionModel(row: SourceRow | undefined): string | null {
     return (selection?.next ?? selection?.lastUsed)?.model ?? null
 }
 
+// Async questions remain answerable in history, even across turns. Only
+// blocking requests belong to the activity indicator and attention destination.
+export function blockingRequests(source: SourceSession | undefined) {
+    return source?.pendingRequests.filter(request => request.method !== NATIVE_ASYNC_QUESTION) ?? []
+}
+export function isBlockingInput(method: string): boolean {
+    return method === 'item/tool/requestUserInput' || method === 'mcpServer/elicitation/request'
+}
+
 export function sessionActivity(row: SourceRow & Pick<WorkspaceCatalogRow, 'running' | 'hostOnline'> | undefined): SessionActivity {
     const source = sourceProjection(row)
-    const requests = source?.pendingRequests ?? []
+    const requests = blockingRequests(source)
     const pending = requests.length > 0
     if (!row || row.hostOnline === false || (source && sourceIsOffline(source))) {
         return { kind: 'offline', running: false, pending, compacting: false }
     }
-    const input = (method: string): boolean => method === 'item/tool/requestUserInput' || method === 'request_user_input_async' || method === 'mcpServer/elicitation/request'
-    const kind: ActivityKind = requests.some(request => !input(request.method)) ? 'permission'
-        : pending || source?.status === 'waiting' ? 'input'
-        : (source ? source.status === 'running' : row.running) ? 'running' : 'idle'
-    return { kind, running: kind === 'running', pending, compacting: false }
+    const bg = source?.backgroundActivity
+    const kind: ActivityKind = requests.some(request => !isBlockingInput(request.method)) ? 'permission'
+        : pending ? 'input'
+        : source?.agent?.inputIssue === 'quota_exhausted' ? 'quota'
+        : source?.status === 'waiting' ? 'input'
+        : (source ? source.status === 'running' : row.running) ? 'running'
+        : bg?.state === 'running' && bg.runningCount > 0 ? 'background'
+        : bg?.state === 'interrupted' && bg.interruptedCount > 0
+            ? bg.cause === 'provider_error' ? 'error'
+                : bg.cause === 'user_canceled' || bg.cause === 'task_canceled' ? 'cancelled' : 'interrupted'
+        : 'idle'
+    return { kind, running: kind === 'running' || kind === 'background', pending, compacting: false }
 }
 
 export function windowAlias(window: WorkspaceWindow, position: number): string {
@@ -151,14 +172,6 @@ export function sessionDestinations(layout: WorkspaceState): Map<string, PaneDes
         if (pane.resource.kind === 'chat') result.set(pane.resource.sessionId, { windowId: window.id, paneId: pane.id, window: index + 1, pane: paneIndex + 1, label: `W${index + 1} · P${paneIndex + 1}` })
     }))
     return result
-}
-
-/** Preserve live row positions; a deliberate Recent/Refresh action reseeds them. */
-export function stableSessionOrder(previous: readonly string[], rows: readonly Pick<WorkspaceCatalogRow, 'id' | 'updatedAt'>[], refresh = false): string[] {
-    const sorted = [...rows].sort((a, b) => b.updatedAt - a.updatedAt || a.id.localeCompare(b.id)).map(row => row.id as string)
-    if (refresh) return sorted
-    const available = new Set(sorted), known = new Set(previous)
-    return [...sorted.filter(id => !known.has(id)), ...previous.filter(id => available.has(id))]
 }
 
 /** Same path on two machines remains two distinct folders. */

@@ -96,6 +96,12 @@ test('boot carrier only defers the known official entry when its release script 
         '<script type="module">console.log("inline")</script>',
     ]) assert.equal(deferWorkspaceEntry(injected(candidate)), injected(candidate))
     const output = deferWorkspaceEntry(injected())
+    const doc = createWindow(output, 'https://fixture.invalid/app/').document
+    const hint = doc.querySelector('link[rel="modulepreload"]')!
+    assert.equal(hint.getAttribute('href'), './assets/index-fixture.js')
+    assert.equal(hint.getAttribute('nonce'), 'fixture-nonce')
+    assert.equal(hint.getAttribute('crossorigin'), 'anonymous')
+    assert.equal(deferWorkspaceEntry(output), output)
     assert.match(output, /type="application\/x-hapi-entry" crossorigin="anonymous" nonce="fixture-nonce" src="\.\/assets\/index-fixture\.js"/)
     assert.equal(workspaceBootInjections().filter(item => item.kind === 'script').length, 1)
 })

@@ -7,6 +7,15 @@ const HMR = '@deepseek-ai/dsh-client-hmr';
 // theme/locale, General's real Settings launcher and first-run Models remain in
 // the initial graph. Unknown plugins also remain initial; required closures win.
 const RESOURCE_VIEWS = new Set([
+    // RC2 contributes independent tools here. Keep these in the automatic
+    // resource pass, so they never depend on opening Settings first.
+    '@deepseek-ai/dsh-experimental-client-ui-forge',
+    '@deepseek-ai/dsh-timeline',
+    '@deepseek-ai/dsh-client-ui-plugin-market',
+    '@deepseek-ai/dsh-client-ui-connector-account',
+    '@deepseek-ai/dsh-client-ui-connectors',
+    '@deepseek-ai/dsh-client-ui-im-connector',
+    '@deepseek-ai/dsh-deepseek-chat-import',
     '@deepseek-ai/dsh-client-ui-file-actions',
     '@deepseek-ai/dsh-client-ui-open-in-app',
     '@deepseek-ai/dsh-client-ui-sidebar-terminal',
@@ -162,5 +171,10 @@ export function stageWorkspaceBoot(table: IndexInjection[], graph: WebBootGraph)
     }
     boot.value = first;
     table.push({ kind: 'global', name: '__HAPI_DSH_STAGED_BOOT__', value: true });
-    table.push(...first.batches.filter(batch => batch.phase === 'application').map(batch => ({ kind: 'script-preload' as const, src: batch.url })));
+    // Start the workspace and session provider transfers before the smaller
+    // plugins. Only reorder hints, never the official dependency/evaluation order.
+    const priority = (batch: WebBootGraph['batches'][number]) =>
+        batch.entries.some(id => id === 'hapi-dsh' || id === 'hapi-dsh-session-provider') ? 0 : 1;
+    const hints = first.batches.filter(batch => batch.phase === 'application').sort((a, b) => priority(a) - priority(b));
+    table.push(...hints.map(batch => ({ kind: 'script-preload' as const, src: batch.url })));
 }

@@ -1,3 +1,5 @@
+import { isSubagentRow } from '../workspace/sidebar-row.ts'
+import type { WorkspaceCatalogRow } from './controller.ts'
 import { canonicalSidebarSessionId, SidebarState, type SidebarReadActions, type SidebarSnapshot } from '../workspace/sidebar-state.ts'
 
 type ReadStatus = SidebarSnapshot['readStatus'][string]
@@ -10,6 +12,11 @@ export class CatalogSidebarState extends SidebarState {
     private readonly syncing = new Map<string, ReturnType<typeof setTimeout>>()
     private scheduled = false
 
+    constructor(storage: Pick<Storage, 'getItem' | 'setItem'> | undefined, key: string,
+        private readonly catalogRow: (id: string) => WorkspaceCatalogRow | undefined) {
+        super(storage, key)
+    }
+
     override markAllSeen(rows: readonly { id: string; updatedAt: number }[]): void {
         const markedAt = Date.now()
         const normalized = rows.map(row => ({ id: canonicalSidebarSessionId(row.id), updatedAt: row.updatedAt }))
@@ -17,10 +24,11 @@ export class CatalogSidebarState extends SidebarState {
         super.markAllSeen(normalized)
     }
 
-    override isUnread(id: string, updatedAt: number, now = Date.now()): boolean {
+    override unreadState(id: string, updatedAt: number, now = Date.now()): boolean | undefined {
         id = canonicalSidebarSessionId(id)
+        if (isSubagentRow(this.catalogRow(id))) return false
         if (this.acknowledged.get(id)?.updatedAt === updatedAt && this.getSnapshot().unread[id] === undefined) return false
-        return super.isUnread(id, updatedAt, now)
+        return super.unreadState(id, updatedAt, now)
     }
 
     override markUnread(id: string, updatedAt: number): void {

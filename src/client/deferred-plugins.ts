@@ -20,7 +20,9 @@ export function workspaceDeferredDemand(workspace: WorkspaceController, hostId =
     return Object.assign(() => {
         if (workspace.pendingStartupSourceId) return 'pending';
         const pane = workspace.store.focusedPane(), resource = pane.resource;
-        if (resource.kind === 'empty') return hostId === 'local' ? 'ready' : 'pending';
+        // The placeholder pane is empty until workspaceGet applies the saved layout.
+        // Starting the resource pass here would compete with the selected reader.
+        if (resource.kind === 'empty') return hostId === 'local' && !workspace.restoringLayout ? 'ready' : 'pending';
         let address: ReturnType<typeof parseCanonicalWorkspaceSession>;
         try { address = parseCanonicalWorkspaceSession(resource.sessionId); } catch { return 'ready'; }
         if (hostId !== 'local' && address.hostId !== hostId) return 'pending';

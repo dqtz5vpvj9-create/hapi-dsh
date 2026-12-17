@@ -2,6 +2,7 @@
  * Copyright HAPI contributors. AGPL-3.0-only; see NOTICE. */
 import type { WorkspaceCatalogRow } from '../client/controller.ts'
 import { sessionResourceId } from '../client/controller.ts'
+import { isSubagentRow } from './sidebar-row.ts'
 import { isSourceSessionId, parseSourceSessionId } from '../remote/protocol.ts'
 
 export type SidebarBranch = { row: WorkspaceCatalogRow; children: SidebarBranch[] }
@@ -64,4 +65,15 @@ export function sidebarTree(rows: readonly WorkspaceCatalogRow[]): SidebarBranch
         else roots.push(branch)
     }
     return roots
+}
+
+/** Only user-facing conversations contribute. Never roll worker output into a parent badge. */
+export function branchUnread(branch: SidebarBranch, sidebar: { isUnread(id: string, updatedAt: number): boolean }): boolean {
+    const stack = [branch]
+    while (stack.length) {
+        const { row, children } = stack.pop()!
+        if (!isSubagentRow(row) && sidebar.isUnread(row.id, row.updatedAt)) return true
+        for (const child of children) stack.push(child)
+    }
+    return false
 }

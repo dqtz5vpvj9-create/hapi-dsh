@@ -7,13 +7,14 @@ import { context, slots } from './fixtures.tsx'
 describe('antigravity-usage-meter', () => {
   it('sends a distinct operation ID per selection and preserves the thread override when changing the default', async () => {
     const first = 'one@example.test', second = 'two@example.test'
-    const accounts = { supported: true, accounts: [first, second], defaultEmail: first, sessionEmail: null as string | null }
-    type Request = { sourceId: string; method: string; operationId?: string; params: { threadId?: string | null; email?: string } }
+    const accounts = { supported: true, accounts: [first, second], defaultEmail: first, fallbackEmail: null as string | null, sessionEmail: null as string | null }
+    type Request = { sourceId: string; method: string; operationId?: string; params: { threadId?: string | null; email?: string; fallbackEmail?: string } }
     const nativeCall = vi.fn(async (request: Request) => {
       const { method, params } = request
       if (method === 'account/select') {
         if (!request.operationId) return { ok: false, error: { message: 'Missing operation identity' } }
-        if (params.threadId) accounts.sessionEmail = params.email ?? null
+        if ('fallbackEmail' in params) accounts.fallbackEmail = params.fallbackEmail ?? null
+        else if (params.threadId) accounts.sessionEmail = params.email ?? null
         else accounts.defaultEmail = params.email!
       }
       const result = method === 'account/usage/read'
@@ -36,6 +37,11 @@ describe('antigravity-usage-meter', () => {
     onTestFinished(() => view.unmount())
     fireEvent.click(screen.getByRole('button', { name: 'View Antigravity quota' }))
     const picker = await screen.findByLabelText('This conversation')
+    const fallback = screen.getByLabelText('Switch and resume when quota runs out') as HTMLSelectElement
+    fireEvent.change(fallback, { target: { value: second } })
+    await waitFor(() => expect(fallback.value).toBe(second))
+    expect(accounts.sessionEmail).toBeNull()
+    expect(accounts.defaultEmail).toBe(first)
     fireEvent.change(picker, { target: { value: second } })
     await waitFor(() => expect((picker as HTMLSelectElement).value).toBe(second))
     const defaultPicker = screen.getByLabelText('Default')
@@ -44,8 +50,8 @@ describe('antigravity-usage-meter', () => {
     await waitFor(() => expect((defaultPicker as HTMLSelectElement).value).toBe(second))
     expect((picker as HTMLSelectElement).value).toBe(second)
     const writes = nativeCall.mock.calls.map(([request]) => request).filter(request => request.method === 'account/select')
-    expect(writes.map(request => request.params)).toEqual([{ threadId: 'thread', email: second }, { threadId: null, email: second }])
-    expect(new Set(writes.map(request => request.operationId)).size).toBe(2)
+    expect(writes.map(request => request.params)).toEqual([{ threadId: 'thread', fallbackEmail: second }, { threadId: 'thread', email: second }, { threadId: null, email: second }])
+    expect(new Set(writes.map(request => request.operationId)).size).toBe(3)
   })
   it('normalizes grouped 5h and weekly quota buckets', () => {
     const parsed = parseAgyAccountUsageResult({

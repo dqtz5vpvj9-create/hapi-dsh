@@ -6,13 +6,6 @@ const oauthPath = '/api/v1/auth/oauth/providers';
 const probes = new Map<string, unknown>([
     ['/ds-harness-remote/status', { ok: true, mode: 'hhpi' }],
     [oauthPath, { providers: [], items: [], capabilities: { devicePairing: false } }],
-    ['/dsh-go/v1/capabilities', { protocolMajor: 1, routes: [], hhpi: true, v: 1, bridge: 'hhpi', capabilities: [] }],
-    ['/dsh-go/v1/contributions', { contributions: [], v: 1, plugins: [] }],
-    ['/dsh-go/v1/inventory', { routeGuard: false, entries: [] }],
-    ['/dsh-go/v1/plugin-config', { entries: [] }],
-    ['/dsh-go/v1/sessions/deletion', { version: 1, supported: false }],
-    // Dart maps only a codeless 404 to a missing companion.
-    ['/dsh-go/v1/companion', null],
 ]);
 const iconPrefix = '/open-in-app/icon';
 const badges = new Map<string, [string, string]>([

@@ -10,6 +10,7 @@ export interface SourceNotificationsUiOptions {
     onReady?(scope: AppAccountScope, deviceId: string): void;
     /** null means the sidebar snapshot is loading or failed: retain the last OS badge. */
     getUnreadCount(): number | null;
+    conversationTitle?(source: AppNotificationTarget['source']): string | undefined;
     subscribeUnread(listener: () => void): () => void;
     /** Capture the user's current navigation before resolving the stored target. */
     captureNavigation?(): () => boolean;
@@ -73,6 +74,7 @@ export class SourceNotificationsRuntime {
     private lastBadge: number | undefined;
     private badgeTask: Promise<void> | undefined;
     private readonly notices = new Map<string, AppNotification>();
+    private readonly expiry = new Map<string, ReturnType<typeof setTimeout>>();
     private confirmedInMemory: { scope: string; publicKey: string; endpoint: string } | undefined;
     private admissionUnknown = false;
     private navigation: AbortController | undefined;
@@ -154,7 +156,7 @@ export class SourceNotificationsRuntime {
         if (changed && this.settings) {
             const socket = this.socket; this.socket = undefined;
             clearInterval(this.heartbeat); clearTimeout(this.reconnect); this.heartbeat = undefined; this.reconnect = undefined;
-            socket?.close(); this.navigation?.abort(); this.notices.clear(); this.confirmedInMemory = undefined;
+            socket?.close(); this.navigation?.abort(); this.clearNotices(); this.confirmedInMemory = undefined;
             this.patch({ connected: false, notices: [], navigationFailure: null, openingId: null, push: 'off' });
         }
         this.settings = settings;
@@ -250,9 +252,7 @@ export class SourceNotificationsRuntime {
                     if (appScopeKey(value.scope) !== appScopeKey(this.settings!.scope) || value.deviceId !== this.deviceId) throw new Error('Notification account changed');
                 } else if (value.type === 'status') this.patch({ connected: value.connected, presenceError: value.error ?? (value.syncState === 'recovering' ? 'Source notifications are recovering after a connection gap.' : value.syncState === 'denied' ? 'Source notification access was revoked.' : null) });
                 else if (appScopeKey(value.notification.scope) === appScopeKey(this.settings!.scope)) {
-                    this.notices.set(value.notification.id, value.notification);
-                    while (this.notices.size > 20) this.notices.delete(this.notices.keys().next().value!);
-                    this.patch({ notices: [...this.notices.values()] });
+                    this.receiveNotice(value.notification);
                 }
             } catch { socket.close(4008, 'Invalid application notification frame'); this.patch({ presenceError: 'The notification stream returned another account or an incompatible message' }); }
 
@@ -396,7 +396,39 @@ export class SourceNotificationsRuntime {
         finally { this.patch({ installing: false }); }
     }
     dismissInstall(): void { this.patch({ installDismissed: true }); try { localStorage.setItem(INSTALL_DISMISSED, 'true'); } catch (error) { this.patch({ error: message(error) }); } }
-    dismiss(id: string): void { this.notices.delete(id); this.patch({ notices: [...this.notices.values()] }); }
+    private receiveNotice(notice: AppNotification): void {
+        if (this.notices.has(notice.id)) return;
+        if (notice.kind === 'completed') {
+            const source = notice.target.source;
+            for (const previous of this.notices.values()) {
+                const other = previous.target.source;
+                if (previous.kind === 'completed' && source.hostId === other.hostId && source.sessionId === other.sessionId) {
+                    if (previous.createdAt > notice.createdAt) return;
+                    this.removeNotice(previous.id);
+                }
+            }
+            // Expire at the owner, including notifications outside the visible slice.
+            this.expiry.set(notice.id, setTimeout(() => this.dismiss(notice.id), 6_000));
+        }
+        this.notices.set(notice.id, notice);
+        while (this.notices.size > 20) this.removeNotice(this.notices.keys().next().value!);
+        this.patch({ notices: [...this.notices.values()] });
+    }
+    private removeNotice(id: string): void {
+        clearTimeout(this.expiry.get(id));
+        this.expiry.delete(id);
+        this.notices.delete(id);
+    }
+    private clearNotices(): void {
+        for (const timer of this.expiry.values()) clearTimeout(timer);
+        this.expiry.clear();
+        this.notices.clear();
+    }
+    dismiss(id: string): void {
+        if (!this.notices.has(id)) return;
+        this.removeNotice(id);
+        this.patch({ notices: [...this.notices.values()] });
+    }
     dismissNavigationError(): void { this.patch({ navigationFailure: null }); }
     async retryNavigation(): Promise<void> {
         const failure = this.state.navigationFailure;
@@ -441,7 +473,7 @@ export class SourceNotificationsRuntime {
     close(): void {
         if (this.lifetime.signal.aborted) return;
         if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: 'presence', visibility: 'hidden' }));
-        this.lifetime.abort(); clearInterval(this.heartbeat); clearTimeout(this.reconnect); this.socket?.close(1000, 'Workspace notification owner closed');
+        this.lifetime.abort(); this.clearNotices(); clearInterval(this.heartbeat); clearTimeout(this.reconnect); this.socket?.close(1000, 'Workspace notification owner closed');
         this.socket = undefined; for (const dispose of this.disposers.splice(0).reverse()) dispose(); this.listeners.clear();
     }
 }

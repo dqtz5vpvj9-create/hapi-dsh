@@ -2,7 +2,7 @@
   "version": 2,
   "domain": "web",
   "generatedAt": "2026-12-03T12:45:00.000Z",
-  "count": 526,
+  "count": 527,
   "specs": {
     "web:src/client/native-continuity.tsx::NativeContinuityStatusStrip::Button::onClick@0": {
       "guard": "Pending plan",
@@ -3553,9 +3553,9 @@
         "nonApplicabilityProof": "Dismiss navigation error button in Overlay synchronously calls runtime.dismissNavigationError() to null out in-memory navigationFailure state; it is never disabled and performs zero RPC or storage I/O."
       }
     },
-    "web:src/client/source-notifications/index.tsx::Overlay::Button::onClick@2": {
+    "web:src/client/source-notifications/index.tsx::Notice::button::onClick@0": {
       "guard": "Notification toast article is rendered in Overlay and !(state.openingId === notice.id).",
-      "trigger": "Click <Button> (label=\"Open conversation\") via onClick inside Overlay (src/client/source-notifications/index.tsx:85).",
+      "trigger": "Click the notification title button inside Notice to open the conversation.",
       "postcondition": "Invokes runtime.open(notice) to resolve and navigate to the exact target conversation, dismissing the toast on success.",
       "negativeInvariant": "When (state.openingId === notice.id) is truthy, <Button> is disabled; if resolve or openSource fails, navigationFailure is surfaced and the toast is not silently lost.",
       "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
@@ -3568,13 +3568,13 @@
           "transientFault": "appNotificationResolve or openSource fails transiently, surfacing navigationFailure while retaining the toast and resetting state.openingId=null.",
           "recovered": "Clicking Open conversation on the preserved toast once RPC recovers navigates to the session and dismisses the toast cleanly."
         },
-        "recoverabilityInvariant": "Failed Open conversation attempts keep the toast in the overlay stack and reset openingId=null so direct retry succeeds.",
+        "recoverabilityInvariant": "Failed navigation resets openingId and leaves a Retry action available even when the completion notice expires.",
         "reproTestFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx"
       }
     },
-    "web:src/client/source-notifications/index.tsx::Overlay::Button::onClick@3": {
+    "web:src/client/source-notifications/index.tsx::Notice::Button::onClick@0": {
       "guard": "Notification toast article is rendered in Overlay.",
-      "trigger": "Click <Button> (aria-label=\"Dismiss notification\") via onClick inside Overlay (src/client/source-notifications/index.tsx:86).",
+      "trigger": "Click the Dismiss notification button inside Notice.",
       "postcondition": "Invokes runtime.dismiss(notice.id), removing only that notification from the visible overlay stack.",
       "negativeInvariant": "Dismissing a notification never triggers navigation, resolve RPCs, or dismissal of sibling notices.",
       "testFile": "tests/experience/utg-web-shard-3-session-notify-term.test.tsx",
@@ -8492,9 +8492,9 @@
     },
     "web:src/client/antigravity-usage-meter.tsx::AntigravityUsageMeter::select::onChange@1": {
       "guard": "Antigravity quota popover is open, the host reports saved accounts, and no switch is in flight.",
-      "trigger": "User picks an account for the host default in the quota popover select.",
-      "postcondition": "Calls account/select for the host default account (threadId null), updates the shown choice, and reloads quota with force:true.",
-      "negativeInvariant": "Disabled while offline or while a switch is running; non-Antigravity sessions never render the selector.",
+      "trigger": "Choose a backup or disable automatic continuation for this conversation.",
+      "postcondition": "Save fallbackEmail with the native thread ID and show the confirmed policy.",
+      "negativeInvariant": "Do not change the default, submit a message or choose the current account.",
       "adversarialScenarios": [
         "A rejected switch keeps the previous choice and shows the error."
       ],
@@ -8504,9 +8504,9 @@
         "applicable": true,
         "dependencyPredicate": "account/select RPC succeeds and accountBusy resets in finally.",
         "roundTripSequence": {
-          "healthy": "Choosing an account calls account/select and refreshes the quota for that account.",
+          "healthy": "Select the backup and display the confirmed policy.",
           "transientFault": "account/select fails; the error is shown and the select re-enables.",
-          "recovered": "Choosing again succeeds and the popover shows the new account and quota."
+          "recovered": "Select again and display the confirmed policy."
         },
         "recoverabilityInvariant": "accountBusy always resets in finally, so a failed switch never locks the selector.",
         "reproTestFile": "tests/experience/antigravity-usage-meter.test.tsx"
@@ -8821,6 +8821,28 @@
           "recovered": "Retry and choose thesis"
         },
         "reproTestFile": "tests/experience/utg-web-shard-2-files-search.test.tsx"
+      }
+    },
+    "web:src/client/antigravity-usage-meter.tsx::AntigravityUsageMeter::select::onChange@2": {
+      "guard": "Antigravity quota popover is open, the host reports saved accounts, and no switch is in flight.",
+      "trigger": "User picks an account for the host default in the quota popover select.",
+      "postcondition": "Calls account/select for the host default account (threadId null), updates the shown choice, and reloads quota with force:true.",
+      "negativeInvariant": "Disabled while offline or while a switch is running; non-Antigravity sessions never render the selector.",
+      "adversarialScenarios": [
+        "A rejected switch keeps the previous choice and shows the error."
+      ],
+      "testFile": "tests/experience/antigravity-usage-meter.test.tsx",
+      "verificationMode": "executable_dom",
+      "recoverability": {
+        "applicable": true,
+        "dependencyPredicate": "account/select RPC succeeds and accountBusy resets in finally.",
+        "roundTripSequence": {
+          "healthy": "Choosing an account calls account/select and refreshes the quota for that account.",
+          "transientFault": "account/select fails; the error is shown and the select re-enables.",
+          "recovered": "Choosing again succeeds and the popover shows the new account and quota."
+        },
+        "recoverabilityInvariant": "accountBusy always resets in finally, so a failed switch never locks the selector.",
+        "reproTestFile": "tests/experience/antigravity-usage-meter.test.tsx"
       }
     }
   }

@@ -3,7 +3,7 @@
  * Copyright HAPI contributors. SPDX-License-Identifier: AGPL-3.0-only
  */
 import type { WorkspaceCatalogRow } from '../client/controller.ts'
-import { sourceProjection, sessionActivity } from './presentation.ts'
+import { needsAttention, sourceProjection, sessionActivity } from './presentation.ts'
 import { sourceIsOffline } from '../shared/source-connectivity.ts'
 import type { SidebarBranch } from './sidebar-tree.ts'
 
@@ -60,7 +60,7 @@ export function sidebarActivityBuckets(roots: readonly SidebarBranch[], enabled:
     for (const branch of roots) {
         if (pinned.has(branch.row.id) || !sidebarSessionActive(branch.row)) continue
         const activity = sessionActivity(branch.row)
-        buckets[activity.running ? 'working' : activity.pending ? 'pending' : sourceProjection(branch.row)?.status === 'idle' ? 'idle' : 'active'].push(branch)
+        buckets[activity.running ? 'working' : needsAttention(activity.kind) ? 'pending' : sourceProjection(branch.row)?.status === 'idle' ? 'idle' : 'active'].push(branch)
     }
     return buckets
 }

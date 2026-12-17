@@ -6,6 +6,7 @@ import type { SessionId } from '@deepseek-ai/dsh-session/types'
 import { WorkspaceController, sessionResourceId, type WorkspaceOptions } from '../../src/client/controller.ts'
 import { SessionSidebar } from '../../src/client/ui.tsx'
 import { RemoteSessions } from '../../src/client/remote-sessions.ts'
+import { createWorkspaceNotifications } from '../../src/workspace/notifications.ts'
 import { zh } from '../../src/client/locales.ts'
 import type { SessionSidebarProps } from '../../src/client/slots.ts'
 import { sourceSessionId, type SourceSession } from '../../src/remote/protocol.ts'
@@ -33,7 +34,54 @@ function sidebar(sessions: WorkspaceOptions['sessions'], pinnedSessionIds: strin
 const localId = (name: string) => sessionResourceId('local', name)
 const row = (name: string) => within(document.querySelector<HTMLElement>(`[data-session-row="${localId(name)}"]`)!)
 
-test('directory mode follows live folder and child times, preserves manual order and reseeds Recent', () => {
+test('刚刚 keeps live rows still until a new arrival or unread transition, then expires by source time', () => {
+    vi.useFakeTimers({ now: new Date(2026, 9, 20, 12, 0, 10) })
+    onTestFinished(() => { vi.useRealTimers() })
+    const now = Date.now()
+    const catalog = (a: number, b: number, c: number) => list([
+        ['MPT', '/a', now - a], ['PWSH', '/b', now - b], ['C', '/c', now - c], ['Pin', '/p', now - 120_000],
+    ])
+    let state = catalog(40_000, 30_000, 90_000)
+    const listeners = new Set<() => void>()
+    const sessions = { list: { getSnapshot: () => state, subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) } } }
+    const controller = sidebar(sessions as unknown as WorkspaceOptions['sessions'], [localId('Pin')])
+    controller.sidebar.installReadActions({ canMarkSeen: () => true, markSeen() {} })
+    const update = (next: SessionListState) => act(() => {
+        state = next
+        for (const fn of listeners) fn()
+    })
+    const order = (...ids: string[]) => expect([...document.querySelectorAll('[data-session-row]')]
+        .map(el => el.getAttribute('data-session-row'))).toEqual(['Pin', ...ids].map(localId))
+    expect(row('MPT').queryByText('💬')).toBeNull()
+    expect(row('PWSH').getByText('🖥️')).toBeTruthy()
+    order('PWSH', 'MPT', 'C')
+    update(catalog(20_000, 30_000, 90_000))
+    order('PWSH', 'MPT', 'C')
+    update(catalog(20_000, 30_000, 25_000))
+    order('C', 'PWSH', 'MPT')
+    const unread = (age: number, unread: boolean) => act(() =>
+        controller.sidebar.setSourceUnread([{ id: localId('PWSH'), updatedAt: now - age, unread }]))
+    unread(30_000, true)
+    order('PWSH', 'C', 'MPT')
+    act(() => controller.sidebar.markUnread(localId('MPT'), now - 20_000))
+    order('MPT', 'PWSH', 'C')
+    // The catalog refresh and confirmation of the same unread arrive separately.
+    update(catalog(20_000, 29_000, 5_000))
+    order('MPT', 'PWSH', 'C')
+    unread(29_000, true)
+    order('MPT', 'PWSH', 'C')
+    unread(29_000, false)
+    order('MPT', 'PWSH', 'C')
+    unread(29_000, true)
+    order('PWSH', 'MPT', 'C')
+    act(() => vi.advanceTimersByTime(31_000))
+    order('MPT', 'C', 'PWSH')
+    expect(row('PWSH').queryByText('刚刚')).toBeNull()
+    update(catalog(20_000, -30_000, 5_000))
+    order('PWSH', 'MPT', 'C')
+})
+
+test('directory mode follows live folder and child times, preserves manual order and updates Recent immediately', () => {
     let state = list([['A', '/first', 5], ['B', '/second', 2], ['C', '/second', 1], ['D', '/manual', 0]])
     const listeners = new Set<() => void>()
     const sessions = { list: { getSnapshot: () => state, subscribe: (fn: () => void) => { listeners.add(fn); return () => listeners.delete(fn) } } }
@@ -45,6 +93,7 @@ test('directory mode follows live folder and child times, preserves manual order
         state = list([['A', '/first', 5], ['B', '/second', 2], ['C', '/second', 10], ['D', '/manual', 0]])
         for (const fn of listeners) fn()
     })
+    expect(document.querySelector('[data-session-row]')).toHaveAttribute('data-session-row', localId('C'))
     fireEvent.click(toggle.getByRole('button', { name: '目录' }))
     expect(toggle.getByRole('button', { name: '目录' })).toHaveAttribute('aria-pressed', 'true')
     expect([...document.querySelectorAll('.hapi-folder-name')].map(el => el.textContent)).toEqual(['manual', 'second', 'first'])
@@ -132,7 +181,11 @@ test('a remote Antigravity parent expands its original children with role and cu
     three.title = 'Auditor'
     await remote.refresh()
     expect(remote.list.getSnapshot().byId[parent.id as SessionId]?.projectionValues?.subagentCatalog?.[2]?.label).toBe('Auditor')
-    sidebar(remote)
+    const controller = sidebar(remote)
+    act(() => controller.sidebar.setSourceUnread([one, two, three].map(child => ({
+        id: child.id, updatedAt: child.updatedAt, unread: true,
+    }))))
+    expect(screen.getByRole('button', { name: '0 未读' })).toBeVisible()
     const toggle = screen.getByRole('button', { name: /调度/, expanded: false })
     expect(toggle).toHaveTextContent('3')
     expect(screen.queryByText('文档审阅')).toBeNull()
@@ -157,4 +210,41 @@ test('switching grouping preserves the selected engine and unread sessions', () 
         expect(screen.getByRole('button', { name: 'Antigravity' })).toHaveAttribute('aria-pressed', 'true')
         expect([...document.querySelectorAll('[data-session-row]')].map(el => el.getAttribute('data-session-row'))).toEqual([first])
     }
+})
+
+test('a user-created side conversation remains distinct from subagent work', () => {
+    const state = list([['Parent', '/project', 1], ['Child', '/project', 2], ['Other', '/project', 3]])
+    Object.assign(state.byId['Child' as SessionId]!, { parentId: 'Parent', origin: 'side' })
+    const controller = sidebar({ list: { subscribe: () => () => {}, getSnapshot: () => state } } as unknown as WorkspaceOptions['sessions'])
+    act(() => { controller.sidebar.markUnread(localId('Child'), 2); controller.sidebar.markUnread(localId('Parent'), 1) })
+    fireEvent.click(screen.getByRole('button', { name: '1 未读' }))
+    expect([...document.querySelectorAll('[data-session-row]')].map(el => el.getAttribute('data-session-row'))).toEqual([localId('Parent'), localId('Child')])
+})
+
+
+test('subagent replies cannot light up the parent, a pinned row, the unread filter or the app badge', () => {
+    const state = list(['Parent', 'Child', 'Pinned', 'Orphan', 'Legacy'].map(name => [name, '/project', 5]))
+    Object.assign(state.byId['Child' as SessionId]!, { parentId: 'Parent', origin: 'subagent' })
+    Object.assign(state.byId['Pinned' as SessionId]!, { parentId: 'Parent', origin: 'subagent' })
+    Object.assign(state.byId['Orphan' as SessionId]!, { origin: 'subagent' })
+    Object.assign(state.byId['Legacy' as SessionId]!, { parentId: 'Missing' })
+    const controller = sidebar({ list: { subscribe: () => () => {}, getSnapshot: () => state } } as unknown as WorkspaceOptions['sessions'], [localId('Pinned')])
+    const bridge = createWorkspaceNotifications(controller)
+    onTestFinished(() => bridge.dispose())
+    bridge.readStatus('ready')
+    const update = (parent: boolean) => act(() => controller.sidebar.setSourceUnread(state.ids.map(name => ({
+        id: localId(name), updatedAt: 5, unread: name !== 'Parent' || parent,
+    }))))
+    update(false)
+    expect(screen.getByRole('button', { name: '0 未读' })).toBeVisible()
+    expect(bridge.getUnreadCount()).toBe(0)
+    expect(document.querySelector('[data-unread]')).toBeNull()
+    expect(controller.sidebar.unreadState(localId('Pinned'), 5)).toBe(false)
+    expect(screen.queryByRole('button', { name: '全部已读' })).toBeNull()
+    update(true)
+    expect(bridge.getUnreadCount()).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: '1 未读' }))
+    expect([...document.querySelectorAll('[data-session-row]')].map(el => el.getAttribute('data-session-row'))).toEqual([localId('Parent')])
+    update(false)
+    expect(bridge.getUnreadCount()).toBe(0)
 })

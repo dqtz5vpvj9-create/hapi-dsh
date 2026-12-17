@@ -1,5 +1,6 @@
 /** Current source row facts; no independent session polling. */
 import { useSyncExternalStore } from 'react'
+import { blockingRequests, type ActivityKind } from '../workspace/presentation.ts'
 import type { SourceSession } from '../remote/protocol.ts'
 import type { WorkspaceTranslate } from './locales.ts'
 import { sessionRelativeTime, sourceTimeMilliseconds } from '../workspace/sidebar-row.ts'
@@ -24,18 +25,18 @@ const serverSnapshot = (): number => 0
 
 export function SessionTime({ at, t }: { at: number; t: WorkspaceTranslate }) {
     const current = useSyncExternalStore(subscribe, snapshot, serverSnapshot)
-    const milliseconds = sourceTimeMilliseconds(at), label = sessionRelativeTime(at, t, current)
+    const milliseconds = sourceTimeMilliseconds(at), label = sessionRelativeTime(at, t, current ? Date.now() : current)
     if (milliseconds === null || label === null) return null
     return <time className="hapi-session-time" dateTime={new Date(milliseconds).toISOString()} title={new Date(milliseconds).toLocaleString()}>{label}</time>
 }
 
-export function SessionRowState({ source, t }: { source: SourceSession | undefined; t: WorkspaceTranslate }) {
-    const pending = source?.pendingRequests.length ?? 0
+export function SessionRowState({ source, primary, t }: { primary?: ActivityKind; source: SourceSession | undefined; t: WorkspaceTranslate }) {
+    const pending = blockingRequests(source).length
     const bg = source?.backgroundActivity
     const interruptedCount = bg?.interruptedCount ?? 0
-    const pendingBadge = pending > 0
+    const pendingBadge = pending > 0 && !(pending === 1 && (primary === 'permission' || primary === 'input'))
         ? <span className="hapi-session-request-count" title={t('pendingRequestCount', { n: pending })}
-            aria-label={t('pendingRequestCount', { n: pending })}>! {pending}</span>
+            aria-label={t('pendingRequestCount', { n: pending })}>×{pending}</span>
         : null
     const interruptedLabel = bg?.cause === 'user_canceled'
         ? `后台任务已取消 (${interruptedCount})`
@@ -44,8 +45,9 @@ export function SessionRowState({ source, t }: { source: SourceSession | undefin
             : bg?.cause === 'task_canceled'
                 ? `后台任务已中止 (${interruptedCount})`
                 : `后台任务中断 (${interruptedCount})`
-    const interruptedBadge = interruptedCount > 0
-        ? <span className="hapi-session-request-count hapi-session-bg-interrupted" data-bg-state="interrupted" title={interruptedLabel} aria-label={interruptedLabel}>! {interruptedCount}</span>
+    const showingInterruption = primary === 'error' || primary === 'interrupted' || primary === 'cancelled'
+    const interruptedBadge = interruptedCount > 0 && !(interruptedCount === 1 && showingInterruption)
+        ? <span className="hapi-session-request-count hapi-session-bg-interrupted" data-bg-state="interrupted" title={interruptedLabel} aria-label={interruptedLabel}>{showingInterruption ? '×' : '⚠ '}{interruptedCount}</span>
         : null
     if (pendingBadge && interruptedBadge) return <>{pendingBadge}{interruptedBadge}</>
     return pendingBadge ?? interruptedBadge

@@ -98,6 +98,33 @@ function validSessionCandidate(value: unknown): value is string {
         && value !== '__proto__' && value !== 'constructor' && value !== 'prototype'
 }
 
+// A named window or a split is an explicit workspace arrangement. Only plain
+// single-chat tabs are interchangeable, and only for the exact same route.
+function singleChatKey(window: WorkspaceWindow): string | undefined {
+    if (window.autoName !== true || window.root.type !== 'pane') return
+    const r = window.root.resource
+    if (r.kind === 'chat') return JSON.stringify([r.sessionId, r.sourceHubId, r.sourceSessionId])
+}
+
+function uniqueChatTabs(windows: WorkspaceWindow[], active: string): WorkspaceWindow[] {
+    const byChat = new Map<string, number>()
+    const result: WorkspaceWindow[] = []
+    for (const window of windows) {
+        const key = singleChatKey(window)
+        const index = key === undefined ? undefined : byChat.get(key)
+        if (index === undefined) {
+            if (key !== undefined) byChat.set(key, result.length)
+            result.push(window)
+            continue
+        }
+        const previous = result[index]!
+        // Retain the active pane and its editor. A kept tab wins over a preview.
+        const winner = window.id === active || (previous.id !== active && previous.preview && !window.preview) ? window : previous
+        result[index] = previous.preview && window.preview ? winner : clearPreview(winner)
+    }
+    return result
+}
+
 /** Validate browser or remote persistence before accepting any restored identities. */
 export function parseWorkspaceState(value: unknown): WorkspaceState {
     if (!record(value) || value.schemaVersion !== 1 || !Number.isSafeInteger(value.revision)
@@ -140,7 +167,7 @@ export function parseWorkspaceState(value: unknown): WorkspaceState {
         }
     }
     let previewWindowId: string | undefined
-    const windows = value.windows.map((item): WorkspaceWindow => {
+    const parsed = value.windows.map((item): WorkspaceWindow => {
         if (!record(item) || typeof item.name !== 'string' || !item.name.trim() || item.name.length > 200) {
             throw new Error('Invalid workspace window')
         }
@@ -158,6 +185,7 @@ export function parseWorkspaceState(value: unknown): WorkspaceState {
             root: parsedRoot,
         }
     })
+    const windows = uniqueChatTabs(parsed, value.activeWindowId)
     if (previewWindowId !== undefined) {
         for (let i = 0; i < windows.length; i++) {
             const win = windows[i]!
@@ -379,6 +407,13 @@ export class WorkspaceStore {
         const { window, index } = this.closed
         this.closed = undefined
         if (this.state.windows.some(existing => existing.id === window.id)) return
+        const chat = singleChatKey(window)
+        const live = chat && this.state.windows.find(w => singleChatKey(w) === chat)
+        if (live) {
+            this.keepWindow(live.id)
+            this.selectWindow(live.id)
+            return
+        }
         const openResources = new Set(this.state.windows.flatMap(window => panes(window.root)).map(pane => resourceKey(pane.resource)).filter(key => key !== null))
         let root = window.root
         for (const pane of panes(root)) {

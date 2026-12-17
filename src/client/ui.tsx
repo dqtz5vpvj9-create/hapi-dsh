@@ -12,7 +12,7 @@ import { paneRectangles, panes, splitBoundaries, type PaneNode, type SplitBounda
 import { PrefixKeys, runWorkspaceCommand, WORKSPACE_PREFIX_TIMEOUT_MS } from './shortcuts.ts'
 import type { SessionSidebarProps, WorkspaceRootProps } from './slots.ts'
 import { SourceCreateDialog } from './source-create-dialog.tsx'
-import { sourceProjection, paneTitle, sessionActivity, sessionDestinations, sessionFolder, windowActivity, windowAlias, windowTitle, type ActivityKind } from '../workspace/presentation.ts'
+import { needsAttention as activityNeedsAttention, sourceProjection, paneTitle, sessionActivity, sessionDestinations, sessionFolder, windowActivity, windowAlias, windowTitle } from '../workspace/presentation.ts'
 import { useNarrowViewport, useWorkspaceViewport } from '../workspace/viewport.ts'
 import { workspaceFocusesSinglePane } from '../shared/workspace-presentation.ts'
 import { useDebouncedSidebarQuery } from './sidebar-search-query.ts'
@@ -22,7 +22,8 @@ import { sourceResumeIdentity } from './source-resume-command.ts'
 import type { WorkspaceCatalogRow } from './controller.ts'
 import { PaneOpenError } from './pane-open-error.tsx'
 import type { SidebarFilter } from '../workspace/sidebar-state.ts'
-import { projectSidebarRows, sidebarTree, type SidebarBranch, type SidebarTreeRow } from '../workspace/sidebar-tree.ts'
+import { isSubagentRow } from '../workspace/sidebar-row.ts'
+import { branchUnread, projectSidebarRows, sidebarTree, type SidebarBranch, type SidebarTreeRow } from '../workspace/sidebar-tree.ts'
 import { SidebarActionSurface } from './sidebar-action-surface.tsx'
 import { sidebarActionFacts, sidebarMenuPosition, SidebarPress } from '../workspace/sidebar-actions.ts'
 import { WorkspaceSourceExportPanel } from './source-export.tsx'
@@ -40,21 +41,15 @@ import { SidebarSearchControls } from './sidebar-search-controls.tsx'
 import { ReadStateIndicator, SessionRowState, SessionTime } from './sidebar-row-state.tsx'
 import { buildSidebarSearchIndex, compareSidebarSearch } from '../workspace/sidebar-search.ts'
 import { SidebarBookmarks } from '../workspace/sidebar-bookmarks.ts'
-import { localDayKey, matchesSidebarTime, SidebarRecency, sidebarDayLabel, sidebarTimeRange } from '../workspace/sidebar-time.ts'
+import { justNowOrder, type JustNowOrder, localDayKey, matchesSidebarTime, newestFirst, sidebarTime, sidebarDayLabel, sidebarTimeRange } from '../workspace/sidebar-time.ts'
 import { nextSidebarPreview, previousSidebarPreview, sidebarActiveRoots, sidebarActivityBuckets, sidebarBranchFacts, sidebarPreview, sidebarSessionActive, type SidebarActivityBucket } from '../workspace/sidebar-sections.ts'
 
-const activityLabel: Record<ActivityKind, WorkspaceKey> = { error: 'activityError', permission: 'waitingPermission', input: 'waitingInput', running: 'running', background: 'background', completed: 'completedResult', idle: 'idle', offline: 'offline' }
+import { ActivityIcon, activityTitle, TopicIcon, UnreadIcon } from './session-icons.tsx'
+
 /** One readable label for a conversation; identifiers never stand in for titles. */
 function readableTitle(raw: string | null | undefined, t: WorkspaceTranslate, max = 48): string {
     const label = stableLabel(raw, max)
     return !label || isInternalIdentifier(raw) ? t('untitledConversation') : label
-}
-
-function ActivityDot({ kind, pending, compacting, latest, t }: { kind: ActivityKind; pending?: boolean; compacting?: boolean; latest?: boolean; t: WorkspaceTranslate }) {
-    const title = t(latest && kind === 'completed' ? 'latestResult' : compacting && kind === 'running' ? 'compacting' : activityLabel[kind])
-    return <span className={`hapi-activity hapi-activity-${kind}`} data-activity={kind} title={title} aria-label={title}>
-        <span className={`hapi-dot hapi-dot-${kind}${latest && kind === 'completed' ? ' hapi-dot-latest' : ''}`}/>{pending && kind !== 'permission' && kind !== 'input' && <span className="hapi-pending-badge" title={t('attention')}>!</span>}
-    </span>
 }
 
 export function WorkspaceIcon({ kind, size = 16 }: { kind: 'horizontal' | 'vertical' | 'add' | 'close' | 'zoom' | 'grid' | 'restore' | 'more' | 'search' | 'refresh' | 'sidebar' | 'help' | 'folder' | 'git' | 'back' | 'pin' | 'unpin' | 'archive' | 'unarchive'; size?: number }) {
@@ -256,7 +251,8 @@ function WorkspacePane({ pane, window, focused, hidden, mobile, style, controlle
         <header className="hapi-pane-header" data-hapi-pane-header={pane.id}>
             <div className="hapi-pane-heading" data-hapi-pane-drag title={[title, location.machineName, summary?.cwd, t('paneDrag')].filter(Boolean).join('\n')} draggable={!hidden}
                 onDragStart={event => { event.stopPropagation(); writeWorkspaceDrag(event.dataTransfer, { kind: 'pane', paneId: pane.id }) }}>
-                {summary && <ActivityDot {...activity} t={t}/>}
+                {summary && activity.kind !== 'idle' && <ActivityIcon kind={activity.kind} t={t} label/>}
+                {pane.resource.kind === 'chat' && <TopicIcon title={title}/>}
                 <span>{readableTitle(title, t, 200)}</span>
             </div>
             <div className="hapi-pane-toolbar" role="group" aria-label={t('paneActions')}>
@@ -374,8 +370,20 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
             if (rect.left < box.left) container.scrollLeft += rect.left - box.left
             else if (rect.right > box.right) container.scrollLeft += rect.right - box.right
         }
-        scrollHorizontally(windowTabs.current)
-        scrollHorizontally(paneTabs.current)
+        // ResizeObserver delivers the initial size before paint. Measuring here
+        // as well forces the entire new workspace to lay out inside React's commit.
+        const strip = windowTabs.current, panes = paneTabs.current
+        if (typeof ResizeObserver !== 'function') {
+            scrollHorizontally(strip)
+            scrollHorizontally(panes)
+            return
+        }
+        const observer = new ResizeObserver(entries => {
+            for (const entry of entries) scrollHorizontally(entry.target as HTMLElement)
+        })
+        if (strip) observer.observe(strip)
+        if (panes) observer.observe(panes)
+        return () => observer.disconnect()
     }, [layout.activeWindowId, layout.focused[active.id], layout.windows.length, mobile])
     useEffect(() => () => windowPress.dispose(), [windowPress])
     useLayoutEffect(() => {
@@ -459,12 +467,12 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
         let hideTimer: ReturnType<typeof setTimeout> | undefined
         const syncMetrics = (): void => {
             const clientWidth = node.clientWidth
-            const scrollWidth = node.scrollWidth
+            const scrollWidth = node.scrollWidth, scrollLeft = node.scrollLeft
             const maxScroll = Math.max(0, scrollWidth - clientWidth)
             const overflow = maxScroll > 1
             shell.dataset.overflow = overflow ? 'true' : 'false'
-            shell.dataset.scrollLeft = overflow && node.scrollLeft > 1 ? 'true' : 'false'
-            shell.dataset.scrollRight = overflow && node.scrollLeft < maxScroll - 1 ? 'true' : 'false'
+            shell.dataset.scrollLeft = overflow && scrollLeft > 1 ? 'true' : 'false'
+            shell.dataset.scrollRight = overflow && scrollLeft < maxScroll - 1 ? 'true' : 'false'
             if (thumb) {
                 if (!overflow || clientWidth <= 0 || scrollWidth <= 0) {
                     thumb.style.width = '0px'
@@ -472,7 +480,7 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
                 } else {
                     const thumbWidth = Math.max(24, Math.min(clientWidth, Math.round((clientWidth / scrollWidth) * clientWidth)))
                     const maxOffset = Math.max(0, clientWidth - thumbWidth)
-                    const offset = maxScroll > 0 ? Math.round((node.scrollLeft / maxScroll) * maxOffset) : 0
+                    const offset = maxScroll > 0 ? Math.round((scrollLeft / maxScroll) * maxOffset) : 0
                     thumb.style.width = `${thumbWidth}px`
                     thumb.style.transform = `translateX(${offset}px)`
                 }
@@ -524,10 +532,15 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
             delete shell.dataset.dragging
             wakeScrollbar()
         }
-        syncMetrics()
         const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(syncMetrics) : null
-        observer?.observe(node)
-        const mutObserver = typeof MutationObserver === 'function' ? new MutationObserver(syncMetrics) : null
+        if (observer) observer.observe(node)
+        else syncMetrics()
+        // One catalog refresh may update many titles and badges in a single frame.
+        let frame: number | undefined
+        const scheduleMetrics = (): void => {
+            if (frame === undefined) frame = requestAnimationFrame(() => { frame = undefined; syncMetrics() })
+        }
+        const mutObserver = typeof MutationObserver === 'function' ? new MutationObserver(scheduleMetrics) : null
         mutObserver?.observe(node, { childList: true, subtree: true, characterData: true })
         node.addEventListener('wheel', wheel, { passive: false })
         node.addEventListener('scroll', onScroll, { passive: true })
@@ -539,6 +552,7 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
             if (hideTimer !== undefined) clearTimeout(hideTimer)
             observer?.disconnect()
             mutObserver?.disconnect()
+            if (frame !== undefined) cancelAnimationFrame(frame)
             node.removeEventListener('wheel', wheel)
             node.removeEventListener('scroll', onScroll)
             thumb?.removeEventListener('pointerdown', onThumbDown)
@@ -634,13 +648,18 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
             <div className="hapi-window-tabs-shell" ref={windowTabsShell} data-overflow="false" data-scroll-left="false" data-scroll-right="false">
                 <div role="tablist" aria-label={t('window')} className="hapi-window-tabs" ref={windowTabs}>
                     {layout.windows.map((window, index) => {
-                        const paneCount = panes(window.root).length
+                        const windowPanes = panes(window.root)
+                        const paneCount = windowPanes.length
+                        const resource = (windowPanes.find(p => p.id === layout.focused[window.id]) ?? windowPanes[0]!).resource
+                        const hostName = resource.kind === 'chat' ? readableHost(snapshot.catalog.byId[resource.sessionId]?.hostLabel) : null
                         const paneName = windowTitle(window, layout.focused[window.id], snapshot.catalog.byId, t('newPane'), snapshot.sourcePaneTitles)
                         // Both identities stay visible: a renamed window leads, its focused
                         // pane's session name remains the secondary label (and vice versa).
                         const windowName = window.autoName === false ? readableTitle(windowAlias(window, index + 1), t, 32) : null
                         const sessionName = readableTitle(paneName, t, 40)
                         const label = windowName ?? sessionName
+                        const status = windowActivity(window, snapshot.catalog.byId)
+                        const hasStatus = status !== 'idle' && windowPanes.some(p => p.resource.kind === 'chat' && snapshot.catalog.byId[p.resource.sessionId])
                         const isActive = window.id === active.id
                         const isPreview = window.preview === true
                         const tabClass = [isActive ? 'hapi-window-tab-active' : '', isPreview ? 'hapi-window-tab-preview' : ''].filter(Boolean).join(' ')
@@ -656,8 +675,10 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
                                 onClick={event => { if (windowPress.suppressClick(event.detail)) return; controller.cancelStartupFocus(); controller.store.selectWindow(window.id) }}
                                 onAuxClick={event => { if (event.button === 1) { event.preventDefault(); controller.store.closeWindow(window.id) } }}
                                 onDoubleClick={() => { if (isPreview) controller.store.keepWindow(window.id); else setRename(window) }}
-                                title={[label, sessionName !== label ? sessionName : null, isPreview ? t('previewTabHint') : null, paneCount > 1 ? t('paneCount', { n: paneCount }) : null].filter(Boolean).join('\n')}>
-                                <ActivityDot kind={windowActivity(window, snapshot.catalog.byId)} t={t}/><span className="hapi-window-position">{index + 1}</span>
+                                title={[windowName, paneName, hostName, hasStatus ? activityTitle(status, t) : null, isPreview ? t('previewTabHint') : null, paneCount > 1 ? t('paneCount', { n: paneCount }) : null].filter(Boolean).join('\n')}>
+                                <span className="hapi-window-position">{index + 1}</span>
+                                {hasStatus && <ActivityIcon kind={status} t={t}/>}
+                                {resource.kind === 'chat' && <TopicIcon title={windowName ?? paneName}/>}
                                 <span className="hapi-window-label">{label}</span>
                                 {windowName && <span className="hapi-window-session">{sessionName}</span>}
                                 {paneCount > 1 && <span className="hapi-window-count" aria-label={t('paneCount', { n: paneCount })}>{paneCount}</span>}
@@ -714,11 +735,16 @@ export function WorkspaceRoot({ controller, language, t, preferences, prepareNav
         </div>, document.body)}
         {switcher && <Dialog title={t('windowList')} close={() => setSwitcher(false)} t={t}><div className="hapi-window-switcher">
             {layout.windows.map((window, index) => {
-                const count = panes(window.root).length
+                const items = panes(window.root)
+                const count = items.length
+                const chat = (items.find(p => p.id === layout.focused[window.id]) ?? items[0]!).resource.kind === 'chat'
+                const status = windowActivity(window, snapshot.catalog.byId)
                 const paneName = windowTitle(window, layout.focused[window.id], snapshot.catalog.byId, t('newPane'), snapshot.sourcePaneTitles)
+                const name = window.autoName === false ? windowAlias(window, index + 1) : readableTitle(paneName, t)
                 return <button type="button" key={window.id} aria-current={window.id === active.id ? 'page' : undefined}
-                    onClick={() => { controller.cancelStartupFocus(); controller.store.selectWindow(window.id); setSwitcher(false) }}><ActivityDot kind={windowActivity(window, snapshot.catalog.byId)} t={t}/>
-                    <strong>W{index + 1}</strong><span>{window.autoName === false ? windowAlias(window, index + 1) : readableTitle(paneName, t)}</span><small>{t('paneCount', { n: count })}</small></button>
+                    onClick={() => { controller.cancelStartupFocus(); controller.store.selectWindow(window.id); setSwitcher(false) }}>
+                    <strong>W{index + 1}</strong>{chat && <TopicIcon title={name}/>}<span>{name}</span>
+                    {chat && status !== 'idle' && <ActivityIcon kind={status} t={t} label/>}<small>{t('paneCount', { n: count })}</small></button>
             })}
         </div></Dialog>}
         {rename && <RenameDialog key={rename.id} title={t('renameWindow')} initial={rename.name} save={name => controller.store.renameWindow(rename.id, name)} close={() => setRename(null)} t={t}/>}
@@ -769,8 +795,6 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
     const [archived, setArchived] = useState(false)
     const [optionsOpen, setOptionsOpen] = useState(false)
     const [dateFrom, setDateFrom] = useState(''), [dateThrough, setDateThrough] = useState('')
-    const [recency] = useState(() => new SidebarRecency())
-    const [reseedEpoch, setReseedEpoch] = useState(0)
     const [bookmarks] = useState(() => new SidebarBookmarks())
     const [previewCounts, setPreviewCounts] = useState<ReadonlyMap<string, number>>(() => new Map())
     const [scrollElement, setScrollElement] = useState<HTMLDivElement | null>(null)
@@ -788,9 +812,24 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         if (archived) for (const row of Object.values(snapshot.catalog.byId)) if (row.archived) ids.add(row.id)
         return [...ids].map(id => snapshot.catalog.byId[id]).filter(row => row !== undefined)
     }, [snapshot.catalog, showRows, archived])
-    const orderedIds = useMemo(() => (void reseedEpoch, showRows ? recency.reconcile(rows) : []), [rows, showRows, recency, reseedEpoch])
+    // Track the unfiltered list so changing searches or views never manufactures arrivals.
+    const previousOrder = useRef<JustNowOrder>(new Map())
+    const [expiryTick, setExpiryTick] = useState(0)
+    const { positions, nextExpiry } = useMemo(() => {
+        void sidebar
+        void expiryTick
+        return justNowOrder(rows, previousOrder.current, row => controller.sidebar.unreadState(row.id, row.updatedAt))
+    }, [rows, controller, sidebar, expiryTick])
+    useLayoutEffect(() => {
+        if (showRows) previousOrder.current = positions
+    }, [positions, showRows])
+    useEffect(() => {
+        if (!Number.isFinite(nextExpiry)) return
+        const timer = setTimeout(() => setExpiryTick(tick => tick + 1), Math.min(60_000, Math.max(0, nextExpiry - Date.now())))
+        return () => clearTimeout(timer)
+    }, [nextExpiry, expiryTick])
     const searchIndex = useMemo(() => buildSidebarSearchIndex(rows, query, sessionLocation), [rows, query])
-    const activityDates = useMemo(() => new Set(showRows ? rows.map(row => localDayKey(row.updatedAt)) : []), [rows, showRows])
+    const activityDates = useMemo(() => new Set(showRows ? rows.map(row => localDayKey(sidebarTime(row))) : []), [rows, showRows])
     const hasQuery = Boolean(query.trim())
     const timeRange = useMemo(() => sidebarTimeRange(dateFrom, dateThrough), [dateFrom, dateThrough])
     const bookmarkScope = JSON.stringify([query.trim().toLocaleLowerCase(), engine, machine, filter, archived, dateFrom, dateThrough, showActiveSessionsOnly])
@@ -814,17 +853,17 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
     const selectedId = selected.kind === 'empty' ? undefined : selected.sessionId
     const destinations = useMemo(() => sessionDestinations(snapshot.layout), [snapshot.layout])
     const { matching, matchingTree } = useMemo(() => {
-        const filtered = filterSessions(rows, query, engine, machine, searchIndex).filter(row => (archived ? archivedIds.has(row.id) : !archivedIds.has(row.id)) && matchesSidebarTime(row.updatedAt, timeRange))
-        const matchingIds = new Set(filtered.map(row => row.id as string))
-        const ordered = hasQuery ? filtered : orderedIds.filter(id => matchingIds.has(id)).map(id => snapshot.catalog.byId[id]!)
+        const filtered = filterSessions(rows, query, engine, machine, searchIndex).filter(row => (archived ? archivedIds.has(row.id) : !archivedIds.has(row.id)) && matchesSidebarTime(sidebarTime(row), timeRange))
+        const ordered = hasQuery ? filtered : newestFirst(filtered)
         // A pinned child must be reachable even when its parent is collapsed.
-        const matchingTree = sidebarTree(ordered.map(row => {
+        const visible = filter === 'unread' ? ordered.filter(row => !isSubagentRow(row)) : ordered
+        const matchingTree = sidebarTree(visible.map(row => {
             if (!row.parentId || !pinnedIds.has(row.id)) return row
             const { parentId: _parent, ...root } = row
             return root
         }))
         return { matching: filtered, matchingTree }
-    }, [rows, query, engine, machine, searchIndex, archived, archivedIds, timeRange, hasQuery, orderedIds, snapshot.catalog.byId, pinnedIds])
+    }, [rows, query, engine, machine, searchIndex, archived, archivedIds, timeRange, hasQuery, pinnedIds, filter])
     const branchFacts = useMemo(() => sidebarBranchFacts(matchingTree, selectedId), [matchingTree, selectedId])
     const { counts, tree } = useMemo(() => {
         void sidebar
@@ -833,19 +872,13 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         const filtered: SidebarBranch[] = []
         for (const branch of scoped) {
             const { row } = branch, activity = sessionActivity(row)
-            const needsAttention = ['error', 'permission', 'input'].includes(activity.kind) || Boolean(branchFacts.get(row.id)?.pending)
-            let branchUnread = 0
-            const pending = [branch]
-            while (pending.length) {
-                const { row, children } = pending.pop()!
-                if (controller.sidebar.isUnread(row.id, row.updatedAt)) branchUnread++
-                for (const child of children) pending.push(child)
-            }
+            const needsAttention = activityNeedsAttention(activity.kind) || Boolean(branchFacts.get(row.id)?.pending)
+            const hasUnread = branchUnread(branch, controller.sidebar)
             if (activity.running) running++
             if (needsAttention) attention++
-            unread += branchUnread
+            if (hasUnread) unread++
             if (filter === 'all' || (filter === 'running' && activity.running) || (filter === 'attention' && needsAttention)
-                || (filter === 'unread' && (branchUnread > 0 || branchFacts.get(row.id)?.selected))) filtered.push(branch)
+                || (filter === 'unread' && hasUnread)) filtered.push(branch)
         }
         return { counts: { all: scoped.length, running, attention, unread }, tree: filtered }
     }, [matchingTree, branchFacts, showActiveSessionsOnly, filter, sidebar, controller])
@@ -864,20 +897,29 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
     const recentRows = useMemo(() => {
         if (mode !== 'recent') return []
         let previousRootTime: number | undefined
-        return [...tree].sort((a, b) => Number(pinnedIds.has(b.row.id)) - Number(pinnedIds.has(a.row.id))).flatMap(branch => {
-            const time = recency.timeFor(branch.row)
+        let hasPinned = false
+        return [...tree].sort((a, b) => {
+            const pin = Number(pinnedIds.has(b.row.id)) - Number(pinnedIds.has(a.row.id))
+            if (pin || hasQuery) return pin
+            const x = positions.get(a.row.id), y = positions.get(b.row.id)
+            if (!x || !y || localDayKey(sidebarTime(a.row)) !== localDayKey(sidebarTime(b.row))) return 0
+            return x.rank - y.rank
+        }).flatMap(branch => {
+            const time = sidebarTime(branch.row)
             return projectSidebarRows([branch], showChildren).map(item => {
-                const followingDay = previousRootTime !== undefined
-                const heading = item.depth === 0 ? sidebarDayLabel(time, previousRootTime, { today: t('today'), yesterday: t('yesterday') }, language || undefined) : null
-                if (item.depth === 0) previousRootTime = time
+                const followingDay = hasPinned || previousRootTime !== undefined
+                const pinned = pinnedIds.has(branch.row.id)
+                const heading = item.depth !== 0 ? null : pinned ? (hasPinned ? null : t('pinnedGroup'))
+                    : sidebarDayLabel(time, previousRootTime, { today: t('today'), yesterday: t('yesterday') }, language || undefined)
+                if (pinned) hasPinned = true
+                else if (item.depth === 0) previousRootTime = time
                 return { kind: 'display' as const, item, id: item.id, heading, followingDay, day: localDayKey(time) }
             })
         })
-    }, [mode, tree, recency, showChildren, t, language, pinnedIds])
+    }, [mode, tree, showChildren, t, language, pinnedIds, positions, hasQuery])
     const action = (id: string, kind: 'pin' | 'unpin' | 'archive' | 'unarchive' | 'delete' | 'fork'): void => {
         void controller.sessionAction(id, kind).catch(controller.report)
     }
-    const reseed = (): void => { recency.reconcile(rows, true); setReseedEpoch(v => v + 1) }
     useEffect(() => {
         if (!snapshot.pickingSession) return
         if (!mobile) revealSidebar.current()
@@ -936,12 +978,12 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
                         target={{ hostId: row.hostId, sessionId: row.sourceSessionId }} host={controller.host(row.hostId)}
                         application={controller.options.application} chinese={language.startsWith('zh')}/>}
                     {(!facts.source || controller.host(row.hostId)?.sourceActions) && <button role="menuitem" type="button" onClick={() => setRename({ id: row.id, title: isInternalIdentifier(row.displayTitle) ? '' : row.displayTitle })}>{t('rename')}</button>}
-                    <button role="menuitem" type="button" onClick={() => {
+                    {!isSubagentRow(snapshot.catalog.byId[row.id]) && <button role="menuitem" type="button" onClick={() => {
                         if (unread) {
                             controller.sidebar.markSeen(row.id, row.updatedAt)
                             controller.sidebar.requestMarkSeen(row.id)
                         } else controller.sidebar.markUnread(row.id, row.updatedAt)
-                    }}>{t(unread ? 'markRead' : 'markUnread')}</button>
+                    }}>{t(unread ? 'markRead' : 'markUnread')}</button>}
                     {<button role="menuitem" type="button" onClick={() => action(row.id, pin)}>{t(pin)}</button>}
                     {nativeActionsAvailable && <button role="menuitem" type="button" onClick={() => action(row.id, 'fork')}>{t('fork')}</button>}
                     <button role="menuitem" type="button" onClick={() => setExportRow(row)}>{t('exportSession')}</button>
@@ -951,7 +993,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
                     {facts.sourceId && <button role="menuitem" type="button" onClick={() => { void (navigator.clipboard?.writeText ? navigator.clipboard.writeText(facts.sourceId!) : Promise.reject(new Error(t('copyFailed')))).catch(controller.report) }}>{t('copySourceId')}</button>}
                     {facts.source && <button role="menuitem" type="button" disabled={!facts.nativeId} title={facts.nativeId ?? t('nativeIdUnavailable')} onClick={() => { if (facts.nativeId) void (navigator.clipboard?.writeText ? navigator.clipboard.writeText(facts.nativeId) : Promise.reject(new Error(t('copyFailed')))).catch(controller.report) }}>{t('copyNativeId')}</button>}
                     <button role="menuitem" type="button" onClick={() => { void (navigator.clipboard?.writeText ? navigator.clipboard.writeText(facts.displayId) : Promise.reject(new Error(t('copyFailed')))).catch(controller.report) }}>{t(facts.source ? 'copyDisplayId' : 'copyId')}</button>
-                </>}>{handlers => <button {...handlers} type="button" className="hapi-session-open" data-agent-id="dsh.web.session.open" aria-label={[title, row.cwd?.split(/[\\/]/).filter(Boolean).at(-1), readableEngine(location.engine)].filter(Boolean).join(' · ')} aria-haspopup="menu" aria-current={isSelected ? 'page' : undefined} onClick={event => {
+                </>}>{handlers => <button {...handlers} type="button" className="hapi-session-open" data-agent-id="dsh.web.session.open" aria-label={[title, row.cwd?.split(/[\\/]/).filter(Boolean).at(-1), readableEngine(location.engine)].filter(Boolean).join(' · ')} aria-description={[activityTitle(activity.kind, t), unread ? t('unread') : null].filter(Boolean).join(' · ')} aria-haspopup="menu" aria-current={isSelected ? 'page' : undefined} onClick={event => {
                     const focusedPane = controller.store.focusedPane(), focused = focusedPane.resource
                     if (mobile && snapshot.pickingSession && !event.shiftKey && filter !== 'attention' && focused.kind === 'chat' && focused.sessionId === row.id && controller.getSnapshot().leases.get(focusedPane.id)?.status !== 'failed') {
                         controller.closeSessionPicker()
@@ -962,12 +1004,13 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
                 }} title={tooltip}
                     onPointerEnter={() => controller.preloadSession(row.id)} onFocus={() => controller.preloadSession(row.id)}
                     draggable onDragStart={event => { event.stopPropagation(); writeWorkspaceDrag(event.dataTransfer, { kind: 'session', sessionId: row.id }) }}>
-                    <div className="hapi-session-title"><ActivityDot {...activity} t={t}/><span>{pinnedIds.has(row.id) && '⌁ '}{title}</span>{unread && <span className="hapi-unread-dot" aria-label={t('unread')}/>}<SessionTime at={row.updatedAt} t={t}/></div>
+                    <div className="hapi-session-title"><TopicIcon title={title}/><span className="hapi-session-name">{pinnedIds.has(row.id) && '⌁ '}{title}</span>{unread && <UnreadIcon title={t('unread')}/>}<SessionTime at={row.updatedAt} t={t}/></div>
                     <div className="hapi-session-meta">
+                        <ActivityIcon kind={activity.kind} t={t} label/>
                         <span className="hapi-ellipsis hapi-session-directory">{row.cwd?.split(/[\\/]/).filter(Boolean).at(-1) ?? t('unknownFolder')}</span>
                         <span aria-hidden="true">·</span><span className="hapi-session-engine">{readableEngine(location.engine)}</span>
                         {destination && <span className="hapi-session-destination" title={t('selected')}>{destination.label}</span>}
-                        <span className="hapi-session-source-state"><ReadStateIndicator status={controller.sidebar.getSnapshot().readStatus[row.id]} chinese={language.startsWith('zh')}/><SessionRowState source={sourceProjection(row)} t={t}/></span>
+                        <span className="hapi-session-source-state"><ReadStateIndicator status={controller.sidebar.getSnapshot().readStatus[row.id]} chinese={language.startsWith('zh')}/><SessionRowState source={source} primary={activity.kind} t={t}/></span>
                     </div>
                 </button>}</SidebarActionSurface>
                 {!mobile && <div className="hapi-session-quick-actions">
@@ -998,13 +1041,13 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
             const group = folderGroups.get(folder.key) ?? { ...folder, children: [], sourceRow: branch.row, updatedAt: 0 }
             if (!floated.has(branch.row.id)) {
                 group.children.push(branch)
-                group.updatedAt = Math.max(group.updatedAt, branch.row.updatedAt)
+                group.updatedAt = Math.max(group.updatedAt, sidebarTime(branch.row))
             }
             folderGroups.set(folder.key, group)
         }
         const rank = (row: WorkspaceCatalogRow): number => sidebarSessionActive(row) ? sessionActivity(row).pending ? 0 : 1 : 2
         for (const group of folderGroups.values()) group.children.sort((left, right) => Number(pinnedIds.has(right.row.id)) - Number(pinnedIds.has(left.row.id))
-            || (hasQuery ? compareSidebarSearch(left.row, right.row, searchIndex) : rank(left.row) - rank(right.row)) || right.row.updatedAt - left.row.updatedAt)
+            || (hasQuery ? compareSidebarSearch(left.row, right.row, searchIndex) : rank(left.row) - rank(right.row)) || sidebarTime(right.row) - sidebarTime(left.row))
         const orderedFolders = new Set(folderOrder)
         const remainingFolders = [...folderGroups.keys()].filter(key => !orderedFolders.has(key))
         if (!hasQuery) remainingFolders.sort((a, b) => folderGroups.get(b)!.updatedAt - folderGroups.get(a)!.updatedAt)
@@ -1044,7 +1087,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         </header>
         <SidebarSearchControls persistent query={searchInput} onQueryChange={setSearchInput} start={dateFrom} end={dateThrough} onDatesChange={(start, end) => { setDateFrom(start); setDateThrough(end) }}
             activityDates={activityDates} expanded={searchExpanded} onExpandedChange={setSearchExpanded} inputRef={input} t={t}/>
-        <SidebarScope mode={mode} onModeChange={next => { if (next === 'recent') reseed(); controller.sidebar.change({ mode: next }) }} filter={filter} counts={counts} onFilter={filter => controller.sidebar.change({ filter })}
+        <SidebarScope mode={mode} onModeChange={next => { controller.sidebar.change({ mode: next }) }} filter={filter} counts={counts} onFilter={filter => controller.sidebar.change({ filter })}
             engines={engines} selectedEngine={engine} onEngineChange={engine => controller.sidebar.change({ engine })}
             onMarkAllRead={markMatchingRead} t={t}/>
         <div className="hapi-session-list" data-agent-id="dsh.web.session.list" aria-label={t('allChats')} ref={setScrollElement}>
@@ -1088,7 +1131,7 @@ export function SessionSidebar({ controller, wide, expandSidebar, useWorkspaces,
         </div>
         {optionsOpen && <Dialog title={t('sidebarOptions')} close={() => setOptionsOpen(false)} t={t}>
         <div className="hapi-sidebar-toolbar">
-            <IconButton label={t('refresh')} icon="refresh" onClick={() => { reseed(); void controller.refresh().catch(controller.report) }}/>
+            <IconButton label={t('refresh')} icon="refresh" onClick={() => { void controller.refresh().catch(controller.report) }}/>
             <button type="button" className="hapi-mark-all" disabled={!matching.some(row => controller.sidebar.isUnread(row.id, row.updatedAt) || (sidebar.readStatus[row.id] === 'error' && controller.sidebar.canMarkSeen(row.id)))}
                 onClick={markMatchingRead} title={t('markAllRead')} aria-label={t('markAllRead')}>✓</button>
         </div>
