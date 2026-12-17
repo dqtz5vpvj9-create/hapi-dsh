@@ -2,20 +2,20 @@
 
 HHPI 让普通 DSH 与原生 Codex 会话进入同一个 DSH Web 工作区。只访问别人部署的工作区时，直接打开浏览器入口，无需本机安装。
 
-从[公开发行页](https://github.com/dqtz5vpvj9-create/hapi-dsh/releases/tag/preview-20261111)下载完整预览版 bundle，并让 Host 和每个 Runner 安装同一份扩展集合。发行页同时提供 `SHA256SUMS`、安装说明与本次验证范围；[项目网站](https://dqtz5vpvj9-create.github.io/hapi-dsh/)展示实际界面与工作流。
+从[公开发行页](https://github.com/dqtz5vpvj9-create/hapi-dsh/releases/tag/preview-20261217)下载完整预览版 bundle，并让 Host 和每个 Runner 安装同一份扩展集合。发行页同时提供 `SHA256SUMS` 与安装说明。
 
 ## 安装完整 bundle
 
-安装 Node.js 24.x、`pnpm@11.28.5` 和固定的官方 DSH `0.2.2-rc.1`。安装需要联网，不需要 Git 或 Bun。Windows PowerShell 若拦截 `.ps1`，使用 `npm.cmd` / `dsh.cmd`，无需放宽执行策略。
+安装 Node.js 24.x、`pnpm@11.28.5` 和固定的官方 DSH `0.3.0-rc.2`。安装需要联网，不需要 Git 或 Bun。Windows PowerShell 若拦截 `.ps1`，使用 `npm.cmd` / `dsh.cmd`，无需放宽执行策略。
 
 ```text
-npm install --global pnpm@11.28.5 @deepseek-ai/dsh@0.2.2-rc.1
+npm install --global pnpm@11.28.5 @deepseek-ai/dsh@0.3.0-rc.2
 ```
 
-下载 [`hapi-dsh-bundle-0.1.2-preview-20261111.tgz`](https://github.com/dqtz5vpvj9-create/hapi-dsh/releases/download/preview-20261111/hapi-dsh-bundle-0.1.2-preview-20261111.tgz)，按发行页的 `SHA256SUMS` 核对文件后，解压到长期保留的目录：
+下载 [`hapi-dsh-bundle-0.1.2-preview-20261217.tgz`](https://github.com/dqtz5vpvj9-create/hapi-dsh/releases/download/preview-20261217/hapi-dsh-bundle-0.1.2-preview-20261217.tgz)，按发行页的 `SHA256SUMS` 核对文件后，解压到长期保留的目录：
 
 ```text
-tar -xzf hapi-dsh-bundle-0.1.2-preview-20261111.tgz
+tar -xzf hapi-dsh-bundle-0.1.2-preview-20261217.tgz
 node package/dist/install.mjs install --profile hapi --role host
 ```
 

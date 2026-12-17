@@ -4,7 +4,7 @@
 
 HHPI 是 Harness-Host Proxy Interface 的缩写（技术包名沿用早期 `hapi-dsh`）。它不另写一套聊天壳，也不把任务迁到云端或手机上跑：前端复用官方 DSH Web 的对话、编辑器和终端组件，后端只做路由、事件索引与幂等回执，所有进程、文件系统、Git 仓库和 Pseudo-Terminal (PTY) 始终留在原开发机。
 
-[架构设计](docs/architecture.md) · [协议规范 (`HHPI-PROTOCOL-V1`)](https://github.com/dqtz5vpvj9-create/ds-harness-remote/blob/hhpi-runtime/docs/HHPI-PROTOCOL-V1.md) · [共享运行时 (`ds-harness-remote`)](https://github.com/dqtz5vpvj9-create/ds-harness-remote/tree/hhpi-runtime) · [Android 客户端 (`dsh-Go`)](https://github.com/dqtz5vpvj9-create/dsh-Go) · [安装与部署](docs/install.md)
+[最新发行版 (`preview-20261217`)](https://github.com/dqtz5vpvj9-create/hapi-dsh/releases/tag/preview-20261217) · [架构设计](docs/architecture.md) · [协议规范 (`HHPI-PROTOCOL-V1`)](https://github.com/dqtz5vpvj9-create/ds-harness-remote/blob/hhpi-runtime/docs/HHPI-PROTOCOL-V1.md) · [共享运行时 (`ds-harness-remote`)](https://github.com/dqtz5vpvj9-create/ds-harness-remote/tree/hhpi-runtime) · [Android 客户端 (`dsh-Go`)](https://github.com/dqtz5vpvj9-create/dsh-Go) · [安装与部署](docs/install.md)
 
 ![HHPI Web 多窗格工作台：左侧 Codex 与右侧 Antigravity 并排运行，统一侧栏按引擎筛选，底部 tmux 风格窗口栏](docs/assets/hhpi-web-split-workspace.webp)
 
